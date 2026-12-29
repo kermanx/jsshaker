@@ -1,0 +1,8 @@
+---
+source: crates/jsshaker/tests/function_cache.rs
+expression: "cached(\"const o={get x(){return 1}}, a=[];\n     function get(){return o.x} function has(){return Object.hasOwn(o,'x')}\n     function empty(){return !Object.hasOwn(a,'0')}\n     log(get(),has(),empty()); delete o.x; a[0]=3;\n     log(get(),has(),empty()); o.x=2; log(get(),has())\")"
+---
+hits: 0
+log(1, true, true);
+log(void 0, false, false);
+log(2, true);

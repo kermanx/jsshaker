@@ -1,6 +1,0 @@
----
-source: crates/jsshaker/tests/function_cache.rs
-expression: "format!(\"hits: {hits}\\n{code}\")"
----
-hits: 0
-console.log(true, true);

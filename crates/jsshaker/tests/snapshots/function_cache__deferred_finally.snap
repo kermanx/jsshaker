@@ -1,6 +1,6 @@
 ---
 source: crates/jsshaker/tests/function_cache.rs
-expression: "format!(\"hits: {hits}\\n{code}\")"
+expression: "cached(\"let value=0; function read(){return value} function step(){value+=1}\n     console.log(read); value=0; step();\n     function run(){try{return 42} finally {if(process.argv.length) step()}}\n     console.log(run(),value)\")"
 ---
 hits: 1
 let value = 0;
@@ -20,5 +20,4 @@ function run() {
 		if (process.argv.length) step();
 	}
 }
-const result = run();
-console.log(result, value);
+console.log(run(), value);

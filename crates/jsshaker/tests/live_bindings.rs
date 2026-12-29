@@ -21,7 +21,10 @@ fn reads_live_binding_after_call() {
     "import {inc, v} from './dep.mjs'; inc(); console.log(v);",
     &[("dep.mjs", "export let v = 0; export function inc() { v++ }")],
   );
-  assert_snapshot!(result.codegen_return["entry.mjs"].code);
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+    import {} from "./dep.mjs";
+    console.log(1);
+    "#);
 }
 
 #[test]
@@ -37,7 +40,11 @@ fn cached_reads_follow_reassigned_function_declarations() {
        export function set() { a = () => 3; b = () => 4 }",
     )],
   );
-  assert_snapshot!(result.codegen_return["entry.mjs"].code);
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+    import {} from "./dep.mjs";
+    console.log(1);
+    console.log(7);
+    "#);
 }
 
 #[test]
@@ -55,7 +62,11 @@ fn default_alias_is_live_but_default_expression_is_evaluated_once() {
       ("dep.mjs", "export let v = 0; export default v; export function inc() { v++ }"),
     ],
   );
-  assert_snapshot!(result.codegen_return["entry.mjs"].code);
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+    import {} from "./bridge.mjs";
+    console.log(1, 0);
+    "#);
+  assert!(!result.codegen_return["dep.mjs"].code.contains("export default v"));
 }
 
 #[test]

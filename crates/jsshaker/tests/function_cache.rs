@@ -22,52 +22,77 @@ fn shake(source: &str, advanced: bool, enable_fn_cache: bool) -> (String, usize)
   (code.clone(), result.fn_stats.unwrap().overall.cache_hits)
 }
 
-fn snapshot(name: &str, source: &str, expected_hits: usize) {
+fn cached(source: &str) -> String {
+  assert_eq!(shake(source, false, true).0, shake(source, false, false).0, "{source}");
   let (code, hits) = shake(source, true, true);
-  assert_eq!(hits, expected_hits, "{name}");
-  assert_eq!(code, shake(source, true, false).0, "{name}: cache changed output");
-  assert_snapshot!(name, format!("hits: {hits}\n{code}"));
+  assert_eq!(code, shake(source, true, false).0, "{source}");
+  format!("hits: {hits}\n{code}")
 }
 
 #[test]
-fn fresh_values_are_not_reused() {
-  snapshot("fresh_closure", "function make(){let n=0; return ()=>++n} const a=make(), b=make(); console.log(a(),a(),b())", 0);
-  snapshot(
-    "fresh_symbols_and_outer_write",
-    "function make(){return Symbol()} let x; function f(){x=Symbol()} f(); let y=x; f(); console.log(make()!==make(),x!==y)",
-    0,
-  );
+fn fresh_and_shared_identities() {
+  assert_snapshot!(cached(
+    "function make(){let n=0; return ()=>++n}
+     const a=make(), b=make(); console.log(a(),a(),b())"
+  ), @"hits: 0\nconsole.log(1, 2, 1);");
+  assert_snapshot!(cached(
+    "function make(){return Symbol()} let x; function f(){x=Symbol()}
+     f(); let y=x; f(); console.log(make()!==make(),x!==y)"
+  ), @"hits: 0\nconsole.log(true, true);");
+  assert_snapshot!(cached(
+    "const v=Symbol(); function get(){return v} console.log(get()===get())"
+  ), @"hits: 1\nconsole.log(true);");
 }
 
 #[test]
-fn cache_keys_follow_live_dependencies_and_object_shape() {
-  snapshot(
-    "outer_read",
-    "let n=1; function inner(){return n} function outer(){return inner()} inner(); outer(); n=2; console.log(outer())",
-    1,
-  );
-  snapshot(
-    "deleted_property_recreated",
-    "const o={x:1,y:2}; function keys(){return Object.keys(o).join()} const before=keys(); delete o.x; o.x=3; if(before!==keys()) log()",
-    0,
-  );
-  snapshot(
+fn cache_hits_propagate_reads() {
+  assert_snapshot!(cached(
+    "let n=1; function inner(){return n} function outer(){return inner()}
+     inner(); outer(); n=2; console.log(outer())"
+  ), @"hits: 1\nconsole.log(2);");
+  assert_snapshot!(cached(
+    "const o={}; function set(){o.a=1} set(); o.a=0; set(); console.log(o.a)"
+  ), @"hits: 0\nconsole.log(1);");
+  assert_snapshot!(
     "conditional_dependency",
-    "let n=0; for(let i=0;i<2;i++) n=i; function f(){return n} f(); n=2; log(f())",
-    0,
+    cached("let n=0; for(let i=0;i<2;i++) n=i; function f(){return n} f(); n=2; log(f())")
   );
 }
 
 #[test]
-fn stable_identity_still_hits() {
-  snapshot("stable_symbol", "const v=Symbol(); function get(){return v} console.log(get()===get())", 1);
+fn object_shape_changes_invalidate_reads() {
+  assert_snapshot!(
+    "deleted_property_recreated",
+    cached(
+      "const o={x:1,y:2}; function keys(){return Object.keys(o).join()}
+     const before=keys(); delete o.x; o.x=3; if(before!==keys()) log()"
+    )
+  );
+  assert_snapshot!(
+    "shape_reads",
+    cached(
+      "const o={get x(){return 1}}, a=[];
+     function get(){return o.x} function has(){return Object.hasOwn(o,'x')}
+     function empty(){return !Object.hasOwn(a,'0')}
+     log(get(),has(),empty()); delete o.x; a[0]=3;
+     log(get(),has(),empty()); o.x=2; log(get(),has())"
+    )
+  );
+  assert_snapshot!(
+    "uncertain_own_property",
+    cached("const o={x:1}; if(flag) delete o.x; if(Object.hasOwn(o,'x')) log(o.x)")
+  );
 }
 
 #[test]
-fn cached_reads_keep_deferred_control_dependencies() {
-  let source = "let value=0; function read(){return value} function step(){value+=1} console.log(read); value=0; step(); function run(){try{return 42} finally {if(process.argv.length) step()}} const result=run(); console.log(result,value);";
-  let (code, hits) = shake(source, true, true);
-  assert!(hits > 0);
-  assert_eq!(code, shake(source, true, false).0);
-  assert_snapshot!("deferred_finally", format!("hits: {hits}\n{code}"));
+fn hits_preserve_control_dependencies_for_deferred_effects() {
+  assert_snapshot!(
+    "deferred_finally",
+    cached(
+      "let value=0; function read(){return value} function step(){value+=1}
+     console.log(read); value=0; step();
+     function run(){try{return 42} finally {if(process.argv.length) step()}}
+     console.log(run(),value)"
+    )
+  );
 }
