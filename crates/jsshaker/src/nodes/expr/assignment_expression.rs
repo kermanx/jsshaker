@@ -13,8 +13,19 @@ impl<'a> Analyzer<'a> {
     };
 
     let reference = self.exec_simple_assignment_reference(target);
+    let keep_operand_deps = |analyzer: &mut Analyzer<'a>, value: Entity<'a>| {
+      if let Some(member) = target.as_member_expression() {
+        // An emitted member assignment still evaluates its operands if the write is unused.
+        analyzer.add_assoc_dep(
+          AstKind2::MemberExpression(member),
+          value.get_shallow_dep(analyzer.factory),
+        );
+      }
+    };
+
     if node.operator == AssignmentOperator::Assign {
       let rhs = self.exec_expression(&node.right);
+      keep_operand_deps(self, rhs);
       reference.write(self, rhs);
       rhs
     } else if node.operator.is_logical() {
@@ -58,6 +69,8 @@ impl<'a> Analyzer<'a> {
         );
 
         let val = analyzer.factory.computed(analyzer.exec_expression(&node.right), conditional_dep);
+        keep_operand_deps(analyzer, val);
+        keep_operand_deps(analyzer, left);
 
         // An emitted logical assignment must still read and test its target.
         analyzer.push_dependent_cf_scope(left);
@@ -82,6 +95,7 @@ impl<'a> Analyzer<'a> {
       let lhs = reference.read(self);
       let rhs = self.exec_expression(&node.right);
       let value = self.op_binary(node.operator.to_binary_operator().unwrap(), lhs, rhs);
+      keep_operand_deps(self, value);
       reference.write(self, value);
       value
     }

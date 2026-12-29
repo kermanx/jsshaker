@@ -1,0 +1,39 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/assignment_operands.js
+---
+{
+	const base = {};
+	const key = { toString() {
+		console.log("key");
+		return "x";
+	} };
+	base[key] = 4;
+}
+{
+	const base = { x: 2 };
+	const key = { toString() {
+		console.log("key");
+		return "x";
+	} };
+	const right = () => (console.log("rhs"), { valueOf() {
+		console.log("number");
+		return 3;
+	} });
+	base[key] *= right();
+}
+{
+	const base = { set x(__unused_18FA) {
+		console.log("set");
+	} };
+	base.x = 1;
+}
+{
+	const base = { x: 1 };
+	const key = { toString() {
+		console.log("key");
+		return "x";
+	} };
+	base[key] &&= 5;
+}
