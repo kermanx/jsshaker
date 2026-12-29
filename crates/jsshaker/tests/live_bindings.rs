@@ -1,5 +1,6 @@
 use insta::assert_snapshot;
 use jsshaker::{JsShakerOptions, JsShakerReturn, TreeShakeConfig, tree_shake, vfs::MultiModuleFs};
+use oxc::codegen::{CodegenOptions, CommentOptions};
 
 fn shake(entry: &str, modules: &[(&str, &str)]) -> JsShakerReturn {
   let files = std::iter::once(("entry.mjs", entry)).chain(modules.iter().copied());
@@ -45,6 +46,41 @@ fn cached_reads_follow_reassigned_function_declarations() {
     console.log(1);
     console.log(7);
     "#);
+}
+
+#[test]
+fn minified_codegen_drops_bulk_comments_and_keeps_legal_and_annotations() {
+  let result = tree_shake(JsShakerOptions {
+    vfs: MultiModuleFs::new([
+      (
+        "entry.mjs".into(),
+        "/*! @license Keep this */\n/** Large documentation comment */\n// ordinary comment\nexport const answer = import(/* @vite-ignore */ './lazy.js');".into(),
+      ),
+      ("lazy.js".into(), "export default 1;".into()),
+    ].into()).unwrap(),
+    config: TreeShakeConfig::disabled(),
+    minify_options: None,
+    codegen_options: CodegenOptions {
+      minify: true,
+      comments: CommentOptions { normal: false, jsdoc: false, annotation: true, ..Default::default() },
+      ..Default::default()
+    },
+    source_map: false,
+  }, "entry.mjs".into());
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+    /*! @license Keep this */
+    export const answer=import(
+    /* @vite-ignore */
+    `./lazy.js`);
+    "#);
+  let unminified = shake(
+    "/*! @license Keep this */\n/** Large documentation comment */\n// ordinary comment\nexport const answer = import(/* @vite-ignore */ './lazy.js');",
+    &[("lazy.js", "export default 1;")],
+  );
+  let code = &unminified.codegen_return["entry.mjs"].code;
+  assert!(code.contains("Large documentation comment"));
+  assert!(code.contains("ordinary comment"));
+  assert!(code.contains("@vite-ignore"));
 }
 
 #[test]
