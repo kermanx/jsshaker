@@ -16,7 +16,7 @@ use crate::{
   define_box_bump_idx,
   dep::{Dep, DepAtom, LazyDep},
   entity::Entity,
-  module::ExportedValue,
+  module::{ExportedValue, ModuleId},
   utils::ast::AstKind2,
   value::ArgumentsValue,
 };
@@ -171,10 +171,17 @@ impl<'a> Analyzer<'a> {
   /// Some(Some(val)): in this scope, and val is the value
   pub fn read_on_scope(
     &mut self,
+    module: ModuleId,
     scope: VariableScopeId,
     symbol: SymbolId,
   ) -> Option<EntityOrTDZ<'a>> {
     let variable = self.variable(scope, symbol)?.borrow();
+    if variable.kind == DeclarationKind::Import
+      && let Some(&import) = self.modules.modules[module].imports.get(&symbol)
+    {
+      drop(variable);
+      return Some(self.read_export(module, import, false, &mut Default::default()));
+    }
     let decl_node = variable.decl_node;
 
     let value = variable.value.or_else(|| {
@@ -198,7 +205,7 @@ impl<'a> Analyzer<'a> {
       } else if variable.kind.is_var() {
         true
       } else {
-        !self.is_readonly_symbol(symbol)
+        !self.is_readonly_symbol(module, symbol)
       };
       drop(variable);
       let tracker_dep = self.track_read(
@@ -316,6 +323,7 @@ impl<'a> Analyzer<'a> {
     if let Some(variable_cell) = self.variable(scope, symbol) {
       let mut variable = variable_cell.borrow_mut();
       if let Some(dep) = variable.exhausted {
+        drop(variable);
         self.include(dep);
       } else {
         let old_variable = *variable;
@@ -388,14 +396,7 @@ impl<'a> Analyzer<'a> {
 
     if let Some(exporting) = exporting {
       let name = Atom::from_in(self.semantic().scoping().symbol_name(symbol), self.allocator);
-      self.module_info_mut().named_exports.insert(
-        name,
-        if let Some(fn_value) = fn_value {
-          ExportedValue::Function(fn_value, exporting)
-        } else {
-          ExportedValue::Variable(variable_scope, symbol, exporting)
-        },
-      );
+      self.module_info_mut().named_exports.insert(name, ExportedValue::Variable(symbol, exporting));
     }
 
     if kind == DeclarationKind::FunctionParameter
@@ -420,7 +421,7 @@ impl<'a> Analyzer<'a> {
   pub fn read_symbol(&mut self, symbol: SymbolId) -> EntityOrTDZ<'a> {
     let mut scope = self.scoping.variable.top();
     while let Some(s) = scope {
-      if let Some(value) = self.read_on_scope(s, symbol) {
+      if let Some(value) = self.read_on_scope(self.current_module, s, symbol) {
         return value;
       }
       scope = self.scoping.variable.get_parent(s);

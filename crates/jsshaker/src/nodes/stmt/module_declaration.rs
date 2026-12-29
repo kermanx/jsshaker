@@ -1,7 +1,11 @@
-use oxc::ast::ast::{
-  ExportDefaultDeclaration, ExportDefaultDeclarationKind, ExportNamedDeclaration,
-  ImportDeclaration, ImportDeclarationSpecifier, ImportDefaultSpecifier, ImportNamespaceSpecifier,
-  ImportOrExportKind, ImportSpecifier, ModuleDeclaration, ModuleExportName, Statement,
+use oxc::{
+  ast::ast::{
+    ExportDefaultDeclaration, ExportDefaultDeclarationKind, ExportNamedDeclaration,
+    ImportDeclaration, ImportDeclarationSpecifier, ImportDefaultSpecifier,
+    ImportNamespaceSpecifier, ImportOrExportKind, ImportSpecifier, ModuleDeclaration,
+    ModuleExportName, Statement,
+  },
+  span::Atom,
 };
 
 use crate::{
@@ -13,20 +17,14 @@ impl<'a> Analyzer<'a> {
   pub fn declare_module_declaration(&mut self, node: &'a ModuleDeclaration<'a>) {
     let module = self.module_info_mut();
     match node {
-      ModuleDeclaration::ImportDeclaration(node) => {
-        if let Some(specifiers) = &node.specifiers {
-          for specifier in specifiers {
-            self.declare_binding_identifier(specifier.local(), None, DeclarationKind::Import);
-          }
-        }
-      }
+      ModuleDeclaration::ImportDeclaration(node) => self.declare_import_declaration(node),
       ModuleDeclaration::ExportAllDeclaration(node) => {
         if let Some(exported) = &node.exported {
           // export * as exported from 'module'
           let dep = AstKind2::ExportAllDeclaration(node);
           let value =
             if let Some(module_id) = module.resolved_imports.get(&node.source.value).copied() {
-              ExportedValue::Namespace(self.modules.modules[module_id].module_object, dep.into())
+              ExportedValue::Value(Some(self.modules.modules[module_id].module_object), dep.into())
             } else {
               ExportedValue::Unknown(dep.into())
             };
@@ -41,24 +39,23 @@ impl<'a> Analyzer<'a> {
         }
       }
       ModuleDeclaration::ExportDefaultDeclaration(node) => {
-        match &node.declaration {
-          ExportDefaultDeclarationKind::FunctionDeclaration(node) => {
-            let value = if node.id.is_some() {
-              // Pass `exporting` as `None` because it is actually used as an expression
-              self.declare_function(node, None)
+        let dep = AstKind2::ExportDefaultDeclaration(node).into();
+        let export = match &node.declaration {
+          ExportDefaultDeclarationKind::FunctionDeclaration(function) => {
+            let value = self.declare_function(function, None);
+            if let Some(id) = &function.id {
+              ExportedValue::Variable(id.symbol_id(), dep)
             } else {
-              self.exec_function(node)
-            };
-            self.module_info_mut().default_export = Some(Some(value));
-          }
-          ExportDefaultDeclarationKind::ClassDeclaration(node) => {
-            if node.id.is_some() {
-              // Pass `exporting` as `None` because it is actually used as an expression
-              self.declare_class(node, None);
+              ExportedValue::Value(Some(value), dep)
             }
           }
-          _ => {}
-        }
+          ExportDefaultDeclarationKind::ClassDeclaration(class) if class.id.is_some() => {
+            self.declare_class(class, None);
+            ExportedValue::Variable(class.id.as_ref().unwrap().symbol_id(), dep)
+          }
+          _ => ExportedValue::Value(None, dep),
+        };
+        self.module_info_mut().named_exports.insert(Atom::from("default"), export);
       }
       ModuleDeclaration::ExportNamedDeclaration(node) => {
         if let Some(source) = &node.source {
@@ -97,11 +94,10 @@ impl<'a> Analyzer<'a> {
                 let dep = AstKind2::ExportSpecifier(specifier);
                 let reference = self.semantic().scoping().get_reference(node.reference_id());
                 if let Some(symbol) = reference.symbol_id() {
-                  let scope = self.scoping.variable.top().unwrap();
-                  self.module_info_mut().named_exports.insert(
-                    specifier.exported.name(),
-                    ExportedValue::Variable(scope, symbol, dep.into()),
-                  );
+                  self
+                    .module_info_mut()
+                    .named_exports
+                    .insert(specifier.exported.name(), ExportedValue::Variable(symbol, dep.into()));
                 } else {
                   self.include(dep);
                 }
@@ -115,56 +111,45 @@ impl<'a> Analyzer<'a> {
     }
   }
 
-  pub fn init_import_declaration(&mut self, node: &'a ImportDeclaration<'a>) {
-    let name = node.source.value.as_str();
-    let known = self.builtins.get_known_module(name);
-    let resolved = if known.is_none() {
-      self.module_info().resolved_imports.get(&node.source.value).copied()
-    } else {
-      None
-    };
-
-    if let Some(resolved) = resolved {
-      if self.modules.modules[resolved].initializing {
-        // Circular dependency
-        let module = self.current_module;
-        let scope = self.scoping.variable.top().unwrap();
-        self.modules.modules[resolved].circular_imports.push((module, scope, node));
-      }
-      self.exec_module(resolved);
-    }
-
-    if let Some(specifiers) = &node.specifiers {
-      for specifier in specifiers {
-        let value = if let Some(known) = known {
-          match specifier {
-            ImportDeclarationSpecifier::ImportDefaultSpecifier(_node) => known.default,
-            ImportDeclarationSpecifier::ImportNamespaceSpecifier(_node) => known.namespace,
-            ImportDeclarationSpecifier::ImportSpecifier(node) => {
-              let key = self.factory.unmangable_string(match &node.imported {
-                ModuleExportName::IdentifierName(identifier) => &identifier.name,
-                ModuleExportName::IdentifierReference(identifier) => &identifier.name,
-                ModuleExportName::StringLiteral(literal) => &literal.value,
-              });
-              known.namespace.get_property(self, self.factory.no_dep, key)
-            }
+  fn declare_import_declaration(&mut self, node: &'a ImportDeclaration<'a>) {
+    let Some(specifiers) = &node.specifiers else { return };
+    let known = self.builtins.get_known_module(node.source.value.as_str());
+    let resolved = self.module_info().resolved_imports.get(&node.source.value).copied();
+    for specifier in specifiers {
+      let local = specifier.local();
+      self.declare_binding_identifier(local, None, DeclarationKind::Import);
+      let value = if let Some(known) = known {
+        match specifier {
+          ImportDeclarationSpecifier::ImportDefaultSpecifier(_node) => known.default,
+          ImportDeclarationSpecifier::ImportNamespaceSpecifier(_node) => known.namespace,
+          ImportDeclarationSpecifier::ImportSpecifier(node) => {
+            let key = self.factory.unmangable_string(match &node.imported {
+              ModuleExportName::IdentifierName(identifier) => &identifier.name,
+              ModuleExportName::IdentifierReference(identifier) => &identifier.name,
+              ModuleExportName::StringLiteral(literal) => &literal.value,
+            });
+            known.namespace.get_property(self, self.factory.no_dep, key)
           }
-        } else if let Some(resolved) = resolved {
-          let module = &self.modules.modules[resolved];
-          match specifier {
-            ImportDeclarationSpecifier::ImportDefaultSpecifier(_node) => {
-              module.default_export.flatten().unwrap_or(self.factory.unknown)
-            }
-            ImportDeclarationSpecifier::ImportNamespaceSpecifier(_node) => module.module_object,
-            ImportDeclarationSpecifier::ImportSpecifier(node) => self
-              .get_export_value_by_name(resolved, node.imported.name(), &mut Default::default())
-              .unwrap_or(self.factory.unknown),
-          }
-        } else {
-          self.builtins.factory.unknown
+        }
+      } else if let Some(resolved) = resolved {
+        let imported = match specifier {
+          ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => Some(Atom::from("default")),
+          ImportDeclarationSpecifier::ImportSpecifier(node) => Some(node.imported.name()),
+          ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => None,
         };
-        self.init_binding_identifier(specifier.local(), DeclarationKind::Import, Some(value));
-      }
+        if let Some(name) = imported {
+          // Link during declaration so cyclic imports never read an uninitialized binding here.
+          self.module_info_mut().imports.insert(
+            local.symbol_id(),
+            ExportedValue::ReExport(resolved, name, AstKind2::BindingIdentifier(local).into()),
+          );
+          continue;
+        }
+        self.modules.modules[resolved].module_object
+      } else {
+        self.builtins.factory.unknown
+      };
+      self.init_binding_identifier(local, DeclarationKind::Import, Some(value));
     }
   }
 
@@ -183,18 +168,22 @@ impl<'a> Analyzer<'a> {
       }
       ModuleDeclaration::ExportDefaultDeclaration(node) => {
         let value = match &node.declaration {
-          ExportDefaultDeclarationKind::FunctionDeclaration(node) => self.exec_function(node),
-          ExportDefaultDeclarationKind::ClassDeclaration(node) => {
-            if node.id.is_none() {
-              // Patch `export default class{}`
-              self.exec_class(node)
-            } else {
-              self.init_class(node)
-            }
+          ExportDefaultDeclarationKind::FunctionDeclaration(_) => return,
+          ExportDefaultDeclarationKind::ClassDeclaration(class) if class.id.is_some() => {
+            self.init_class(class);
+            return;
           }
+          ExportDefaultDeclarationKind::ClassDeclaration(class) => self.exec_class(class),
           node => self.exec_expression(node.to_expression()),
         };
-        self.module_info_mut().default_export = Some(Some(value));
+        // `export default expr` evaluates once, unlike `export { x as default }`.
+        if self.module_info().exports_included {
+          self.include(value);
+        }
+        self.module_info_mut().named_exports.insert(
+          Atom::from("default"),
+          ExportedValue::Value(Some(value), AstKind2::ExportDefaultDeclaration(node).into()),
+        );
       }
       ModuleDeclaration::ExportAllDeclaration(_node) => {}
       _ => unreachable!(),
@@ -351,6 +340,11 @@ impl<'a> Transformer<'a> {
             ExportDefaultDeclarationKind::ClassDeclaration(
               self.transform_class(node, true).unwrap(),
             )
+          }
+          expr if !self.is_included(AstKind2::ExportDefaultDeclaration(node)) => {
+            return self
+              .transform_expression(expr.to_expression(), false)
+              .map(|expr| self.ast.statement_expression(*span, expr));
           }
           node => self.transform_expression(node.to_expression(), true).unwrap().into(),
         };
