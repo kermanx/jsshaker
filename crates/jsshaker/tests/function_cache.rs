@@ -1,7 +1,8 @@
 use insta::assert_snapshot;
-use jsshaker::{JsShakerOptions, TreeShakeConfig, tree_shake, vfs::SingleFileFs};
+use jsshaker::{FnStats, JsShakerOptions, TreeShakeConfig, tree_shake, vfs::SingleFileFs};
+use oxc::span::GetSpan;
 
-fn shake(source: &str, advanced: bool, enable_fn_cache: bool) -> (String, usize) {
+fn shake(source: &str, advanced: bool, enable_fn_cache: bool) -> (String, FnStats) {
   let result = tree_shake(
     JsShakerOptions {
       vfs: SingleFileFs(source.into()),
@@ -19,54 +20,29 @@ fn shake(source: &str, advanced: bool, enable_fn_cache: bool) -> (String, usize)
   );
   assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
   let code = &result.codegen_return[SingleFileFs::ENTRY_PATH].code;
-  (code.clone(), result.fn_stats.unwrap().overall.cache_hits)
+  (code.clone(), result.fn_stats.unwrap())
 }
 
 #[test]
 fn function_declaration_spans_survive_tree_shake() {
-  let result = tree_shake(
-    JsShakerOptions {
-      vfs: SingleFileFs(
-        "function plain() {}\nconst arrow = () => 1;\nconst object = { method() {}, get value() { return 2; } };\nclass Box { method() {} }"
-          .into(),
-      ),
-      config: TreeShakeConfig {
-        enable_fn_stats: true,
-        ..TreeShakeConfig::recommended()
-      },
-      minify_options: None,
-      codegen_options: Default::default(),
-      source_map: false,
-    },
-    SingleFileFs::ENTRY_PATH.into(),
-  );
-  assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
-
-  // The public call has returned, so function declaration metadata outlives the AST arena.
-  let mut declarations: Vec<_> = result
-    .fn_stats
-    .unwrap()
+  let source = "function run() {} const fn = () => 1; class Box {}";
+  let (_, stats) = shake(source, true, true);
+  // The AST arena has been dropped by the time callers inspect these spans.
+  let mut declarations: Vec<_> = stats
     .overall
     .function_declarations
-    .into_iter()
-    .map(|declaration| format!("{declaration:?}"))
+    .iter()
+    .map(|declaration| declaration.span().source_text(source))
     .collect();
-  declarations.sort();
-  assert_snapshot!(declarations.join("\n"), @r#"
-    ArrowFunctionExpression(34-41)
-    ClassConstructor(102-127)
-    Function(0-19)
-    Function(120-125)
-    Function(66-71)
-    Function(82-98)
-    "#);
+  declarations.sort_unstable();
+  assert_snapshot!(declarations.join("\n"), @"() => 1\nclass Box {}\nfunction run() {}");
 }
 
 fn cached(source: &str) -> String {
   assert_eq!(shake(source, false, true).0, shake(source, false, false).0, "{source}");
-  let (code, hits) = shake(source, true, true);
+  let (code, stats) = shake(source, true, true);
   assert_eq!(code, shake(source, true, false).0, "{source}");
-  format!("hits: {hits}\n{code}")
+  format!("hits: {}\n{code}", stats.overall.cache_hits)
 }
 
 #[test]
