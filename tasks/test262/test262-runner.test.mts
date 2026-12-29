@@ -19,16 +19,24 @@ test('reports Test262 results and updates only fully passing ignore entries', (t
     write(file);
   }
   write('skip', 'listed.js\n');
-  write('failed', 'xfail.js\n');
+  write('failed', 'xfail.js\nxpass.js\n');
   write('test/xfail.js', 'throw new Error("known failure");');
   write('test/listed.js', '0;');
   write('test/eval.js', 'eval("0");');
   write('test/pass.js', '0;');
-
-  const retained = ['prefix-pass.js', 'listed.js', 'eval.js', 'xfail.js'];
-  const ignoreLine = (file: string) => `${file}\t|\tnote mentioning pass.js\n`;
-  write('ignored.json', JSON.stringify(['pass.js', ...retained]));
-  write('ignored2.txt', ['pass.js', ...retained].map(ignoreLine).join(''));
+  write('test/xpass.js', '0;');
+  write('test/mixed.js', `
+    function check() {
+      if (!Object.getOwnPropertyDescriptor(arguments, 'callee').get) return;
+      const error = new RangeError('original failure');
+      Object.defineProperty(error, 'stack', { get() { throw new Error('formatting failure'); } });
+      Object.defineProperty(error, 'message', { get() { throw new Error('formatting failure'); } });
+      throw error;
+    }
+    check();
+  `);
+  write('ignored.json', JSON.stringify(['pass.js', 'prefix-pass.js', 'listed.js', 'eval.js', 'xfail.js', 'xpass.js', 'mixed.js']));
+  write('ignored2.txt', 'pass.js\t|\tremove\nxfail.js\t|\tnote mentioning pass.js\nmixed.js\t|\tone failed variant\n');
 
   const run = (args: string[], status = 0) => {
     const result = spawnSync(process.execPath, [join(directory, 'test262.mts'), ...args], {
@@ -38,30 +46,51 @@ test('reports Test262 results and updates only fully passing ignore entries', (t
     });
     assert.ifError(result.error);
     assert.equal(result.status, status, result.stdout + result.stderr);
-    return stripVTControlCharacters(result.stdout);
+    return stripVTControlCharacters(result.stdout + result.stderr);
   };
-  const totals = (output: string) => output.match(/^Total .*$/gm)?.at(-1);
+  const summary = (output: string) => output.slice(output.lastIndexOf('\nTotal ') + 1).trimEnd().split('\n');
+  const diagnosticLines = (output: string) => output.split('\n').map((line) => line.trim())
+    .filter((line) => /^(FAIL |RangeError: )/.test(line)).sort();
 
-  const full = run(['--no-fast']);
-  assert.equal(totals(full), 'Total 8, 2 passed, 4 skipped, 0 failed, 2 XFAIL, 0 pending');
-  assert.deepEqual(full.match(/^- (?:engine262|jsshaker) skips: .+$/gm), [
-    '- engine262 skips: 2 (25.00%)',
-    '- jsshaker skips: 2 (25.00%)',
+  const full = run(['--no-fast'], 1);
+  assert.deepEqual(summary(full), [
+    'Total 12, 3 passed, 4 skipped, 3 failed, 2 XFAIL, 0 pending',
+    'Skip summary: total=4 (33.33% of 12 tests). Unskipped: 8 (66.67%)',
+    '- engine262 skips: 2 (16.67%)',
+    '  engine262 by reason:',
+    '    - skip-list: 2 (16.67%)',
+    '- jsshaker skips: 2 (16.67%)',
+    '  jsshaker by reason:',
+    '    - feature-disabled (eval): 2 (16.67%)',
+    'Updated ignored tests, removed 2 entries.',
   ]);
-  assert.deepEqual(JSON.parse(read('ignored.json')), retained);
-  assert.equal(read('ignored2.txt'), retained.map(ignoreLine).join(''));
 
-  const empty = run(['--features', 'unused-feature', 'pass.js']);
-  assert.equal(totals(empty), 'Total 0, 0 passed, 0 skipped, 0 failed, 0 XFAIL, 0 pending');
-  assert.match(empty, /^Skip summary: total=0 \(0\.00% of 0 tests\)\. Unskipped: 0 \(0\.00%\)$/m);
+  const diagnostics = [
+    'FAIL  mixed.js',
+    'FAIL  xpass.js The test is declared to be failed, but passed.',
+    'RangeError: original failure',
+  ];
+  assert.deepEqual({
+    terminal: diagnosticLines(full),
+    log: diagnosticLines(read('last-failed.log')),
+    failedList: read('last-failed-list'),
+  }, { terminal: diagnostics, log: diagnostics, failedList: 'mixed.js\n' });
+  assert.deepEqual({
+    ignored: JSON.parse(read('ignored.json')),
+    ignored2: read('ignored2.txt'),
+  }, {
+    ignored: ['prefix-pass.js', 'listed.js', 'eval.js', 'xfail.js', 'xpass.js', 'mixed.js'],
+    ignored2: 'xfail.js\t|\tnote mentioning pass.js\nmixed.js\t|\tone failed variant\n',
+  });
 
-  write('test/error.js', `
-    const error = new RangeError('original failure');
-    Object.defineProperty(error, 'stack', { get() { throw new Error('formatting failure'); } });
-    Object.defineProperty(error, 'message', { get() { throw new Error('formatting failure'); } });
-    throw error;
-  `);
-  const failed = run(['--strict-only', 'error.js'], 1);
-  assert.equal(totals(failed), 'Total 1, 0 passed, 0 skipped, 1 failed, 0 XFAIL, 0 pending');
-  assert.match(failed, /^  RangeError: original failure$/m);
+  assert.deepEqual(summary(run(['--features', 'unused-feature', 'pass.js'])), [
+    'Total 0, 0 passed, 0 skipped, 0 failed, 0 XFAIL, 0 pending',
+    'Skip summary: total=0 (0.00% of 0 tests). Unskipped: 0 (0.00%)',
+    '- engine262 skips: 0 (0.00%)',
+    '- jsshaker skips: 0 (0.00%)',
+    'Updated ignored tests, removed 0 entries.',
+  ]);
+
+  write('test262-worker.mts', 'process.on("message", () => process.exit(0));');
+  assert.equal(run(['pass.js'], 1), 'Worker 0 exited unexpectedly with code 0\n');
 });
