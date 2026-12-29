@@ -9,6 +9,7 @@ use crate::{
   entity::Entity,
   module::ModuleId,
   utils::{CalleeInfo, ast::AstKind2},
+  value::FunctionValue,
 };
 
 pub struct CallScope<'a> {
@@ -19,6 +20,7 @@ pub struct CallScope<'a> {
   pub cf_scope_depth: usize,
   pub body_variable_scope: VariableScopeId,
   pub returned_values: Vec<Entity<'a>>,
+  pub recursive_closures: Vec<&'a FunctionValue<'a>>,
   pub is_async: bool,
   pub is_generator: bool,
   pub need_include_arguments: bool,
@@ -46,6 +48,7 @@ impl<'a> CallScope<'a> {
       cf_scope_depth,
       body_variable_scope,
       returned_values: Vec::new(),
+      recursive_closures: Vec::new(),
       is_async,
       is_generator,
       need_include_arguments: false,

@@ -303,7 +303,9 @@ impl<'a> Analyzer<'a> {
       .chain(renders)
       .any(|callee| callee.module_id == self.current_module && callee.node == node)
     {
-      function.include_body(self, self.factory.unknown, self.factory.unknown_arguments);
+      // A hoisted closure can capture bindings that have not been initialized.
+      // Defer widening until its creator finishes, unless it is used earlier.
+      self.call_scope_mut().recursive_closures.push(function);
     }
 
     (function, prototype)
