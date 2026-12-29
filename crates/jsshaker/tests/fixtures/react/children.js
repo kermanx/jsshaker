@@ -49,6 +49,7 @@ export function partial(value) {
   const ignored = () => 42;
   return [
     React.createElement(First, null, value, 2),
+    React.createElement("b", void 0, value),
     <Second>{ignored}{value}{sideEffect()}</Second>,
   ];
 }
