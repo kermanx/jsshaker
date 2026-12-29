@@ -1,14 +1,12 @@
 use std::borrow::BorrowMut;
 
-use oxc::allocator;
-
 use crate::{
   Analyzer, builtin_string,
   builtins::Builtins,
   entity::{Entity, PropertyQuery},
   init_object,
   scope::CfScopeKind,
-  value::{LiteralValue, ObjectPropertyValue, ObjectPrototype, TypeofResult, escaped},
+  value::{ObjectPropertyValue, ObjectPrototype, TypeofResult, escaped},
 };
 
 impl<'a> Builtins<'a> {
@@ -185,77 +183,32 @@ impl<'a> Builtins<'a> {
       let key = args.get(analyzer, 1).coerce_property_key(analyzer);
       let descriptor = args.get(analyzer, 2);
 
-      'trackable: {
-        let Some(target) = object.as_object() else { break 'trackable };
-        if analyzer.config.preserve_property_attributes {
-          break 'trackable;
-        }
-        if key.get_literal(analyzer).is_none() {
-          break 'trackable;
-        }
-        let enumerated = descriptor.enumerate_properties(analyzer, dep);
-        let mut value = None;
-        let mut configurable = false;
-        let mut deps = vec![];
-        for (definite, key, value2) in enumerated.known.into_values() {
-          if !definite {
-            break 'trackable;
-          }
-          let Some(LiteralValue::String(key_str, _)) = key.get_literal(analyzer) else {
-            break 'trackable;
-          };
-          match key_str.as_str() {
-            "value" => {
-              value = Some(self.factory.computed(value2, (key, value)));
-            }
-            "get" => {
-              // FIXME: This is not safe, but OK for now.
-              value = Some(self.factory.computed_unknown((value2, key, value)));
-            }
-            "configurable" => {
-              configurable = value2.test_truthy() == Some(true);
-              deps.push(key);
-              deps.push(value2);
-            }
-            "set" | "enumerable" | "writable" => {
-              // TODO: actually handle these
-              deps.push(key);
-              deps.push(value2);
-            }
-            _ => {}
-          }
-        }
-        if value.is_none() {
-          analyzer.push_non_det_cf_scope();
-        }
-
-        object.set_property(
+      // Descriptor getters and proxy traps can run even if the resulting object is unused.
+      if !analyzer.config.preserve_property_attributes
+        && let Some(target) = object.as_object()
+        && let Some(fields) = descriptor.as_object()
+        && target.try_define_property(
           analyzer,
-          analyzer.factory.dep((enumerated.dep, descriptor.get_shallow_dep(analyzer.factory))),
+          analyzer.dep((dep, object.get_shallow_dep(analyzer.factory), descriptor)),
           key,
-          {
-            let value = value.unwrap_or(analyzer.factory.undefined);
-            if deps.is_empty() {
-              value
-            } else {
-              analyzer
-                .factory
-                .computed(value, allocator::Vec::from_iter_in(deps, analyzer.allocator))
-            }
-          },
-        );
-        if value.is_none() {
-          analyzer.pop_cf_scope();
-        }
-
-        let deps = self.factory.dep((
-          dep,
-          object.get_shallow_dep(analyzer.factory),
-          key,
-          descriptor.get_shallow_dep(analyzer.factory),
-        ));
-
+          fields,
+        )
+      {
+        let deps = analyzer.dep((dep, key, descriptor));
         analyzer.add_callsite_dep(deps);
+        analyzer.factory.computed(object, deps)
+      } else {
+        escaped::builtin_call(analyzer, dep, this, args)
+      }
+          analyzer,
+          analyzer.dep((dep, object.get_shallow_dep(analyzer.factory), descriptor)),
+          key,
+          fields,
+        )
+      {
+        let deps = analyzer.dep((dep, key, descriptor));
+        analyzer.add_callsite_dep(deps);
+<<<<<<< HEAD
         if !configurable {
           target.note_possible_non_configurable(analyzer, analyzer.dep((deps, descriptor)));
         }
@@ -265,6 +218,12 @@ impl<'a> Builtins<'a> {
 
       escaped::builtin_call(analyzer, dep, this, args);
       object
+=======
+        analyzer.factory.computed(object, deps)
+      } else {
+        escaped::builtin_call(analyzer, dep, object, args)
+      }
+>>>>>>> a94b934f (fix: preserve accessor definitions and observable descriptor reads)
     })
   }
 

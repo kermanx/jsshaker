@@ -2,15 +2,105 @@
 
 use oxc::{allocator, ast::ast::PropertyKind};
 
-use super::{ObjectProperty, ObjectPropertyValue, ObjectValue};
+use super::{ObjectProperty, ObjectPropertyValue, ObjectPrototype, ObjectValue};
 use crate::{
-  analyzer::{Analyzer, Factory},
-  dep::{DepCollector, DepTrait},
+  analyzer::{Analyzer, Factory, rw_tracking::ReadWriteTarget},
+  dep::{Dep, DepCollector, DepTrait},
   entity::Entity,
   mangling::MangleConstraint,
+  value::{PropertyKeyValue, TypeofResult},
 };
 
 impl<'a> ObjectValue<'a> {
+  /// Define an unconditional new own property without invoking inherited
+  /// setters. Defer redefinitions and observable descriptor reads to runtime.
+  pub fn try_define_property(
+    &self,
+    analyzer: &mut Analyzer<'a>,
+    dep: Dep<'a>,
+    key: Entity<'a>,
+    fields: &ObjectValue<'a>,
+  ) -> bool {
+    let Some(literal) = key.get_literal(analyzer) else {
+      return false;
+    };
+    let name = literal.into();
+    if self.immutable
+      || self.included_as_prototype.get()
+      || self.keyed.borrow().contains_key(&name)
+      || self.rest.is_some()
+      || !self.unknown.borrow().possible_values.is_empty()
+      || fields.included.get()
+      || fields.rest.is_some()
+      || !fields.unknown.borrow().possible_values.is_empty()
+      || !matches!(
+        fields.prototype.get(),
+        ObjectPrototype::Builtin(_) | ObjectPrototype::ImplicitOrNull
+      )
+    {
+      return false;
+    }
+
+    // ToPropertyDescriptor also reads non-enumerable fields.
+    let (mut value, mut get, mut set) = (None, None, None);
+    let mut configurable = false;
+    let mut has_writable = false;
+    let mut enumerable = false;
+    for (key, property) in fields.keyed.borrow().iter() {
+      let PropertyKeyValue::String(key) = key else { continue };
+      let [ObjectPropertyValue::Field(field, _)] = property.possible_values.as_slice() else {
+        return false;
+      };
+      if !property.definite {
+        return false;
+      }
+      match key.as_str() {
+        "value" => value = Some(*field),
+        "get" if field.test_typeof() == TypeofResult::Function => get = Some(*field),
+        "set" if field.test_typeof() == TypeofResult::Function => set = Some(*field),
+        "get" | "set" => return false,
+        "writable" => has_writable = true,
+        "configurable" => {
+          let Some(flag) = field.test_truthy() else { return false };
+          configurable = flag;
+        }
+        "enumerable" => {
+          let Some(flag) = field.test_truthy() else { return false };
+          enumerable = flag;
+        }
+        _ => {}
+      }
+    }
+    if get.is_none() && set.is_none() {
+      value.get_or_insert(analyzer.factory.undefined);
+    } else if value.is_some() || has_writable {
+      return false;
+    }
+
+    let (depth, exhaustive, non_det, deps) = self.prepare_mutation(analyzer, dep);
+    if exhaustive || non_det {
+      return false;
+    }
+    analyzer.track_read(fields.cf_scope.0, ReadWriteTarget::ObjectAll(fields.object_id()), None);
+    let dep = analyzer.dep(deps);
+    let key = analyzer.factory.computed(key, dep);
+    for (kind, field) in
+      [(PropertyKind::Init, value), (PropertyKind::Get, get), (PropertyKind::Set, set)]
+    {
+      if let Some(field) = field {
+        self.init_property(analyzer, kind, key, analyzer.factory.computed(field, dep), true);
+      }
+    }
+    self.keyed.borrow_mut().get_mut(&name).unwrap().enumerable = enumerable;
+    let target = ReadWriteTarget::ObjectField(self.object_id(), name);
+    analyzer.track_write(depth, target);
+    analyzer.request_exhaustive_callbacks(target);
+    if !configurable {
+      self.note_possible_non_configurable(analyzer, dep);
+    }
+    true
+  }
+
   pub fn init_property(
     &self,
     analyzer: &mut Analyzer<'a>,
