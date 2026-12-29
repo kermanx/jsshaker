@@ -43,6 +43,9 @@ impl<'a> ObjectValue<'a> {
     key: Entity<'a>,
     value: Entity<'a>,
   ) {
+    if self.global_namespace {
+      self.include(analyzer);
+    }
     if self.immutable {
       return escaped::set_property(analyzer, dep, key, value);
     }

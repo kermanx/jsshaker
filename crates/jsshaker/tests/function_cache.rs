@@ -183,3 +183,47 @@ fn builtin_properties_can_be_overridden() {
     log(Object.create(null, {}, 3));
     "#);
 }
+
+#[test]
+fn writable_global_namespaces() {
+  assert_snapshot!(cached(
+    "const m=Math, read=()=>typeof m.abs(-1); log(read()); register(()=>log(read()));
+     m.abs=()=>false; log(read())"
+  ), @r#"
+    hits: 1
+    const m = Math, read = () => typeof m.abs(-1);
+    log("number");
+    register(() => log(read()));
+    m.abs = () => false;
+    log(read());
+    "#);
+  assert_snapshot!(cached(
+    "const m=Math, abs=m.abs; delete m.abs; log(typeof Math.abs,abs(-1));
+     const j=JSON; j.parse=()=>log(3); JSON.parse('0')"
+  ), @r#"
+    hits: 0
+    const m = Math, abs = m.abs;
+    delete m.abs;
+    log(typeof Math.abs, abs(-1));
+    const j = JSON;
+    j.parse = () => log(3);
+    JSON.parse("0");
+    "#);
+  assert_snapshot!(cached(
+    "expose(Math); Math.abs(-1); log(typeof Math.abs(-1))"
+  ), @r#"
+    hits: 0
+    expose(Math);
+    Math.abs(-1);
+    log(typeof Math.abs(-1));
+    "#);
+  assert_snapshot!(cached(
+    "Object.defineProperty(Math,'abs',{get(){log(1);return ()=>false}});log(typeof Math.abs(-1))"
+  ), @r#"
+hits: 0
+Object.defineProperty(Math, "abs", { get() {
+	log(1);
+	return () => false;
+} });
+log(typeof Math.abs(-1));"#);
+}

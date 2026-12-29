@@ -39,7 +39,7 @@ impl<'a> ObjectValue<'a> {
       extra_deps: analyzer.factory.vec(),
       mangable: false,
     };
-    let mut exhaustive_deps = (!self.immutable).then(Vec::new);
+    let mut exhaustive_deps = (!self.immutable && !self.global_namespace).then(Vec::new);
 
     let mut check_rest = false;
     let key_literals = key.get_literals(analyzer);
