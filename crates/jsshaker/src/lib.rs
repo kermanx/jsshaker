@@ -25,14 +25,14 @@ use oxc::{
   allocator::Allocator,
   ast::{
     AstKind,
-    ast::{BindingPattern, Expression, Program},
+    ast::{BindingPattern, Expression, JSXElementName, Program},
   },
   codegen::{Codegen, CodegenOptions, CodegenReturn},
   mangler::Mangler,
   minifier::{Minifier, MinifierOptions},
   semantic::{Scoping, SemanticBuilder},
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use transformer::Transformer;
 use utils::ast;
 pub use value::FnStats;
@@ -169,7 +169,15 @@ fn minify<'a>(
   let mut semantic = SemanticBuilder::new().with_scope_tree_child_ids(true).build(program).semantic;
   let (scoping, nodes) = semantic.scoping_mut_and_nodes();
   let root = scoping.root_scope_id();
+  let mut component_tags = FxHashSet::default();
   for node in nodes.iter() {
+    if let AstKind::JSXOpeningElement(element) = node.kind()
+      && let JSXElementName::IdentifierReference(id) = &element.name
+      && let Some(symbol) = scoping.get_reference(id.reference_id()).symbol_id()
+    {
+      component_tags.insert(symbol);
+    }
+
     // Oxc 0.107 moves catch bindings into the body after resolving the
     // parameter. For mangling, allocate both sets of names together in
     // the parameter scope where computed keys and defaults read outer names.
@@ -216,5 +224,24 @@ fn minify<'a>(
     }
   }
   Mangler::default().with_options(mangle).build_with_semantic(&mut semantic, program);
-  Some(semantic.into_scoping())
+  let mut scoping = semantic.into_scoping();
+  if !component_tags.is_empty() {
+    // A lowercase bare tag is an intrinsic element. Prefix only those
+    // mangled bindings and avoid capturing existing names in any scope.
+    let reserved: FxHashSet<_> =
+      scoping.symbol_names().filter(|name| name.starts_with('_')).map(str::to_owned).collect();
+    for symbol in component_tags {
+      let name = scoping.symbol_name(symbol);
+      if name.as_bytes()[0].is_ascii_lowercase() {
+        let mut tag = format!("_{name}");
+        while reserved.contains(&tag)
+          || scoping.root_unresolved_references().contains_key(tag.as_str())
+        {
+          tag.insert(0, '_');
+        }
+        scoping.set_symbol_name(symbol, &tag);
+      }
+    }
+  }
+  Some(scoping)
 }
