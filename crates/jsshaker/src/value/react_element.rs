@@ -1,8 +1,8 @@
 use std::cell::{Cell, RefCell};
 
 use super::{
-  AbstractIterator, ArgumentsValue, EnumeratedProperties, TypeofResult, UnionHint, Value,
-  ValueTrait, cacheable::Cacheable, escaped,
+  AbstractIterator, ArgumentsValue, EnumeratedProperties, TypeofResult, Value, ValueTrait,
+  cacheable::Cacheable, escaped,
 };
 use crate::{
   analyzer::{Analyzer, Factory},
@@ -66,6 +66,7 @@ impl<'a> Analyzer<'a> {
 
 #[derive(Debug)]
 pub struct ReactElementValue<'a> {
+  id: ObjectId,
   pub included: Cell<bool>,
   pub tag: Entity<'a>,
   pub props: Entity<'a>,
@@ -245,8 +246,8 @@ impl<'a> ValueTrait<'a> for ReactElementValue<'a> {
     None
   }
 
-  fn get_union_hint(&self) -> UnionHint {
-    UnionHint::Object
+  fn as_union_key(&self, _factory: &Factory<'a>) -> Option<Cacheable<'a>> {
+    Some(Cacheable::Object(self.id))
   }
 
   fn as_cacheable(&self, _factory: &Factory<'a>) -> Option<Cacheable<'a>> {
@@ -258,6 +259,7 @@ impl<'a> crate::analyzer::Factory<'a> {
   pub fn react_element(&self, tag: Entity<'a>, props: Entity<'a>) -> Entity<'a> {
     self
       .alloc(ReactElementValue {
+        id: self.alloc_object_id(),
         included: Cell::new(false),
         tag,
         props,
