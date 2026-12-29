@@ -33,6 +33,7 @@
     "unplugin-utils": "^0.3.1"
   },
   "scripts": {
+    "test": "node --test index.test.mjs",
     "build": "tsdown ./index.ts",
     "dev": "tsdown ./index.ts --watch",
     "prepublishOnly": "pnpm build"
