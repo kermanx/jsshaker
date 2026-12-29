@@ -97,6 +97,17 @@ test("minification keeps legal notices and bundler annotations", () => {
     ["/*! @license keep */", "/** API docs */", "// implementation"]);
 });
 
+test("JSX component bindings stay distinct from intrinsic tags and free names", () => {
+  const { output } = single(`
+    export function render({ Icon }, kit, on) {
+      const Tag = on ? Icon : kit.Fallback;
+      return <Tag owner={Tag} other={_e}><kit.Child /><Icon /></Tag>;
+    }
+  `, { jsx: "react", minify: true, advanced: true });
+  assert.equal(output.code,
+    "export function render({Icon:__e},t,n){const _r=n?__e:t.Fallback;return<_r owner={_r} other={_e}><t.Child/><__e/></_r>}");
+});
+
 test("minification keeps names inferred from parameter defaults", () => {
   const { output } = single(`
     function read(handler = () => 1, { e = class {} } = {}, veryLongParameter) {
