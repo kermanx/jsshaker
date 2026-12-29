@@ -100,7 +100,7 @@ impl<'a, T: BuiltinFnImpl<'a>> ValueTrait<'a> for T {
   ) -> Entity<'a> {
     #[cfg(feature = "flame")]
     let _scope_guard = flame::start_guard(self.name());
-    self.call_impl(analyzer, dep, this, args)
+    analyzer.with_analysis_frame(|analyzer| self.call_impl(analyzer, dep, this, args))
   }
 
   fn construct(

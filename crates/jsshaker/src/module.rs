@@ -242,12 +242,16 @@ impl<'a> Analyzer<'a> {
     if let Some(module_id) = self.modules.paths.get(path.as_str()) {
       return Some(*module_id);
     }
+    if !self.analysis_step() {
+      return None;
+    }
 
     let parsed =
       parse_source(self.allocator, &*self.vfs, &path, self.config, self.modules.modules.is_empty())
         .map_err(|error| self.abort_analysis(error))
         .ok()?;
     let program = &*self.allocator.alloc(parsed.program);
+    self.budget.add_source(program.source_text.len());
     let semantic =
       checked_semantic(&path, program).map_err(|error| self.abort_analysis(error)).ok()?;
     let line_index = LineIndex::new(program.source_text);

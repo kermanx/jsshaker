@@ -25,6 +25,19 @@ impl<'a> FunctionValue<'a> {
     &'a self,
     analyzer: &mut Analyzer<'a>,
     dep: Dep<'a>,
+    this: Entity<'a>,
+    args: ArgumentsValue<'a>,
+    include: bool,
+  ) -> Entity<'a> {
+    analyzer.with_analysis_frame(|analyzer| {
+      self.call_inner::<IS_CTOR>(analyzer, dep, this, args, include)
+    })
+  }
+
+  fn call_inner<const IS_CTOR: bool>(
+    &'a self,
+    analyzer: &mut Analyzer<'a>,
+    dep: Dep<'a>,
     mut this: Entity<'a>,
     mut args: ArgumentsValue<'a>,
     include: bool,
@@ -74,6 +87,9 @@ impl<'a> FunctionValue<'a> {
       _ => unreachable!(),
     };
 
+    if analyzer.analysis_aborted() {
+      return analyzer.factory.unknown;
+    }
     let ret_val = if IS_CTOR { analyzer.constructor_result(ret_val, this) } else { ret_val };
 
     if let Some(cache_key) = cache_key {

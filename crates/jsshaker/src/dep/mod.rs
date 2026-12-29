@@ -58,7 +58,9 @@ pub type DepVec<'a> = allocator::Vec<'a, Dep<'a>>;
 impl<'a> Analyzer<'a> {
   #[inline]
   pub fn include(&mut self, dep: impl DepTrait<'a> + 'a) {
-    dep.include(self);
+    if !self.analysis_aborted() {
+      dep.include(self);
+    }
   }
 
   pub fn dep(&self, dep: impl CustomDepTrait<'a> + 'a) -> Dep<'a> {

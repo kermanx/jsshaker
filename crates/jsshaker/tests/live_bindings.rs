@@ -435,3 +435,19 @@ fn long_dynamic_import_chain_drains_once_even_with_a_back_edge() {
     @r#"1002 files, last edge: import("./0.mjs");"#
   );
 }
+
+#[test]
+fn builtin_reentry_in_a_dependency_emits_no_partial_graph() {
+  let result = shake(
+    "import './dep.mjs'; export const value = 42",
+    &[(
+      "dep.mjs",
+      "const apply = (() => {}).apply, args = [apply, null];
+                   args[1] = args; apply.apply(apply, args)",
+    )],
+  );
+  assert_snapshot!(
+    format!("{} files, {:?}", result.codegen_return.len(), result.diagnostics),
+    @r#"0 files, {"Analysis exceeded the maximum call depth of 256"}"#
+  );
+}

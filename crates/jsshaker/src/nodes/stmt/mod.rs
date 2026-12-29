@@ -45,6 +45,9 @@ impl<'a> Analyzer<'a> {
   }
 
   pub fn init_statement(&mut self, node: &'a Statement) {
+    if self.analysis_aborted() {
+      return;
+    }
     self.push_span(node);
     match node {
       match_declaration!(Statement) => {
