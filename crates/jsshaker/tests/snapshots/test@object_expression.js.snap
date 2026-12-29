@@ -18,8 +18,11 @@ export function main() {
 	effect(1);
 }
 export function modify_self_in_getter() {
-	const { a: __unused_3616, b: changed } = { get a() {
-		this.b = {};
-	} };
+	const { a: __unused_3616, b: changed } = {
+		get a() {
+			this.b = {};
+		},
+		b: 0
+	};
 	return changed;
 }

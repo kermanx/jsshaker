@@ -63,6 +63,7 @@ impl<'a> ObjectValue<'a> {
       return escaped::set_property(analyzer, dep, key, value);
     }
 
+    let deps = analyzer.dep(deps);
     let value = analyzer.factory.computed(value, deps);
     let non_mangable_value = analyzer.factory.computed(value, key);
 
@@ -102,6 +103,7 @@ impl<'a> ObjectValue<'a> {
             }
             property.enumerable = true;
           }
+          let key = if property.definite { key } else { analyzer.factory.computed(key, deps) };
           if property.set(
             analyzer,
             is_exhaustive,
@@ -164,7 +166,7 @@ impl<'a> ObjectValue<'a> {
               ObjectPropertyValue::Field(value, false)
             }),
             non_existent: DepCollector::new(analyzer.factory.vec()),
-            key: Some(key),
+            key: Some(analyzer.factory.computed(key, deps)),
             mangling: if mangable { key_atom } else { None },
           },
         );

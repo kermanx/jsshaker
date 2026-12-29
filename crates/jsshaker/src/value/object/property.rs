@@ -35,7 +35,7 @@ pub struct ObjectProperty<'a> {
   pub possible_values: allocator::Vec<'a, ObjectPropertyValue<'a>>,
   /// Why this property is non-existent
   pub non_existent: DepCollector<'a>,
-  /// The key entity. None if it is just Literal(key)
+  /// The key entity that established insertion position. None if it is just Literal(key).
   pub key: Option<Entity<'a>>,
   /// key_atom if this property's key is mangable
   pub mangling: Option<MangleAtom>,
@@ -201,6 +201,17 @@ impl<'a> ObjectProperty<'a> {
     }
 
     if writable {
+      // Any write while the key might be absent could establish its position.
+      // A definite deletion clears all earlier candidates.
+      if !is_private_identifier && !self.definite {
+        self.key = Some(if self.possible_values.is_empty() {
+          key
+        } else {
+          analyzer.factory.computed(key, self.key)
+        });
+        self.mangling = key_atom;
+      }
+
       if !non_det || is_exhaustive {
         // Remove all writable fields
         self
@@ -212,11 +223,6 @@ impl<'a> ObjectProperty<'a> {
         // Keep the deletion dependency. Recreating a field may rely on it
         // to bypass the old setter, even if another write replaces this value.
         self.definite = true;
-
-        if !is_private_identifier {
-          self.key = Some(key);
-          self.mangling = key_atom;
-        }
       }
 
       if is_exhaustive {
