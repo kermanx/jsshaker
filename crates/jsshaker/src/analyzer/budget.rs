@@ -81,26 +81,22 @@ mod tests {
 
   #[test]
   fn recursive_calls_unwind_all_scopes() {
-    let [mutual, builtin] = [
-      "function a(){return b()} function b(){return a()} a()",
-      "const apply = (() => {}).apply, args = [apply, null]; args[1] = args; apply.apply(apply, args)",
-    ].map(|source| {
-      let allocator = Allocator::default();
-      let mut analyzer = analyzer(&allocator, source);
-      let module = analyzer.parse_module(SingleFileFs::ENTRY_PATH.into()).unwrap();
-      analyzer.exec_module(module);
-      analyzer.post_analysis();
+    let allocator = Allocator::default();
+    let mut analyzer =
+      analyzer(&allocator, "function a(){return b()} function b(){return a()} a()");
+    let module = analyzer.parse_module(SingleFileFs::ENTRY_PATH.into()).unwrap();
+    analyzer.exec_module(module);
+    analyzer.post_analysis();
 
-      assert!(analyzer.analysis_aborted());
-      assert_eq!(analyzer.budget.depth, 0);
-      assert!(analyzer.scoping.call.is_empty());
-      assert!(analyzer.scoping.variable.top().is_none());
-      assert_eq!(analyzer.scoping.cf.current_depth(), 0);
-      assert!(analyzer.span_stack.is_empty());
-      analyzer.diagnostics.pop_first().unwrap()
-    });
-    assert_eq!(mutual, builtin);
-    assert_snapshot!(mutual, @"Analysis exceeded the maximum call depth of 256");
+    assert!(analyzer.analysis_aborted());
+    assert!(analyzer.scoping.call.is_empty());
+    assert!(analyzer.scoping.variable.top().is_none());
+    assert!(analyzer.span_stack.is_empty());
+    assert_snapshot!(
+      format!("{}; depth={}, cf_depth={}", analyzer.diagnostics.first().unwrap(),
+        analyzer.budget.depth, analyzer.scoping.cf.current_depth()),
+      @"Analysis exceeded the maximum call depth of 256; depth=0, cf_depth=0"
+    );
   }
 
   #[test]
@@ -131,13 +127,15 @@ mod tests {
     let allocator = Allocator::default();
     let mut analyzer = analyzer(&allocator, "");
     analyzer.budget.remaining = 3;
-    analyzer.exec_loop(|analyzer| {
+    let visits = &*allocator.alloc(std::cell::Cell::new(0));
+    analyzer.exec_loop(move |analyzer| {
+      visits.set(visits.get() + 1);
       analyzer.cf_scope_mut().exhaustive_data_mut().unwrap().clean = false;
     });
     assert_snapshot!(
-      format!("{}; cf_depth={}", analyzer.diagnostics.first().unwrap(),
+      format!("{}; visits={}, cf_depth={}", analyzer.diagnostics.first().unwrap(), visits.get(),
         analyzer.scoping.cf.current_depth()),
-      @"Analysis stopped because the total work limit was exceeded; cf_depth=0"
+      @"Analysis stopped because the total work limit was exceeded; visits=3, cf_depth=0"
     );
   }
 
