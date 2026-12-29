@@ -422,3 +422,16 @@ fn dynamic_import_fallback_preserves_possible_targets_and_runtime_rejections() {
     export const name = "a";
     "#);
 }
+
+#[test]
+fn long_dynamic_import_chain_drains_once_even_with_a_back_edge() {
+  let modules: Vec<_> = (0..1001)
+    .map(|i| (format!("{i}.mjs"), format!("import('./{}.mjs')", (i + 1) % 1001)))
+    .collect();
+  let files: Vec<_> = modules.iter().map(|(name, code)| (name.as_str(), code.as_str())).collect();
+  let result = shake("import('./0.mjs')", &files);
+  assert_snapshot!(
+    format!("{} files, last edge: {}", result.codegen_return.len(), result.codegen_return["1000.mjs"].code),
+    @r#"1002 files, last edge: import("./0.mjs");"#
+  );
+}

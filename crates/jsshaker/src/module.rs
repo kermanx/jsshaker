@@ -1,6 +1,6 @@
 mod exports;
 
-use std::{cell::RefCell, mem};
+use std::{cell::RefCell, collections::VecDeque, mem};
 
 use line_index::LineIndex;
 use oxc::{
@@ -133,7 +133,7 @@ pub struct Modules<'a> {
   pub modules: IndexVec<ModuleId, ModuleInfo<'a>>,
   paths: FxHashMap<String, ModuleId>,
   links: RefCell<FxHashMap<(ModuleId, Atom<'a>), exports::Link<'a>>>,
-  pub(crate) dynamic_imports: Vec<ModuleId>,
+  pub(crate) dynamic_imports: VecDeque<ModuleId>,
   pub(crate) dynamic_patterns: FxHashSet<DepAtom>,
   pub(crate) opaque_candidates: Vec<String>,
 }
@@ -234,7 +234,7 @@ impl<'a> Analyzer<'a> {
     let module = &mut self.modules.modules[id];
     if !module.dynamic {
       module.dynamic = true;
-      self.modules.dynamic_imports.push(id);
+      self.modules.dynamic_imports.push_back(id);
     }
   }
 

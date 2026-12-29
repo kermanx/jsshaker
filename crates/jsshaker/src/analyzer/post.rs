@@ -15,9 +15,9 @@ impl Analyzer<'_> {
         panic!("Possible infinite loop in post analysis");
       }
 
-      // A dynamic import runs after its caller, including when discovered by a callback.
-      // Promise resolution can observe namespace exports (including a callable `then`).
-      for id in std::mem::take(&mut self.modules.dynamic_imports) {
+      // Each module enters the queue at most once. Drain newly discovered
+      // targets in request order without charging graph depth as replay rounds.
+      while let Some(id) = self.modules.dynamic_imports.pop_front() {
         self.push_non_det_cf_scope();
         self.exec_module(id);
         self.include_exports(id);
