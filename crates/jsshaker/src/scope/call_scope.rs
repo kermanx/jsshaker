@@ -1,6 +1,7 @@
 use std::mem;
 
-use oxc::allocator;
+use oxc::{allocator, semantic::SymbolId};
+use rustc_hash::FxHashSet;
 
 use super::variable_scope::VariableScopeId;
 use crate::{
@@ -20,6 +21,8 @@ pub struct CallScope<'a> {
   pub cf_scope_depth: usize,
   pub body_variable_scope: VariableScopeId,
   pub returned_values: Vec<Entity<'a>>,
+  /// Reuse loop widening within this activation. Another call has fresh bindings.
+  pub exhausted_variables: FxHashSet<SymbolId>,
   pub recursive_closures: Vec<&'a FunctionValue<'a>>,
   pub is_async: bool,
   pub is_generator: bool,
@@ -48,6 +51,7 @@ impl<'a> CallScope<'a> {
       cf_scope_depth,
       body_variable_scope,
       returned_values: Vec::new(),
+      exhausted_variables: FxHashSet::default(),
       recursive_closures: Vec::new(),
       is_async,
       is_generator,

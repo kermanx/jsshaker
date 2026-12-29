@@ -156,13 +156,7 @@ impl<'a> Analyzer<'a> {
         // Re-declaration
       }
     } else {
-      let exhausted = if fn_value.is_none()
-        && let Some(exhausted_variables) = &self.exhausted_variables
-      {
-        exhausted_variables.contains(&(self.current_module, symbol))
-      } else {
-        false
-      };
+      let exhausted = fn_value.is_none() && self.call_scope().exhausted_variables.contains(&symbol);
 
       let variable = self.allocator.alloc(RefCell::new(Variable {
         kind,
@@ -175,7 +169,7 @@ impl<'a> Analyzer<'a> {
         exhausted: exhausted
           .then(|| self.factory.lazy_dep(self.factory.vec1(self.dep((fn_value, decl_node))))),
         exhausted_forever: false,
-        value: if exhausted { Some(self.factory.unknown) } else { fn_value },
+        value: if exhausted && kind.is_var() { Some(self.factory.unknown) } else { fn_value },
         decl_node,
       }));
       self.scoping.variable.get_mut(scope).variables.insert(symbol, variable);
@@ -201,6 +195,7 @@ impl<'a> Analyzer<'a> {
         // Do nothing
       }
     } else if let Some(deps) = variable.exhausted {
+      variable.value = Some(self.factory.unknown);
       drop(variable);
       deps.push(self, self.dep((init_node, value)));
     } else {
@@ -310,6 +305,10 @@ impl<'a> Analyzer<'a> {
         let value = self.read_export(module, import, true, &mut Default::default());
         self.include(value);
       }
+    } else if variable.value.is_none() && !kind.is_redeclarable() {
+      drop(variable);
+      self.handle_tdz();
+      self.include((decl_node, new_val));
     } else if kind.is_const() {
       drop(variable);
       self.throw_builtin_error("Cannot assign to const variable");
@@ -337,13 +336,8 @@ impl<'a> Analyzer<'a> {
         }
       } else {
         let old_val = variable.value;
-        let mut exhaustive = if old_val.is_some() || variable.kind.is_redeclarable() {
-          self.track_write(target_cf_scope, ReadWriteTarget::Variable(scope, symbol))
-        } else {
-          // TDZ write
-          self.handle_tdz();
-          Some(false)
-        };
+        let mut exhaustive =
+          self.track_write(target_cf_scope, ReadWriteTarget::Variable(scope, symbol));
         drop(variable);
         if self.request_exhaustive_callbacks(ReadWriteTarget::Variable(scope, symbol)) {
           exhaustive = Some(true);
@@ -351,9 +345,10 @@ impl<'a> Analyzer<'a> {
 
         let mut variable = variable_cell.borrow_mut();
         if let Some(exhaustive_forever) = exhaustive {
-          let module_id = self.current_module;
-          if let Some(exhausted_variables) = &mut self.exhausted_variables {
-            exhausted_variables.insert((module_id, symbol));
+          if self.config.remember_exhausted_variables
+            && target_cf_scope > self.call_scope().cf_scope_depth
+          {
+            self.call_scope_mut().exhausted_variables.insert(symbol);
           }
           variable.exhausted = Some(
             self
@@ -387,7 +382,9 @@ impl<'a> Analyzer<'a> {
       } else {
         let old_variable = *variable;
         variable.exhausted = Some(self.factory.included_lazy_dep);
-        variable.value = Some(self.factory.unknown);
+        if variable.value.is_some() || variable.kind.is_var() {
+          variable.value = Some(self.factory.unknown);
+        }
         drop(variable);
 
         self.include(old_variable.decl_node);
