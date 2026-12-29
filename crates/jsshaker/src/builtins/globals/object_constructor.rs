@@ -161,25 +161,31 @@ impl<'a> Builtins<'a> {
   }
 
   fn create_object_freeze_impl(&self) -> Entity<'a> {
-    self.factory.implemented_builtin_fn("Object.freeze", |analyzer, dep, _, args| {
+    self.factory.implemented_builtin_fn("Object.freeze", |analyzer, dep, this, args| {
       let object = args.get(analyzer, 0);
-      if analyzer.config.preserve_property_attributes {
-        object.unknown_mutate(analyzer, dep);
-        object
-      } else {
-        // TODO: Actually freeze the object
-        analyzer.factory.computed(object, dep)
+      let dep = analyzer.dep((dep, object.get_shallow_dep(analyzer.factory)));
+      if let Some(target) = object.as_object() {
+        target.note_possible_non_configurable(analyzer, dep);
+        if analyzer.config.preserve_property_attributes {
+          object.unknown_mutate(analyzer, dep);
+        }
+      } else if object.test_nullish() != Some(true)
+        && object.test_typeof().intersects(TypeofResult::Object | TypeofResult::Function)
+      {
+        escaped::builtin_call(analyzer, dep, this, args);
       }
+      analyzer.factory.computed(object, dep)
     })
   }
 
   fn create_object_define_property_impl(&self) -> Entity<'a> {
-    self.factory.implemented_builtin_fn("Object.defineProperty", |analyzer, dep, _, args| {
+    self.factory.implemented_builtin_fn("Object.defineProperty", |analyzer, dep, this, args| {
       let object = args.get(analyzer, 0);
       let key = args.get(analyzer, 1).coerce_property_key(analyzer);
       let descriptor = args.get(analyzer, 2);
 
       'trackable: {
+        let Some(target) = object.as_object() else { break 'trackable };
         if analyzer.config.preserve_property_attributes {
           break 'trackable;
         }
@@ -188,6 +194,7 @@ impl<'a> Builtins<'a> {
         }
         let enumerated = descriptor.enumerate_properties(analyzer, dep);
         let mut value = None;
+        let mut configurable = false;
         let mut deps = vec![];
         for (definite, key, value2) in enumerated.known.into_values() {
           if !definite {
@@ -204,7 +211,12 @@ impl<'a> Builtins<'a> {
               // FIXME: This is not safe, but OK for now.
               value = Some(self.factory.computed_unknown((value2, key, value)));
             }
-            "set" | "enumerable" | "configurable" | "writable" => {
+            "configurable" => {
+              configurable = value2.test_truthy() == Some(true);
+              deps.push(key);
+              deps.push(value2);
+            }
+            "set" | "enumerable" | "writable" => {
               // TODO: actually handle these
               deps.push(key);
               deps.push(value2);
@@ -243,11 +255,14 @@ impl<'a> Builtins<'a> {
         ));
 
         analyzer.add_callsite_dep(deps);
+        if !configurable {
+          target.note_possible_non_configurable(analyzer, analyzer.dep((deps, descriptor)));
+        }
 
         return self.factory.computed(object, deps);
       }
 
-      object.unknown_mutate(analyzer, (dep, key, descriptor));
+      escaped::builtin_call(analyzer, dep, this, args);
       object
     })
   }

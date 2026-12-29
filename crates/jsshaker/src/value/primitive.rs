@@ -8,7 +8,7 @@ use crate::{
   builtins::BuiltinPrototype,
   dep::Dep,
   entity::Entity,
-  value::LiteralValue,
+  value::{LiteralValue, literal::string::delete_string_property},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -66,8 +66,10 @@ impl<'a> ValueTrait<'a> for PrimitiveValue {
     }
   }
 
-  fn delete_property(&'a self, _analyzer: &mut Analyzer<'a>, _dep: Dep<'a>, _key: Entity<'a>) {
-    // No effect
+  fn delete_property(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>, key: Entity<'a>) {
+    if self.maybe_string() {
+      delete_string_property(analyzer, dep, key, None);
+    }
   }
 
   fn call(

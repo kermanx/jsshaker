@@ -1,0 +1,32 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/delete_failures.js
+---
+function attempt(fn) {
+	try {
+		effect(fn());
+	} catch (e) {
+		effect(e.name);
+	}
+}
+const frozen = { x: 1 };
+Object.freeze(frozen);
+attempt(() => delete frozen.x);
+const defined = {};
+Object.defineProperty(defined, "x", { value: 1 });
+attempt(() => delete defined.x);
+attempt(() => delete "😀"[1]);
+effect(true);
+attempt(() => {
+	delete [].length;
+});
+attempt(() => delete [,].length);
+effect(true);
+attempt(() => delete (void 0)._);
+attempt(() => delete { a: null }.a[effect("key"), "_"]);
+const proxy = new Proxy({}, { deleteProperty(__unused_0086, key) {
+	effect("delete trap", key);
+	return false;
+} });
+attempt(() => delete proxy?.x);

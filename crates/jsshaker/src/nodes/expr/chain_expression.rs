@@ -3,7 +3,7 @@ use oxc::ast::{
   match_member_expression,
 };
 
-use crate::{analyzer::Analyzer, entity::Entity, transformer::Transformer};
+use crate::{analyzer::Analyzer, build_effect, entity::Entity, transformer::Transformer};
 
 impl<'a> Analyzer<'a> {
   pub fn exec_chain_expression(&mut self, node: &'a ChainExpression<'a>) -> Entity<'a> {
@@ -53,11 +53,21 @@ impl<'a> Transformer<'a> {
   ) -> Option<Expression<'a>> {
     let ChainExpression { expression, .. } = node;
 
-    match expression {
+    let result = match expression {
       ChainElement::CallExpression(node) => self.transform_call_expression_in_chain(node, need_val),
       node => self.transform_member_expression_read_in_chain(node.to_member_expression(), need_val),
+    };
+
+    match result {
+      // Preserve the chain boundary when the transformed expression is used as a base or callee.
+      Ok(Some(
+        expression @ (match_member_expression!(Expression) | Expression::CallExpression(_)),
+      )) => Some(self.ast.expression_chain(node.span, expression.into_chain_element().unwrap())),
+      Err(effects) if need_val => {
+        Some(build_effect!(self.ast, node.span, effects; self.ast.void_0(node.span)))
+      }
+      Ok(expression) | Err(expression) => expression,
     }
-    .unwrap_or_else(|v| v)
   }
 
   pub fn transform_expression_in_chain(

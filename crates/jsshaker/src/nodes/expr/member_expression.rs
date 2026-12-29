@@ -1,14 +1,11 @@
 use oxc::{
-  ast::ast::{
-    ComputedMemberExpression, Expression, MemberExpression, PrivateFieldExpression,
-    StaticMemberExpression,
-  },
+  ast::ast::{Expression, MemberExpression},
   span::GetSpan,
 };
 
 use crate::{
-  analyzer::Analyzer, ast::AstKind2, build_effect, entity::Entity, transformer::Transformer,
-  value::TypeofResult,
+  analyzer::Analyzer, ast::AstKind2, build_effect, dep::DepTrait, entity::Entity,
+  transformer::Transformer, value::TypeofResult,
 };
 
 pub type MemberExpressionReadResult<'a> =
@@ -22,18 +19,14 @@ pub struct MemberExpressionReference<'a> {
 }
 
 impl<'a> MemberExpressionReference<'a> {
-  fn property_key(self, analyzer: &mut Analyzer<'a>) -> Entity<'a> {
+  fn property_key(self, analyzer: &mut Analyzer<'a>, dep: AstKind2<'a>) -> Entity<'a> {
     if matches!(self.node, MemberExpression::ComputedMemberExpression(_)) {
       if self.object.test_nullish() != Some(true)
         && self.key.test_nullish() != Some(true)
         && self.key.test_typeof().intersects(TypeofResult::Object | TypeofResult::Function)
       {
         // Keep the access when converting the key can call user code.
-        analyzer.include((
-          AstKind2::MemberExpression(self.node),
-          self.object.get_shallow_dep(analyzer.factory),
-          self.key,
-        ));
+        analyzer.include((dep, self.object.get_shallow_dep(analyzer.factory), self.key));
         analyzer.global_effect();
       }
       let key = self.key.coerce_property_key(analyzer);
@@ -45,8 +38,8 @@ impl<'a> MemberExpressionReference<'a> {
   }
 
   pub fn read(self, analyzer: &mut Analyzer<'a>) -> Entity<'a> {
-    let key = self.property_key(analyzer);
     let dep = AstKind2::MemberExpression(self.node);
+    let key = self.property_key(analyzer, dep);
     if self.node.object().is_super()
       && let Some(base) = self.object.as_object()
     {
@@ -63,8 +56,8 @@ impl<'a> MemberExpressionReference<'a> {
   }
 
   pub fn write(self, analyzer: &mut Analyzer<'a>, value: Entity<'a>) {
-    let key = self.property_key(analyzer);
     let dep = AstKind2::MemberExpression(self.node);
+    let key = self.property_key(analyzer, dep);
     let object = self.object;
 
     analyzer.add_assoc_dep(dep, object.get_shallow_dep(analyzer.factory));
@@ -77,6 +70,20 @@ impl<'a> MemberExpressionReference<'a> {
     } else {
       object.set_property(analyzer, dep, key, value);
     }
+  }
+
+  fn delete(self, analyzer: &mut Analyzer<'a>, dep: AstKind2<'a>) {
+    let key = self.property_key(analyzer, dep);
+    if !self.node.optional() && self.object.test_nullish() != Some(false) {
+      // The computed key is evaluated before a nullish base throws.
+      analyzer.include((
+        dep,
+        self.object.get_shallow_dep(analyzer.factory),
+        self.key.get_shallow_dep(analyzer.factory),
+      ));
+      analyzer.global_effect();
+    }
+    self.object.delete_property(analyzer, dep, key);
   }
 }
 
@@ -96,6 +103,45 @@ impl<'a> Analyzer<'a> {
     &mut self,
     node: &'a MemberExpression<'a>,
   ) -> MemberExpressionReadResult<'a> {
+    let (scope_count, object, undefined) = self.exec_member_expression_object_in_chain(node)?;
+    let key = self.exec_member_key(node, None::<Entity<'a>>);
+    let value = MemberExpressionReference { node, object, key }.read(self);
+
+    Ok((scope_count, value, undefined, object))
+  }
+
+  pub(super) fn exec_member_expression_delete(
+    &mut self,
+    node: &'a MemberExpression<'a>,
+    dep: AstKind2<'a>,
+  ) -> Entity<'a> {
+    let Ok((scope_count, object, undefined)) = self.exec_member_expression_object_in_chain(node)
+    else {
+      return self.factory.r#true;
+    };
+
+    if matches!(node, MemberExpression::PrivateFieldExpression(_)) {
+      self.add_diagnostic("SyntaxError: private fields can't be deleted");
+      self.include_atom(dep);
+    } else {
+      // A key's effects must stay inside any preceding optional guard.
+      let guard = undefined.map(|_| (dep, object.get_shallow_dep(self.factory)));
+      let key = self.exec_member_key(node, guard);
+      MemberExpressionReference { node, object, key }.delete(self, dep);
+    }
+    self.pop_multiple_cf_scopes(scope_count);
+
+    if self.is_included(dep) {
+      self.factory.computed(self.factory.unknown_boolean, dep)
+    } else {
+      self.factory.r#true
+    }
+  }
+
+  fn exec_member_expression_object_in_chain(
+    &mut self,
+    node: &'a MemberExpression<'a>,
+  ) -> Result<(usize, Entity<'a>, Option<Entity<'a>>), Entity<'a>> {
     let (mut scope_count, object, mut undefined) = self.exec_expression_in_chain(node.object())?;
 
     let dep_id = AstKind2::MemberExpression(node);
@@ -131,10 +177,7 @@ impl<'a> Analyzer<'a> {
       scope_count += 1;
     }
 
-    let key = self.exec_member_key(node, None);
-    let value = MemberExpressionReference { node, object, key }.read(self);
-
-    Ok((scope_count, value, undefined, object))
+    Ok((scope_count, object, undefined))
   }
 
   pub fn exec_member_expression_reference(
@@ -149,7 +192,7 @@ impl<'a> Analyzer<'a> {
   fn exec_member_key(
     &mut self,
     node: &'a MemberExpression<'a>,
-    dep: Option<Entity<'a>>,
+    dep: Option<impl DepTrait<'a> + 'a>,
   ) -> Entity<'a> {
     match node {
       MemberExpression::ComputedMemberExpression(node) => {
@@ -195,73 +238,33 @@ impl<'a> Transformer<'a> {
         _ => None,
       };
 
-      let Some(key_effect) = key_effect else {
-        return self.transform_expression_in_chain(node.object(), false);
-      };
-      let object = self.transform_expression_in_chain(node.object(), need_optional)?;
-      return Ok(if need_optional {
+      let object =
+        self.transform_expression_in_chain(node.object(), need_optional && key_effect.is_some())?;
+      return Ok(if need_optional && let Some(key_effect) = key_effect {
         Some(self.build_chain_expression_mock(node.span(), object.unwrap(), key_effect))
       } else {
         build_effect!(&self.ast, node.span(), object, key_effect)
       });
     }
 
-    Ok(match node {
+    let object = self.transform_expression_in_chain(node.object(), true)?.unwrap();
+    Ok(Some(match node {
       MemberExpression::ComputedMemberExpression(node) => {
-        let ComputedMemberExpression { span, object, expression, .. } = node.as_ref();
-
-        let object = self.transform_expression_in_chain(object, need_read)?.unwrap();
-        let key = self.transform_expression(expression, need_read);
-
-        if need_read {
-          Some(Expression::from(self.ast.member_expression_computed(
-            *span,
-            object,
-            key.unwrap(),
-            need_optional,
-          )))
-        } else {
-          build_effect!(&self.ast, *span, object, key)
-        }
+        let key = self.transform_expression(&node.expression, true).unwrap();
+        self.ast.member_expression_computed(node.span, object, key, need_optional).into()
       }
       MemberExpression::StaticMemberExpression(node) => {
-        let StaticMemberExpression { span, object, property, .. } = node.as_ref();
-
-        let object = self.transform_expression(object, need_read);
-
-        if need_read {
-          Some(Expression::from(self.ast.member_expression_static(
-            *span,
-            object.unwrap(),
-            self.transform_identifier_name(property),
-            need_optional,
-          )))
-        } else {
-          object
-        }
+        let property = self.transform_identifier_name(&node.property);
+        self.ast.member_expression_static(node.span, object, property, need_optional).into()
       }
       MemberExpression::PrivateFieldExpression(node) => {
-        let PrivateFieldExpression { span, object, field, .. } = node.as_ref();
-
-        let object = self.transform_expression(object, need_read);
-
-        if need_read {
-          Some(
-            self
-              .ast
-              .member_expression_private_field_expression(
-                *span,
-                object.unwrap(),
-                self.transform_private_identifier(field, true).unwrap(),
-                need_optional,
-              )
-              .into(),
-          )
-        } else {
-          object
-        }
+        let field = self.transform_private_identifier(&node.field, true).unwrap();
+        self
+          .ast
+          .member_expression_private_field_expression(node.span, object, field, need_optional)
+          .into()
       }
-    })
+    }))
   }
 
   pub fn transform_member_reference_effect(

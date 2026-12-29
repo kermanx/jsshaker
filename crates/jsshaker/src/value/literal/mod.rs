@@ -111,14 +111,18 @@ impl<'a> ValueTrait<'a> for LiteralValue<'a> {
     }
   }
 
-  fn delete_property(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>, _key: Entity<'a>) {
-    if matches!(self, LiteralValue::Null | LiteralValue::Undefined) {
-      analyzer.throw_builtin_error("Cannot delete property of null or undefined");
-      if analyzer.config.preserve_exceptions {
-        analyzer.include(dep);
+  fn delete_property(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>, key: Entity<'a>) {
+    match self {
+      LiteralValue::Null | LiteralValue::Undefined => {
+        analyzer.throw_builtin_error("Cannot delete property of null or undefined");
+        if analyzer.config.preserve_exceptions {
+          analyzer.include(dep);
+        }
       }
-    } else {
-      // No effect
+      LiteralValue::String(value, atom) => {
+        value.delete_property(analyzer, analyzer.dep((dep, *atom)), key)
+      }
+      _ => {}
     }
   }
 

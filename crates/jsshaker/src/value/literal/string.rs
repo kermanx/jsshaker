@@ -113,8 +113,8 @@ impl<'a> ValueTrait<'a> for Atom<'a> {
     }
   }
 
-  fn delete_property(&'a self, _analyzer: &mut Analyzer<'a>, _dep: Dep<'a>, _key: Entity<'a>) {
-    // No effect
+  fn delete_property(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>, key: Entity<'a>) {
+    delete_string_property(analyzer, dep, key, Some(self.as_str()));
   }
 
   fn call(
@@ -215,13 +215,10 @@ impl<'a> ValueTrait<'a> for Atom<'a> {
   }
 
   fn test_has_own(&self, key: PropertyKeyValue<'a>, check_proto: bool) -> Option<bool> {
-    if let PropertyKeyValue::String(key) = key {
-      let key = key.as_str();
-      if key == "length"
-        || parse_canonical_index(key).is_some_and(|idx| self.encode_utf16().nth(idx).is_some())
-      {
-        return Some(true);
-      }
+    if let PropertyKeyValue::String(key) = key
+      && has_string_property(key.as_str(), Some(self.as_str()))
+    {
+      return Some(true);
     }
     if check_proto { None } else { Some(false) }
   }
@@ -229,6 +226,30 @@ impl<'a> ValueTrait<'a> for Atom<'a> {
   fn as_cacheable(&self, _factory: &Factory<'a>) -> Option<Cacheable<'a>> {
     Some(Cacheable::String(self.as_str(), SkipHashEq(None)))
   }
+}
+
+pub(crate) fn delete_string_property<'a>(
+  analyzer: &mut Analyzer<'a>,
+  dep: Dep<'a>,
+  key: Entity<'a>,
+  string: Option<&str>,
+) {
+  if key.test_typeof().contains(TypeofResult::String)
+    && key.get_literals(analyzer).is_none_or(|keys| {
+      keys.into_iter().any(|key| {
+        let LiteralValue::String(key, _) = key else { return false };
+        has_string_property(key.as_str(), string)
+      })
+    })
+  {
+    escaped::delete_property(analyzer, dep, key);
+  }
+}
+
+fn has_string_property(key: &str, string: Option<&str>) -> bool {
+  key == "length"
+    || parse_canonical_index(key)
+      .is_some_and(|index| string.is_none_or(|s| s.encode_utf16().nth(index).is_some()))
 }
 
 fn get_known_instance_property<'a>(

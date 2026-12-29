@@ -8,8 +8,26 @@ use crate::{
 };
 
 impl<'a> ObjectValue<'a> {
+  pub fn note_possible_non_configurable(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) {
+    if self.immutable || self.included.get() {
+      return escaped::unknown_mutate(analyzer, dep);
+    }
+
+    let (target_depth, is_exhaustive, _, deps) = self.prepare_mutation(analyzer, dep);
+    let dep = analyzer.dep((self.non_configurable_dep.get(), deps));
+    self.non_configurable_dep.set(Some(dep));
+
+    let target = ReadWriteTarget::ObjectAll(self.object_id());
+    analyzer.track_write(target_depth, target);
+    analyzer.request_exhaustive_callbacks(target);
+    if is_exhaustive {
+      self.include(analyzer);
+    }
+  }
+
   pub fn delete_property(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>, key: Entity<'a>) {
-    if self.included.get() {
+    if self.included.get() || self.immutable || self.non_configurable_dep.get().is_some() {
+      self.include(analyzer);
       return escaped::delete_property(analyzer, dep, key);
     }
 
