@@ -111,6 +111,43 @@ impl<'a> ObjectValue<'a> {
     true
   }
 
+  pub fn try_init_instance_field(
+    &'a self,
+    analyzer: &mut Analyzer<'a>,
+    dep: Dep<'a>,
+    key: Entity<'a>,
+    value: Entity<'a>,
+  ) -> bool {
+    if self.immutable
+      || self.included_as_prototype.get()
+      || self.rest.is_some()
+      || self.non_configurable_dep.get().is_some()
+    {
+      return false;
+    }
+    let (depth, exhaustive, non_det, deps) = self.prepare_mutation(analyzer, dep);
+    if exhaustive {
+      return false;
+    }
+    let literal = key.get_literal(analyzer);
+    // Enumerability is a single flag. A conditional redefinition may
+    // change it on just one path.
+    if (non_det || literal.is_none()) && self.keyed.borrow().values().any(|p| !p.enumerable) {
+      return false;
+    }
+    let target = match literal {
+      Some(name) => ReadWriteTarget::ObjectField(self.object_id(), name.into()),
+      None => ReadWriteTarget::ObjectAll(self.object_id()),
+    };
+    let dep = analyzer.dep(deps);
+    let key = analyzer.factory.computed(key, dep);
+    let value = analyzer.factory.computed(value, dep);
+    self.init_property(analyzer, PropertyKind::Init, key, value, !non_det);
+    analyzer.track_write(depth, target);
+    analyzer.request_exhaustive_callbacks(target);
+    true
+  }
+
   pub fn init_property(
     &self,
     analyzer: &mut Analyzer<'a>,

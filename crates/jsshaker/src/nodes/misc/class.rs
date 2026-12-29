@@ -355,14 +355,15 @@ impl<'a> Analyzer<'a> {
       {
         let value = self.exec_property_definition(node);
         let key = self.factory.computed(key.unwrap(), value.get_shallow_dep(self.factory));
-        // Public class fields use DefineField semantics: they create an own data
-        // property and never invoke an inherited setter. Model that as property
-        // initialization instead of an ordinary assignment.
-        if let Some(object) = this.value.as_object() {
-          object.init_property(self, PropertyKind::Init, key, value, true);
-        } else {
-          this.set_property(self, self.factory.no_dep, key, value);
+        // DefineField bypasses inherited accessors. A base constructor can
+        // also return a receiver that has already escaped.
+        if let Some(object) = this.value.as_object()
+          && object.try_init_instance_field(self, this.get_shallow_dep(self.factory), key, value)
+        {
+          continue;
         }
+        self.include((this, key, value));
+        self.global_effect();
       }
     }
   }

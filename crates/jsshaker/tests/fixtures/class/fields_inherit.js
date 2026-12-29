@@ -12,3 +12,14 @@ class Child extends Base {
 }
 const child = new Child();
 console.log(child.value, child.readonly, Object.hasOwn(child, "value"));
+
+const target = {};
+Object.defineProperty(target, "x", { value: 5, configurable: true });
+class SharedBase {
+  constructor() { return target; }
+}
+class SharedChild extends SharedBase {
+  x = 2;
+}
+if (flag) new SharedChild();
+console.log(target.x, Object.keys(target));

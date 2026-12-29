@@ -4,3 +4,18 @@ expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/class/fields_inherit.js
 ---
 console.log(3, 2, true);
+const target = {};
+Object.defineProperty(target, "x", {
+	value: 5,
+	configurable: true
+});
+class SharedBase {
+	constructor() {
+		return target;
+	}
+}
+class SharedChild extends SharedBase {
+	x = 2;
+}
+if (flag) new SharedChild();
+console.log(target.x, Object.keys(target));
