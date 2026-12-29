@@ -53,4 +53,8 @@ try {
 } catch {
 	console.log("null receiver");
 }
+function named() {}
+console.log(Object.hasOwn(named, "name"), Object.hasOwn(() => {}, "length"));
+delete named.name;
+console.log(Object.hasOwn(named, "name"), "name" in named);
 var __unused__;
