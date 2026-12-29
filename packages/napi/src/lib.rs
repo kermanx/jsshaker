@@ -18,6 +18,8 @@ pub struct Options {
   #[napi(ts_type = "'react'")]
   pub jsx: Option<String>,
   pub source_map: Option<bool>,
+  #[napi(ts_type = "'module' | 'script'")]
+  pub source_type: Option<String>,
 
   pub advanced: Option<bool>,
   #[napi(ts_type = "'enabled' | 'disabled' | 'all'")]
@@ -90,6 +92,11 @@ fn resolve_options<F: Vfs>(vfs: F, options: Options) -> Result<JsShakerOptions<F
     "smallest" => TreeShakeConfig::smallest(),
     "disabled" => TreeShakeConfig::disabled(),
     _ => return Err(Error::from_reason(format!("Invalid tree shake option {:?}", preset))),
+  };
+  config.script = match options.source_type.as_deref() {
+    None | Some("module") => false,
+    Some("script") => true,
+    Some(other) => return Err(Error::from_reason(format!("Invalid source type {other:?}"))),
   };
   if let Some(jsx) = options.jsx {
     if jsx != "react" {
@@ -249,7 +256,8 @@ pub fn shake_multi_module(
   entry: String,
   options: Options,
 ) -> Result<MultiModuleResult> {
-  shake(MultiModuleFs(sources), entry, options).map(Into::into)
+  let vfs = MultiModuleFs::new(sources).map_err(|e| Error::from_reason(e.to_string()))?;
+  shake(vfs, entry, options).map(Into::into)
 }
 
 #[napi]

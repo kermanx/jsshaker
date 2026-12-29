@@ -164,6 +164,7 @@ ${test.attrs.flags.async ? DONE : ''}`);
     try {
       test.content = shakeSingleModule(test.content, {
         preset: 'safest',
+        sourceType: test.attrs.flags.module ? 'module' : 'script',
         minify: false,
         advanced: process.env.JSSHAKER_ADVANCED ? !!+process.env.JSSHAKER_ADVANCED : true,
       }).output.code

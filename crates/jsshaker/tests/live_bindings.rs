@@ -129,3 +129,15 @@ fn dynamic_imports_observe_the_initialized_caller_and_keep_their_targets() {
     result.codegen_return["b.mjs"].code
   ));
 }
+
+#[test]
+fn graph_errors_do_not_emit_partial_output() {
+  for (entry, expected) in [
+    ("import './missing';", r#"Cannot resolve module "./missing" from "entry.mjs""#),
+    ("import './bad.mjs';", "[bad.mjs:1:7] Unexpected token"),
+  ] {
+    let result = shake(entry, &[("bad.mjs", "let x=")]);
+    assert!(result.codegen_return.is_empty());
+    assert_eq!(result.diagnostics.into_iter().collect::<Vec<_>>(), [expected]);
+  }
+}

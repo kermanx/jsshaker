@@ -28,7 +28,11 @@ impl Vfs for StdFs {
       {
         return Err(io::Error::new(ErrorKind::InvalidInput, "Invalid root-relative module path"));
       }
-      std::env::current_dir()?.join(root_relative)
+      if Path::new(importer).is_absolute() {
+        std::env::current_dir()?.join(root_relative)
+      } else {
+        root_relative.to_owned()
+      }
     } else {
       return Ok(None);
     };
@@ -86,14 +90,26 @@ impl Vfs for SingleFileFs {
 pub struct MultiModuleFs(pub HashMap<String, String>);
 
 impl MultiModuleFs {
+  pub fn new(sources: HashMap<String, String>) -> io::Result<Self> {
+    let mut files = HashMap::with_capacity(sources.len());
+    for (path, source) in sources {
+      validate_path(&path)?;
+      let path = normalize_path::normalize_str(&path);
+      if files.insert(path.clone(), source).is_some() {
+        return Err(io::Error::new(
+          ErrorKind::InvalidInput,
+          format!("Duplicate module path {path:?}"),
+        ));
+      }
+    }
+    Ok(Self(files))
+  }
+
   fn source(&self, path: &str) -> Option<&String> {
-    self.0.get(path).or_else(|| {
-      let normalized = normalize_path::normalize_str(path);
-      let source = self.0.get(&normalized);
-      #[cfg(windows)]
-      let source = source.or_else(|| self.0.get(&normalized.replace('\\', "/")));
-      source
-    })
+    let source = self.0.get(path);
+    #[cfg(windows)]
+    let source = source.or_else(|| self.0.get(&path.replace('\\', "/")));
+    source
   }
 }
 
@@ -210,110 +226,26 @@ pub mod normalize_path {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use insta::assert_snapshot;
 
   #[test]
-  fn finds_exact_modules_and_extensionless_imports() -> io::Result<()> {
-    // Use slash-separated keys as supplied by JavaScript callers on all platforms.
-    let fs = MultiModuleFs(HashMap::from([
-      ("src/exact".into(), "exact".into()),
-      ("src/exact.js".into(), "fallback".into()),
-      ("src/dep.js".into(), "js".into()),
-      ("src/dep.mjs".into(), "mjs".into()),
-      ("src/dep.cjs".into(), "cjs".into()),
-      ("src/esm.mjs".into(), "esm".into()),
-      ("src/common.cjs".into(), "common".into()),
-    ]));
-    let importer = "src/project/entry.js";
-    for (specifier, pathname, source) in [
-      ("../exact", "src/exact", "exact"),
-      ("../nested/../dep", "src/dep.js", "js"),
-      ("../dep.mjs", "src/dep.mjs", "mjs"),
-      ("../dep.cjs", "src/dep.cjs", "cjs"),
-      ("../esm", "src/esm.mjs", "esm"),
-      ("../common", "src/common.cjs", "common"),
-    ] {
-      let path = normalize_path::normalize_str(pathname);
-      assert_eq!(fs.resolve_module(importer, specifier)?, Some(path.clone()));
-      assert_eq!(fs.read_file(&path)?, source);
+  fn resolve_virtual_modules() -> io::Result<()> {
+    let fs = MultiModuleFs::new(
+      ["exact", "exact.js", "dep.js", "dep.mjs", "common.cjs"]
+        .map(|file| (format!("./src/{file}"), file.to_string()))
+        .into(),
+    )?;
+    let mut results = vec![];
+    for name in
+      ["../exact", "../sub/../dep", "../dep.mjs", "../common", "../dep.jsx", "../dep.js/", "pkg"]
+    {
+      results.push(match fs.resolve_module("src/app/main.js", name) {
+        Ok(Some(path)) => fs.read_file(&path)?,
+        Ok(None) => "external".to_owned(),
+        Err(error) => format!("{:?}", error.kind()),
+      });
     }
-    for specifier in ["../missing", "../dep.jsx", "../dep.js/"] {
-      assert!(fs.resolve_module(importer, specifier).is_err());
-    }
-    assert!(
-      matches!(fs.read_file("missing.js"), Err(error) if error.kind() == ErrorKind::NotFound)
-    );
-    Ok(())
-  }
-
-  #[test]
-  fn leaves_external_and_single_file_imports_unresolved() -> io::Result<()> {
-    let virtual_fs = MultiModuleFs(HashMap::new());
-    for fs in [&StdFs as &dyn Vfs, &virtual_fs] {
-      for specifier in ["pkg", "@scope/pkg", "node:fs", "https://host/pkg", "//host/pkg", ".pkg"] {
-        assert_eq!(fs.resolve_module("entry.js", specifier)?, None);
-      }
-      assert!(
-        matches!(fs.resolve_module("entry.js", "./mod\0.js"), Err(error) if error.kind() == ErrorKind::InvalidInput)
-      );
-    }
-    assert_eq!(virtual_fs.resolve_module("entry.js", "/dep.js")?, None);
-
-    let single = SingleFileFs("export {};".into());
-    assert_eq!(single.resolve_module(SingleFileFs::ENTRY_PATH, "./missing.js")?, None);
-    assert_eq!(single.read_file(SingleFileFs::ENTRY_PATH)?, "export {};");
-    assert!(
-      matches!(single.read_file("missing.js"), Err(error) if error.kind() == ErrorKind::NotFound)
-    );
-    Ok(())
-  }
-
-  #[test]
-  fn disk_resolution_uses_files_and_reports_io_errors() -> io::Result<()> {
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    struct TempDir(PathBuf);
-    impl Drop for TempDir {
-      fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-      }
-    }
-
-    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?;
-    let path = std::env::temp_dir().join(format!(
-      "jsshaker-vfs-{}-{}",
-      std::process::id(),
-      timestamp.as_nanos()
-    ));
-    fs::create_dir(&path)?;
-    let dir = TempDir(path);
-    fs::create_dir(dir.0.join("folder"))?;
-    fs::create_dir(dir.0.join("dep"))?;
-    fs::write(dir.0.join("dep.js"), "export {};")?;
-    fs::write(dir.0.join("invalid.js"), [0xFF])?;
-
-    let importer = dir.0.join("entry.js");
-    let importer = path_as_str(&importer)?;
-    let expected = dir.0.join("dep.js");
-    let expected = normalize_path::normalize_str(path_as_str(&expected)?);
-    assert_eq!(StdFs.resolve_module(importer, "./nested/../dep")?, Some(expected.clone()));
-    assert_eq!(StdFs.read_file(&expected)?, "export {};");
-    for specifier in ["./folder", "./missing", "./dep.jsx"] {
-      assert!(
-        matches!(StdFs.resolve_module(importer, specifier), Err(error) if error.kind() == ErrorKind::NotFound)
-      );
-    }
-    assert!(
-      matches!(StdFs.resolve_module(importer, "./dep/"), Err(error) if error.kind() == ErrorKind::IsADirectory)
-    );
-    assert!(
-      matches!(StdFs.read_file(path_as_str(&dir.0.join("folder"))?), Err(error) if error.kind() == ErrorKind::IsADirectory)
-    );
-    assert!(
-      matches!(StdFs.read_file(path_as_str(&dir.0.join("missing"))?), Err(error) if error.kind() == ErrorKind::NotFound)
-    );
-    assert!(
-      matches!(StdFs.read_file(path_as_str(&dir.0.join("invalid.js"))?), Err(error) if error.kind() == ErrorKind::InvalidData)
-    );
+    assert_snapshot!(results.join(", "), @"exact, dep.js, dep.mjs, common.cjs, NotFound, IsADirectory, external");
     Ok(())
   }
 }

@@ -181,7 +181,10 @@ fn main() {
           });
         let original = single_output(tree_shake(
           JsShakerOptions {
-            vfs: SingleFileFs(StdFs.read_file(&path)),
+            vfs: SingleFileFs(StdFs.read_file(&path).unwrap_or_else(|err| {
+              eprintln!("{path}: {err}");
+              std::process::exit(1)
+            })),
             config: shake_disabled.clone(),
             minify_options: minify_options.clone(),
             codegen_options: codegen_options.clone(),

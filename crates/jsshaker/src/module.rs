@@ -20,17 +20,29 @@ use crate::{
   value::module_object::ModuleObjectValue,
 };
 
+fn input_error(path: &str, source: &str, error: &oxc::diagnostics::OxcDiagnostic) -> String {
+  if let Some(label) = error.labels.as_ref().and_then(|labels| labels.first()) {
+    let pos = LineIndex::new(source).line_col((label.offset() as u32).into());
+    format!("[{path}:{}:{}] {error}", pos.line + 1, pos.col + 1)
+  } else {
+    format!("[{path}] {error}")
+  }
+}
+
 pub(crate) fn parse_source<'a>(
   allocator: &'a Allocator,
   vfs: &dyn crate::vfs::Vfs,
   path: &str,
-  jsx: bool,
+  config: &crate::TreeShakeConfig,
+  entry: bool,
 ) -> Result<ParserReturn<'a>, String> {
   let source = vfs.read_file(path).map_err(|error| format!("[{path}] {error}"))?;
   let source = allocator.alloc_str(&source);
-  let parsed = Parser::new(allocator, source, SourceType::mjs().with_jsx(jsx)).parse();
+  let source_type =
+    SourceType::mjs().with_script(config.script && entry).with_jsx(config.jsx.is_enabled());
+  let parsed = Parser::new(allocator, source, source_type).parse();
   if let Some(error) = parsed.errors.first() {
-    return Err(format!("[{path}] {error}"));
+    return Err(input_error(path, source, error));
   }
   Ok(parsed)
 }
@@ -41,7 +53,7 @@ pub(crate) fn checked_semantic<'a>(
 ) -> Result<Semantic<'a>, String> {
   let result = SemanticBuilder::new().with_check_syntax_error(true).build(program);
   if let Some(error) = result.errors.first() {
-    return Err(format!("[{path}] {error}"));
+    return Err(input_error(path, program.source_text, error));
   }
   Ok(result.semantic)
 }
@@ -148,9 +160,10 @@ impl<'a> Analyzer<'a> {
       return Some(*module_id);
     }
 
-    let parsed = parse_source(self.allocator, &*self.vfs, &path, self.config.jsx.is_enabled())
-      .map_err(|error| self.abort_analysis(error))
-      .ok()?;
+    let parsed =
+      parse_source(self.allocator, &*self.vfs, &path, self.config, self.modules.modules.is_empty())
+        .map_err(|error| self.abort_analysis(error))
+        .ok()?;
     let program = &*self.allocator.alloc(parsed.program);
     let semantic =
       checked_semantic(&path, program).map_err(|error| self.abort_analysis(error)).ok()?;
