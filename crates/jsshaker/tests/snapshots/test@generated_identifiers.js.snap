@@ -1,0 +1,20 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/generated_identifiers.js
+---
+export const __unused__ = 1;
+export function consume(__unused___0, it) {
+	for (__unused___1 of it()) break;
+	return __unused___0;
+}
+export function f(__unused_2856_0, value) {
+	return value + __unused_2856;
+}
+export const __non_nullish__ = "user";
+export const undefined = 912;
+__non_nullish___1(globalThis.flag ? {} : void 0) && console.log(typeof __non_nullish___0);
+var __unused___1;
+function __non_nullish___1(v) {
+	return v !== null && v !== void 0;
+}
