@@ -110,7 +110,8 @@ fn main() {
 
   let minify_options = args.minify.then(|| MinifierOptions {
     mangle: Some(MangleOptions { top_level: true, ..Default::default() }),
-    ..Default::default()
+    // A second DCE pass can erase observable reads before initialization.
+    compress: None,
   });
   let codegen_options = if args.minify {
     CodegenOptions { minify: true, comments: CommentOptions::disabled(), ..Default::default() }

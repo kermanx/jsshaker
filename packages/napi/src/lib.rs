@@ -8,7 +8,7 @@ use jsshaker::{
 };
 use napi::{Error, Result};
 use napi_derive::napi;
-use oxc::{codegen::CodegenOptions, minifier::MinifierOptions};
+use oxc::codegen::CodegenOptions;
 
 #[napi(object)]
 pub struct Options {
@@ -156,13 +156,12 @@ fn resolve_options<F: Vfs>(vfs: F, options: Options) -> Result<JsShakerOptions<F
   }
 
   let minify = options.minify.unwrap_or(false);
-  let minify_options =
-    if minify { Some(MinifierOptions { mangle: None, ..Default::default() }) } else { None };
 
   Ok(JsShakerOptions {
     vfs,
     config,
-    minify_options,
+    // Compact the emitted code without running another dead-code pass.
+    minify_options: None,
     codegen_options: CodegenOptions { minify, ..Default::default() },
     source_map: options.source_map.unwrap_or(false),
   })
