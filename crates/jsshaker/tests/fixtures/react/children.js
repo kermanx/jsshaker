@@ -1,6 +1,7 @@
 // @react-jsx
 
 import React from "react";
+import { jsx as runtime } from "react/jsx-runtime";
 
 function Render({ children }) {
   return typeof children === "function" ? children() : null;
@@ -52,13 +53,10 @@ export function partial(value) {
   ];
 }
 
-import { jsx as runtime } from "react/jsx-runtime";
-
-export function keyed(id) {
-  const props = {};
+export function keyed(id, ref) {
   return [
-    React.createElement(First, { key: id }, "A", "B"),
+    React.createElement(First, { key: id, ref }, "A", "B"),
     <First key={id}>{"A"}{"B"}</First>,
-    runtime(Second, { ...props, children: ["A", "B"] }, id),
+    runtime(Second, { children: ["A", "B"] }, id),
   ];
 }

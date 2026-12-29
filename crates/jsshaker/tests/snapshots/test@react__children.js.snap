@@ -5,6 +5,7 @@ input_file: crates/jsshaker/tests/fixtures/react/children.js
 ---
 // @react-jsx
 import React from "react";
+import { jsx as runtime } from "react/jsx-runtime";
 function Render({ children }) {
 	return children();
 }
@@ -43,15 +44,13 @@ function Second({ children }) {
 export function partial(value) {
 	return [React.createElement(First, 0, value, 2), <Second>{0}{value}{sideEffect()}</Second>];
 }
-import { jsx as runtime } from "react/jsx-runtime";
-export function keyed(id) {
-	const props = {};
+export function keyed(id, ref) {
 	return [
-		React.createElement(First, { key: id }, "A", "_"),
+		React.createElement(First, {
+			key: id,
+			ref
+		}, "A", "_"),
 		<First key={id}>{"A"}{"_"}</First>,
-		runtime(Second, {
-			...props,
-			children: [, "B"]
-		}, id)
+		runtime(Second, { children: [, "B"] }, id)
 	];
 }
