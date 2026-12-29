@@ -1,0 +1,17 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/iterator_tail.js
+---
+const [, second = "missing"] = flag ? "xy" : "😀";
+log(second);
+const values = Object.values({ a: 1 });
+function pair(a, b = 2) {
+	log(a, b);
+}
+pair(...values);
+log(Object.is(...values));
+function receiver() {
+	return this;
+}
+log(receiver.call(..."x"), receiver.bind(...values)());
