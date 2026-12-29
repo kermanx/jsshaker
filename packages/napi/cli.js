@@ -2,8 +2,8 @@
 
 const { parseArgs } = require("node:util");
 const { shakeFsModule, shakeSingleModule } = require("./index.js");
-const { writeFile, mkdir, readFile } = require("node:fs/promises");
-const { join, dirname } = require("node:path");
+const { writeFile, mkdir, readFile, readdir, lstat } = require("node:fs/promises");
+const { join, dirname, relative, resolve, isAbsolute, sep } = require("node:path");
 
 (async () => {
   const { values, positionals } = parseArgs({
@@ -38,29 +38,45 @@ const { join, dirname } = require("node:path");
     minify: values.minify,
   };
 
-  if (!values.single) {
-    const result = shakeFsModule(positionals[0], options);
+  const entry = positionals[0];
+  const result = values.single
+    ? shakeSingleModule(await readFile(entry, "utf-8"), options)
+    : shakeFsModule(entry, options);
 
-    for (const message of result.diagnostics) {
-      console.warn(message);
+  for (const message of result.diagnostics) {
+    console.warn(message);
+  }
+  if (values.single) {
+    await writeFile(values.outdir || "out.js", result.output.code, {
+      flag: values.outdir ? "w" : "wx",
+    });
+    return;
+  }
+
+  const cwd = process.cwd();
+  const outdir = resolve(values.outdir || "out");
+  const outputs = Object.entries(result.output).map(([path, { code }]) => {
+    const relativePath = relative(cwd, path);
+    if (
+      !relativePath ||
+      isAbsolute(relativePath) ||
+      relativePath === ".." ||
+      relativePath.startsWith(`..${sep}`)
+    ) {
+      throw new Error(`Module path ${path} must be inside the working directory`);
     }
+    return [join(outdir, relativePath), code];
+  });
 
-    for (let [path, { code }] of Object.entries(result.output)) {
-      path = join(values.outdir || "./out", path);
-      const dir = dirname(path);
-      await mkdir(dir, { recursive: true });
-      console.log('Writing', path);
-      await writeFile(path, code);
-    }
-  } else {
-    const content = await readFile(positionals[0], "utf-8");
-    const result = shakeSingleModule(content, options);
+  await mkdir(outdir, { recursive: true });
+  if (!(await lstat(outdir)).isDirectory() || (await readdir(outdir)).length !== 0) {
+    throw new Error(`Expected an empty output directory at ${outdir}`);
+  }
 
-    for (const message of result.diagnostics) {
-      console.warn(message);
-    }
-
-    await writeFile(values.outdir || "out.js", result.output.code);
+  for (const [path, code] of outputs) {
+    await mkdir(dirname(path), { recursive: true });
+    console.log("Writing", path);
+    await writeFile(path, code, { flag: "wx" });
   }
 })().catch((err) => {
   console.error(err);

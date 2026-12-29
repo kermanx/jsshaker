@@ -1,10 +1,14 @@
-use std::{fs::File, io::Write, path::PathBuf};
+use std::{
+  fs::{self, File},
+  io::Write,
+  path::PathBuf,
+};
 
 use clap::Parser;
 use flate2::{Compression, write::GzEncoder};
 use jsshaker::{
   JsShakerOptions, TreeShakeConfig, TreeShakeJsxPreset, tree_shake,
-  vfs::{SingleFileFs, StdFs, Vfs},
+  vfs::{SingleFileFs, StdFs, Vfs, normalize_path::normalize},
 };
 use oxc::{
   codegen::{CodegenOptions, CommentOptions},
@@ -19,6 +23,7 @@ struct Args {
   #[arg(short, long, default_value_t = false)]
   single_file: bool,
 
+  /// Output file in single-file mode, or an empty output directory in multi-file mode.
   #[arg(short, long)]
   output: Option<String>,
 
@@ -184,6 +189,7 @@ fn main() {
       (shaken_minified_code.len() as f64 / minified_code.len() as f64) * 100.0
     );
 
+    let explicit_output = args.output.is_some();
     // If the input file is dir/a.js, the output file will be dir/a.out.js
     let output_path = args.output.map_or_else(
       || {
@@ -204,7 +210,9 @@ fn main() {
       },
     );
 
-    let mut output_file = match File::create(&output_path) {
+    let output_file =
+      if explicit_output { File::create(&output_path) } else { File::create_new(&output_path) };
+    let mut output_file = match output_file {
       Err(why) => {
         eprintln!("Couldn't create {}: {}", output_path.display(), why);
         std::process::exit(1);
@@ -249,10 +257,38 @@ fn main() {
       eprintln!("{}", diagnostic);
     }
 
-    let out_dir = PathBuf::from(args.output.unwrap_or(String::from("output")));
-    let _ = std::fs::remove_dir_all(&out_dir);
-    if let Err(e) = std::fs::create_dir_all(&out_dir) {
-      eprintln!("Couldn't create directory {}: {}", out_dir.display(), e);
+    let cwd = std::env::current_dir().unwrap_or_else(|error| {
+      eprintln!("Couldn't read the working directory: {error}");
+      std::process::exit(1);
+    });
+    let out_dir: PathBuf =
+      PathBuf::from(args.output.unwrap_or_else(|| "output".into())).components().collect();
+    let outputs = shaken
+      .codegen_return
+      .into_iter()
+      .map(|(path, codegen_return)| {
+        let absolute_path = normalize(&cwd.join(&path));
+        let relative_path = absolute_path
+          .strip_prefix(&cwd)
+          .ok()
+          .filter(|path| !path.as_os_str().is_empty())
+          .unwrap_or_else(|| {
+            eprintln!("Module path {path} must be inside the working directory");
+            std::process::exit(1);
+          });
+        (path, out_dir.join(relative_path), codegen_return)
+      })
+      .collect::<Vec<_>>();
+
+    let prepare_out_dir = || {
+      fs::create_dir_all(&out_dir)?;
+      if !fs::symlink_metadata(&out_dir)?.is_dir() || fs::read_dir(&out_dir)?.next().is_some() {
+        return Err(std::io::Error::other("expected an empty directory"));
+      }
+      Ok(())
+    };
+    if let Err(error) = prepare_out_dir() {
+      eprintln!("Couldn't use output directory {}: {error}", out_dir.display());
       std::process::exit(1);
     }
 
@@ -260,8 +296,7 @@ fn main() {
     let mut output_total = 0;
     let mut input_g_total = 0;
     let mut output_g_total = 0;
-    for (path, codegen_return) in shaken.codegen_return {
-      let out_path = out_dir.join(&path);
+    for (path, out_path, codegen_return) in outputs {
       let orig_ext = if let Some(ext) = out_path.extension() {
         format!("orig.{}", ext.to_string_lossy())
       } else {
@@ -270,11 +305,11 @@ fn main() {
       let copy_path = out_path.with_extension(orig_ext);
       println!("{}\t--> {}", path, out_path.display());
 
-      if let Err(e) = std::fs::create_dir_all(out_path.parent().unwrap()) {
+      if let Err(e) = fs::create_dir_all(out_path.parent().unwrap()) {
         eprintln!("Couldn't create directory {}: {}", out_dir.display(), e);
         std::process::exit(1);
       }
-      let mut output_file = match File::create(&out_path) {
+      let mut output_file = match File::create_new(&out_path) {
         Err(why) => {
           eprintln!("Couldn't create {}: {}", out_path.display(), why);
           std::process::exit(1);
@@ -301,7 +336,7 @@ fn main() {
       );
       let non_shaken_code = non_shaken.codegen_return[SingleFileFs::ENTRY_PATH].code.clone();
 
-      let mut copy_file = match File::create(&copy_path) {
+      let mut copy_file = match File::create_new(&copy_path) {
         Err(why) => {
           eprintln!("Couldn't create {}: {}", copy_path.display(), why);
           std::process::exit(1);
