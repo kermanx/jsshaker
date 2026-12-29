@@ -14,10 +14,11 @@ delete literal.a;
 literal.a = 4;
 console.log(Object.keys(literal));
 
+let n = 0;
 class Pair {
-  a = 1;
-  b = 2;
-  constructor() { this.a = 3; }
+  ["a"] = ++n;
+  b = ++n;
+  constructor() { this.a = ++n; }
 }
 console.log(JSON.stringify(new Pair()));
 
