@@ -24,6 +24,8 @@ mod unary_expression;
 mod update_expression;
 mod yield_expression;
 
+pub(super) use member_expression::MemberExpressionReference;
+
 use oxc::{
   ast::{ast::Expression, match_member_expression},
   span::GetSpan,
@@ -40,7 +42,7 @@ impl<'a> Analyzer<'a> {
     self.push_span(node);
     let value = match node {
       match_member_expression!(Expression) => {
-        self.exec_member_expression_read(node.to_member_expression(), false).0
+        self.exec_member_expression_read(node.to_member_expression())
       }
       Expression::StringLiteral(node) => self.exec_string_literal(node),
       Expression::NumericLiteral(node) => self.exec_numeric_literal(node),

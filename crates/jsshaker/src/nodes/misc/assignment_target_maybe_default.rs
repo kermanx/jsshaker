@@ -14,9 +14,9 @@ impl<'a> Analyzer<'a> {
     match node {
       AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(node) => {
         let value = self.exec_with_default(&node.init, value);
-        self.exec_assignment_target_write(&node.binding, value, None);
+        self.exec_assignment_target_write(&node.binding, value);
       }
-      _ => self.exec_assignment_target_write(node.to_assignment_target(), value, None),
+      _ => self.exec_assignment_target_write(node.to_assignment_target(), value),
     }
   }
 }

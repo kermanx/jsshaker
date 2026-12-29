@@ -19,7 +19,7 @@ impl<'a> Analyzer<'a> {
         }
       }
       node => {
-        let result = self.exec_member_expression_read_in_chain(node.to_member_expression(), false);
+        let result = self.exec_member_expression_read_in_chain(node.to_member_expression());
         match result {
           Ok((scope_count, value, undefined, _)) => {
             let exec_dep = self.pop_multiple_cf_scopes(scope_count);
@@ -37,7 +37,7 @@ impl<'a> Analyzer<'a> {
   ) -> Result<(usize, Entity<'a>, Option<Entity<'a>>), Entity<'a>> {
     match node {
       match_member_expression!(Expression) => self
-        .exec_member_expression_read_in_chain(node.to_member_expression(), false)
+        .exec_member_expression_read_in_chain(node.to_member_expression())
         .map(|(scope_count, value, undefined, _)| (scope_count, value, undefined)),
       Expression::CallExpression(node) => self.exec_call_expression_in_chain(node),
       _ => Ok((0, self.exec_expression(node), None)),

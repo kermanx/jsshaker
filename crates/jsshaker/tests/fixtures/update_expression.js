@@ -24,3 +24,20 @@ export function f3() {
   c[unknown]++;
   c[(effect(), 'value')]++;
 }
+
+let bigint = 1n;
+if (++bigint === 2n) effect("bigint prefix");
+
+let bigintPostfix = 2n;
+effect(bigintPostfix--);
+
+export function numericString(flag) {
+  let value = flag ? "4" : "8";
+  return ++value;
+}
+
+export function unknownNumeric(value) {
+  let unused = value;
+  unused++;
+  return value--;
+}
