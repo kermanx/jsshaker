@@ -307,11 +307,11 @@ fn importer_waiting_on_transitive_await_sees_sibling_writes() {
     &[
       (
         "reader.mjs",
-        "import {read, n, box, fixed} from './bridge.mjs'; log(read(), n, box.n, fixed)",
+        "import {read, n, box, fixed} from './bridge.mjs'; Math.abs(-1); log(read(), n, box.n, fixed)",
       ),
       ("bridge.mjs", "import './pause.mjs'; export * from './state.mjs'"),
       ("pause.mjs", "await 0"),
-      ("writer.mjs", "import {inc} from './state.mjs'; inc()"),
+      ("writer.mjs", "import {inc} from './state.mjs'; inc(); Math.abs=()=>log(2)"),
       (
         "state.mjs",
         "export let n=0; export const read=()=>n, box={n:0}, fixed=7; export function inc(){n++;box.n++}",
@@ -320,8 +320,33 @@ fn importer_waiting_on_transitive_await_sees_sibling_writes() {
   );
   assert_snapshot!(result.codegen_return["reader.mjs"].code, @r#"
     import { read, n, box } from "./bridge.mjs";
+    Math.abs(-1);
     log(read(), n, box.n, 7);
     "#);
+}
+
+#[test]
+fn awaited_import_invalidates_earlier_global_reads() {
+  let result = shake(
+    "const read=()=>typeof Math.abs(-1); log(read()); await import('./patch.mjs'); log(read())",
+    &[("patch.mjs", "Math.abs=()=>false")],
+  );
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+    const read = () => typeof Math.abs(-1);
+    log("number");
+    await import("./patch.mjs");
+    log(read());
+    "#);
+}
+
+#[test]
+fn lazy_roots_can_load_in_either_order() {
+  let modules =
+    &[("read.mjs", "export const value=Object.is(1,1)"), ("write.mjs", "Object.is=()=>false")];
+  let alone = shake("export const load=()=>import('./read.mjs')", modules);
+  let either = shake("export const load=x=>x?import('./read.mjs'):import('./write.mjs')", modules);
+  assert_snapshot!(alone.codegen_return["read.mjs"].code, @"export const value = true;");
+  assert_snapshot!(either.codegen_return["read.mjs"].code, @"export const value = Object.is(1, 1);");
 }
 
 #[test]
