@@ -12,6 +12,7 @@ impl<'a> Transformer<'a> {
   pub fn transform_method_definition(
     &self,
     node: &'a MethodDefinition<'a>,
+    has_super_class: bool,
   ) -> Option<ClassElement<'a>> {
     let MethodDefinition {
       r#type,
@@ -27,7 +28,11 @@ impl<'a> Transformer<'a> {
       accessibility,
     } = node;
 
-    if let Some(mut transformed_value) = self.transform_function(value, false) {
+    self.has_super_class.borrow_mut().push(node.kind.is_constructor() && has_super_class);
+    let value = self.transform_function(value, false);
+    self.has_super_class.borrow_mut().pop();
+
+    if let Some(mut transformed_value) = value {
       let key = if node.kind.is_constructor() {
         self.clone_node(key)
       } else {
@@ -35,7 +40,7 @@ impl<'a> Transformer<'a> {
       };
 
       if *kind == MethodDefinitionKind::Set {
-        self.patch_method_definition_params(value, &mut transformed_value);
+        self.patch_method_definition_params(&node.value, &mut transformed_value);
       }
 
       Some(self.ast.class_element_method_definition(

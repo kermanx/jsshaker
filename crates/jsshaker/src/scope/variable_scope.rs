@@ -42,6 +42,7 @@ pub struct VariableScope<'a> {
   pub this: Option<Entity<'a>>,
   pub arguments: Option<(ArgumentsValue<'a>, allocator::Vec<'a, SymbolId>)>,
   pub super_class: Option<Entity<'a>>,
+  pub static_super: bool,
 }
 
 impl fmt::Debug for VariableScope<'_> {
@@ -62,6 +63,7 @@ impl<'a> VariableScope<'a> {
       this: None,
       arguments: None,
       super_class: None,
+      static_super: false,
     }
   }
 }
@@ -466,10 +468,30 @@ impl<'a> Analyzer<'a> {
     unreachable!()
   }
 
-  pub fn get_super(&mut self) -> Entity<'a> {
+  pub fn get_super(&self) -> Entity<'a> {
     for scope in self.scoping.variable.iter_rev() {
       if let Some(super_class) = scope.super_class {
         return super_class;
+      }
+    }
+    self.factory.unknown
+  }
+
+  pub fn get_super_property_base(&mut self) -> Entity<'a> {
+    for scope in self.scoping.variable.iter_rev() {
+      if let Some(super_class) = scope.super_class {
+        if scope.static_super {
+          return if super_class.test_nullish() == Some(true) {
+            self.factory.unknown
+          } else {
+            super_class
+          };
+        }
+        return super_class.get_property(
+          self,
+          self.factory.no_dep,
+          crate::builtin_string!("prototype"),
+        );
       }
     }
     self.factory.unknown

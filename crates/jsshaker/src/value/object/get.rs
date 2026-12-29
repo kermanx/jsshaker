@@ -85,7 +85,11 @@ impl<'a> ObjectValue<'a> {
       );
       for getter in context.getters {
         analyzer.cf_scope_mut().exited = if non_det { None } else { Some(false) };
-        context.values.push(getter.call_as_getter(analyzer, analyzer.factory.no_dep, self.into()));
+        context.values.push(getter.call_as_getter(
+          analyzer,
+          analyzer.factory.no_dep,
+          context.this.into(),
+        ));
       }
       analyzer.pop_cf_scope();
     }

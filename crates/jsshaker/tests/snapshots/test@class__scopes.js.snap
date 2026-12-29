@@ -1,0 +1,29 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/class/scopes.js
+---
+console.log("module", typeof this);
+class Outer {
+	static {
+		class __unused_53B4 {
+			[(console.log("key", 2, 17), "a")];
+			static {
+				console.log("inner", 3, 99);
+			}
+		}
+		console.log("outer", 2, 17);
+	}
+	static a = () => [
+		2,
+		17,
+		2,
+		2
+	];
+}
+console.log("closure", true, Outer.a());
+class __unused_FF03 {
+	[(console.log("module computed", this), "a")];
+	[(await Promise.resolve(console.log("await key")), "b")];
+}
+console.log("module", typeof this);
