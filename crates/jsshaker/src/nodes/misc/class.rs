@@ -93,6 +93,10 @@ impl<'a> Analyzer<'a> {
         if data.constructor.is_some() {
           self.throw_builtin_error("A class may only have one constructor");
         }
+        self.add_assoc_dep(
+          AstKind2::ClassConstructor(node),
+          self.dep(AstKind2::FormalParameters(&method.value.params)),
+        );
         data.constructor = Some(method);
       }
     }
@@ -404,7 +408,9 @@ impl<'a> Transformer<'a> {
       return None;
     }
 
-    let id = if self.config.preserve_function_name {
+    let id = if self.config.preserve_function_name
+      || self.is_included(AstKind2::ClassConstructor(node))
+    {
       self.clone_node(id)
     } else if *r#type == ClassType::ClassDeclaration {
       transformed_id.or_else(|| id.as_ref().map(|id| self.build_unused_binding_identifier(id.span)))

@@ -45,6 +45,19 @@ pub struct FunctionValue<'a> {
 impl<'a> ValueTrait<'a> for FunctionValue<'a> {
   fn include(&'a self, analyzer: &mut Analyzer<'a>) {
     self.include_body(analyzer, analyzer.factory.unknown, analyzer.factory.unknown_arguments);
+    // A function used as a value exposes its signature. Calling it directly
+    // only includes the body, so unused trailing parameters can still go.
+    match self.callee.node {
+      CalleeNode::Function(f) => analyzer.include_atom(AstKind2::FormalParameters(&f.params)),
+      CalleeNode::ArrowFunctionExpression(f) => {
+        analyzer.include_atom(AstKind2::FormalParameters(&f.params))
+      }
+      CalleeNode::ClassConstructor(class, _) => {
+        analyzer.include_atom(AstKind2::ClassConstructor(class))
+      }
+      CalleeNode::BoundFunction(bound) => analyzer.include(bound.target),
+      _ => {}
+    }
     self.statics.include(analyzer);
   }
 

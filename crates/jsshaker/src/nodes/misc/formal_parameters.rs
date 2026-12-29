@@ -7,7 +7,10 @@ use oxc::{
 };
 
 use crate::{
-  analyzer::Analyzer, ast::DeclarationKind, entity::Entity, transformer::Transformer,
+  analyzer::Analyzer,
+  ast::{AstKind2, DeclarationKind},
+  entity::Entity,
+  transformer::Transformer,
   value::ArgumentsValue,
 };
 
@@ -70,6 +73,10 @@ impl<'a> Analyzer<'a> {
 }
 
 impl<'a> Transformer<'a> {
+  pub fn preserve_arity(&self, node: &'a FormalParameters<'a>) -> bool {
+    self.config.preserve_function_length || self.is_included(AstKind2::FormalParameters(node))
+  }
+
   pub fn transform_formal_parameters(
     &self,
     node: &'a FormalParameters<'a>,
@@ -78,7 +85,7 @@ impl<'a> Transformer<'a> {
 
     let mut transformed_items = self.ast.vec();
 
-    let mut counting_length = self.config.preserve_function_length;
+    let mut counting_length = self.preserve_arity(node);
     let mut used_length = 0;
 
     for (index, param) in items.iter().enumerate() {
@@ -93,9 +100,8 @@ impl<'a> Transformer<'a> {
         None
       };
 
-      if initializer_span.is_some() {
-        counting_length = false;
-      }
+      let first_default = counting_length && initializer_span.is_some();
+      counting_length &= !first_default;
       if counting_length || pattern.is_some() || initializer.is_some() {
         used_length = index + 1;
       }
@@ -105,7 +111,7 @@ impl<'a> Transformer<'a> {
         self.transform_decorators(decorators),
         pattern.unwrap_or_else(|| self.build_unused_binding_pattern(pattern_span)),
         NONE,
-        if counting_length
+        if first_default
           && initializer.is_none()
           && let Some(span) = initializer_span
         {
@@ -141,7 +147,7 @@ impl<'a> Transformer<'a> {
   ) -> FormalParameters<'a> {
     let FormalParameters { span, items, kind, rest: _ } = node;
 
-    if !self.config.preserve_function_length {
+    if !self.preserve_arity(node) {
       return self.ast.formal_parameters(*span, *kind, self.ast.vec(), NONE);
     }
 

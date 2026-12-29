@@ -107,6 +107,9 @@ impl<'a> Transformer<'a> {
     let Function { r#type, span, id, generator, r#async, params, body, .. } = node;
 
     let need_id = id.as_ref().is_some_and(|id| self.is_included(AstKind2::BindingIdentifier(id)));
+    let keep_id = need_id
+      || self.config.preserve_function_name
+      || self.is_included(AstKind2::FormalParameters(params));
     if self.is_included(AstKind2::Function(node)) {
       let old_declaration_only = self.declaration_only.replace(false);
 
@@ -125,7 +128,7 @@ impl<'a> Transformer<'a> {
       Some(self.ast.alloc_function(
         *span,
         *r#type,
-        if need_id { id.clone() } else { None },
+        if keep_id { id.clone() } else { None },
         *generator,
         *r#async,
         false,
@@ -139,7 +142,7 @@ impl<'a> Transformer<'a> {
       Some(self.ast.alloc_function(
         *span,
         *r#type,
-        if need_id { id.clone() } else { None },
+        if keep_id { id.clone() } else { None },
         *generator,
         *r#async,
         false,
