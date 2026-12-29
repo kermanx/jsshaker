@@ -73,6 +73,12 @@ pub enum UnionHint {
 }
 
 pub trait ValueTrait<'a>: Debug {
+  /// A value can have a stable identity inside one analysis without being
+  /// reusable across function calls (for example a fresh JSX element).
+  fn as_union_key(&self, factory: &Factory<'a>) -> Option<Cacheable<'a>> {
+    self.as_cacheable(factory)
+  }
+
   fn include(&'a self, analyzer: &mut Analyzer<'a>);
   /// Returns true if the entity is completely included
   fn include_mangable(&'a self, analyzer: &mut Analyzer<'a>) -> bool {

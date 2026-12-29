@@ -6,7 +6,7 @@ use crate::{
   analyzer::{Analyzer, Factory},
   dep::Dep,
   entity::Entity,
-  utils::parse_canonical_index,
+  utils::{parse_canonical_index, skip_hash_eq::SkipHashEq},
   value::{
     AbstractIterator, ArgumentsValue, EnumeratedProperties, PropertyKeyValue, TypeofResult,
     ValueTrait, cacheable::Cacheable, escaped,
@@ -227,7 +227,7 @@ impl<'a> ValueTrait<'a> for Atom<'a> {
   }
 
   fn as_cacheable(&self, _factory: &Factory<'a>) -> Option<Cacheable<'a>> {
-    Some(Cacheable::String(self.as_str()))
+    Some(Cacheable::String(self.as_str(), SkipHashEq(None)))
   }
 }
 

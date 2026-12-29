@@ -66,6 +66,7 @@ impl<'a> Analyzer<'a> {
 
 #[derive(Debug)]
 pub struct ReactElementValue<'a> {
+  id: ObjectId,
   pub included: Cell<bool>,
   pub tag: Entity<'a>,
   pub props: Entity<'a>,
@@ -245,6 +246,10 @@ impl<'a> ValueTrait<'a> for ReactElementValue<'a> {
     None
   }
 
+  fn as_union_key(&self, _factory: &Factory<'a>) -> Option<Cacheable<'a>> {
+    Some(Cacheable::Object(self.id))
+  }
+
   fn as_cacheable(&self, _factory: &Factory<'a>) -> Option<Cacheable<'a>> {
     None
   }
@@ -254,6 +259,7 @@ impl<'a> crate::analyzer::Factory<'a> {
   pub fn react_element(&self, tag: Entity<'a>, props: Entity<'a>) -> Entity<'a> {
     self
       .alloc(ReactElementValue {
+        id: self.alloc_object_id(),
         included: Cell::new(false),
         tag,
         props,

@@ -11,6 +11,7 @@ use crate::{
   analyzer::{Analyzer, Factory},
   dep::Dep,
   entity::Entity,
+  mangling::MangleAtom,
   use_included_flag,
   utils::skip_hash_eq::SkipHashEq,
   value::{ObjectId, ObjectValue, literal::PossibleLiterals},
@@ -364,10 +365,23 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
   }
 
   fn as_cacheable(&self, factory: &Factory<'a>) -> Option<Cacheable<'a>> {
+    self.key(factory, |v| v.as_cacheable(factory))
+  }
+
+  fn as_union_key(&self, factory: &Factory<'a>) -> Option<Cacheable<'a>> {
+    self.key(factory, |v| v.value.as_union_key(factory))
+  }
+}
+
+impl<'a, V: UnionValues<'a> + Debug> UnionValue<'a, V> {
+  fn key(
+    &self,
+    factory: &Factory<'a>,
+    project: impl Fn(Entity<'a>) -> Option<Cacheable<'a>>,
+  ) -> Option<Cacheable<'a>> {
     let mut result = factory.vec();
     for value in self.values.iter() {
-      let cacheable = value.as_cacheable(factory)?;
-      result.push((cacheable, SkipHashEq(value)));
+      result.push((project(value)?, SkipHashEq(value)));
     }
     Some(Cacheable::Union(result))
   }
@@ -431,6 +445,7 @@ pub struct UnionMerger<'a> {
   // A join has the same cache key even when its references arrive in a different order.
   objects: BTreeMap<ObjectId, Entity<'a>>,
   strings: Vec<Entity<'a>>,
+  string_indices: FxHashMap<(&'a str, Option<MangleAtom>), usize>,
   others: FxHashMap<Cacheable<'a>, Entity<'a>>,
 }
 
@@ -459,8 +474,15 @@ impl<'a> UnionMerger<'a> {
           .and_modify(|v| *v = factory.computed(*v, value.get_shallow_dep(factory)))
           .or_insert(value);
       }
-      Cacheable::String(_) => {
-        self.strings.push(value);
+      Cacheable::String(text, SkipHashEq(atom)) => {
+        // Keep encounter order and both sources. Including the whole duplicate as a
+        // dependency would also pin its atom when only a mangled key is needed.
+        let index = *self.string_indices.entry((text, atom)).or_insert(self.strings.len());
+        if let Some(old) = self.strings.get_mut(index) {
+          *old = factory.computed(*old, value.get_shallow_dep(factory));
+        } else {
+          self.strings.push(value);
+        }
       }
       _ => {
         self
@@ -478,8 +500,8 @@ impl<'a> UnionMerger<'a> {
     let mut results = factory.vec();
 
     for value in values.iter() {
-      if let Some(cacheable) = value.as_cacheable(factory) {
-        merger.add(cacheable, value, factory);
+      if let Some(key) = value.value.as_union_key(factory) {
+        merger.add(key, value, factory);
       } else {
         results.push(value);
       }
@@ -528,9 +550,16 @@ mod tests {
     Analyzer, TreeShakeConfig,
     dep::DepAtom,
     entity::Entity,
+    mangling::AtomState,
     value::{ObjectPrototype, cacheable::Cacheable},
     vfs::SingleFileFs,
   };
+
+  fn test_analyzer(allocator: &Allocator) -> Analyzer<'_> {
+    let config =
+      allocator.alloc(TreeShakeConfig { advanced: true, ..TreeShakeConfig::recommended() });
+    Analyzer::new_in(Box::new(SingleFileFs(String::new())), config, allocator)
+  }
 
   #[test]
   fn joining_aliases_is_independent_of_order_and_grouping() {
@@ -561,5 +590,66 @@ mod tests {
     }
     assert_snapshot!(report, @"abc, 4 sources
 bcd, 4 sources");
+  }
+
+  #[test]
+  fn string_joins_preserve_dependencies_and_key_identity() {
+    let allocator = Allocator::default();
+    let mut analyzer = test_analyzer(&allocator);
+    let factory = analyzer.factory;
+    let atom = analyzer.mangler.new_atom("property");
+    let mut key = factory.mangable_string("property", atom);
+    let mut sources = Vec::new();
+
+    for _ in 0..8 {
+      let left = DepAtom::from_counter();
+      let right = DepAtom::from_counter();
+      sources.extend([left, right]);
+      key = factory.union((factory.computed(key, left), factory.computed(key, right)));
+    }
+
+    let key_was_pinned = key.include_mangable(&mut analyzer);
+    assert!(matches!(analyzer.mangler.states[atom], AtomState::Constrained(..)));
+    let sources_included = sources.into_iter().all(|source| analyzer.is_included(source));
+    let a = factory.mangable_string("property", analyzer.mangler.new_atom("property"));
+    let b = factory.mangable_string("property", analyzer.mangler.new_atom("property"));
+    let plain = factory.unmangable_string("property");
+    let distinct_keys = factory.union((factory.union((a, b)), plain));
+    let distinct_count = match distinct_keys.as_cacheable(factory) {
+      Some(Cacheable::Union(values)) => values.len(),
+      _ => 1,
+    };
+
+    assert_snapshot!(
+      format!("sources included: {sources_included}\nkey pinned: {key_was_pinned}\ndistinct keys: {distinct_count}"),
+      @"sources included: true
+key pinned: false
+distinct keys: 3"
+    );
+  }
+
+  #[test]
+  fn jsx_joins_only_same_identity() {
+    let allocator = Allocator::default();
+    let mut analyzer = test_analyzer(&allocator);
+    let factory = analyzer.factory;
+    let element = factory.react_element(factory.unknown, factory.unknown);
+    let other = factory.react_element(factory.unknown, factory.unknown);
+    let mut report = String::new();
+    for values in [[element, other, element], [element, element, other]] {
+      let sources = [(); 3].map(|_| DepAtom::from_counter());
+      let [a, b, c] = std::array::from_fn(|i| factory.computed(values[i], sources[i]));
+      let left = factory.union((factory.union((a, b)), c));
+      let right = factory.union((c, factory.union((b, a))));
+      assert!(right.as_cacheable(factory).is_none());
+      let key = right.value.as_union_key(factory);
+      assert_eq!(key, left.value.as_union_key(factory));
+      let Some(Cacheable::Union(entries)) = key else { unreachable!() };
+      analyzer.include(right.get_shallow_dep(factory));
+      let included = sources.into_iter().filter(|s| analyzer.is_included(*s)).count();
+      report.push_str(&format!("{} identities, {included} sources\n", entries.len()));
+    }
+    assert_snapshot!(report, @"2 identities, 3 sources
+2 identities, 3 sources");
   }
 }

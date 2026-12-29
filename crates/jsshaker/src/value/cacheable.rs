@@ -2,6 +2,7 @@ use oxc::{allocator, semantic::SymbolId};
 
 use crate::{
   entity::Entity,
+  mangling::MangleAtom,
   module::ModuleId,
   utils::{CalleeInstanceId, skip_hash_eq::SkipHashEq},
   value::{ObjectId, primitive::PrimitiveValue},
@@ -14,7 +15,8 @@ pub enum Cacheable<'a> {
   Unknown,
   Never,
 
-  String(&'a str),
+  // Function cache keys compare text. Union members also need their mangling identity.
+  String(&'a str, SkipHashEq<Option<MangleAtom>>),
   Literal(LiteralValue<'a>),
   Primitive(PrimitiveValue),
   Object(ObjectId),
