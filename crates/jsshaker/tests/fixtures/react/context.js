@@ -57,3 +57,16 @@ export function case_consumed() {
     );
   }
 }
+
+export function case_consumer() {
+  const C = React.createContext("fallback");
+  return [
+    <C.Provider value="provided">
+      <C.Consumer>{value => <b>{value}</b>}</C.Consumer>
+    </C.Provider>,
+    typeof C.Provider,
+    typeof C.Consumer,
+    C === C.Provider,
+    typeof C.$$typeof,
+  ];
+}

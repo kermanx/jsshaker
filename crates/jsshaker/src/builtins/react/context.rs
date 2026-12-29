@@ -1,6 +1,7 @@
-use std::mem;
+use std::cell::{Cell, RefCell};
 
-use oxc_index::{IndexVec, define_index_type};
+use oxc::allocator;
+use rustc_hash::FxHashMap;
 
 use crate::{
   analyzer::{Analyzer, Factory, rw_tracking::ReadWriteTarget},
@@ -8,157 +9,120 @@ use crate::{
   dep::{CustomDepTrait, Dep},
   entity::Entity,
   init_object,
-  value::{ObjectId, ObjectPrototype},
+  value::{ObjectId, ObjectPropertyValue, ObjectPrototype},
 };
 
 #[derive(Debug)]
-pub struct ReactContextData<'a> {
+struct ReactContextData<'a> {
   object_id: ObjectId,
-  included: bool,
+  included: Cell<bool>,
   default_value: Entity<'a>,
-  stack: Vec<Entity<'a>>,
+  stack: RefCell<allocator::Vec<'a, Entity<'a>>>,
   dep: Dep<'a>,
 }
 
 impl<'a> ReactContextData<'a> {
-  pub fn get_current(&self, factory: &'a Factory<'a>) -> Entity<'a> {
+  fn get_current(&self, factory: &'a Factory<'a>) -> Entity<'a> {
     factory.computed(
-      if self.included {
+      if self.included.get() {
         factory.unknown
       } else {
-        self.stack.last().copied().unwrap_or(self.default_value)
+        self.stack.borrow().last().copied().unwrap_or(self.default_value)
       },
       self.dep,
     )
   }
 }
 
-define_index_type! {
-  pub struct ContextId = u32;
-  DISABLE_MAX_INDEX_CHECK = cfg!(not(debug_assertions));
+#[derive(Debug, Default)]
+pub struct ReactContexts<'a> {
+  by_object: FxHashMap<ObjectId, &'a ReactContextData<'a>>,
+  providers: FxHashMap<ObjectId, &'a ReactContextData<'a>>,
 }
-
-pub type ReactContexts<'a> = IndexVec<ContextId, ReactContextData<'a>>;
 
 pub fn create_react_create_context_impl<'a>(factory: &'a Factory<'a>) -> Entity<'a> {
   factory.implemented_builtin_fn("React::createContext", |analyzer, dep, _this, args| {
     let default_value = args.get(analyzer, 0);
-
-    let context = analyzer
-      .new_empty_object(ObjectPrototype::Builtin(&analyzer.builtins.prototypes.object), None);
-
-    let context_id = analyzer.builtins.react_data.contexts.push(ReactContextData {
+    let prototype = ObjectPrototype::Builtin(&analyzer.builtins.prototypes.object);
+    let context = analyzer.new_empty_object(prototype, None);
+    let provider = analyzer.new_empty_object(prototype, None);
+    let data = &*factory.alloc(ReactContextData {
       object_id: context.object_id(),
-      included: false,
+      included: Cell::new(false),
       default_value,
-      stack: Vec::new(),
+      stack: RefCell::new(factory.vec()),
       dep,
     });
+    let registry = &mut analyzer.builtins.react_data.contexts;
+    registry.by_object.insert(context.object_id(), data);
+    registry.providers.insert(provider.object_id(), data);
 
+    // Only specialize rendering a Provider. React owns the rest of the shape,
+    // including Consumer and its render prop, and may expose the context value.
+    let opaque = factory.computed_unknown(data);
+    context.init_rest(factory, ObjectPropertyValue::Field(opaque, true));
+    provider.init_rest(factory, ObjectPropertyValue::Field(opaque, true));
     init_object!(context, factory, {
-      "__#internal__included_hook" => analyzer.factory.computed_unknown(context_id),
-      "__#internal__context_id" => analyzer.serialize_internal_id(context_id),
-      "Provider" => create_react_context_provider_impl(analyzer, context_id),
-      "Consumer" => create_react_context_consumer_impl(analyzer, context_id),
+      "Provider" => Entity::from(&*provider),
     });
 
     context.into()
   })
 }
 
-impl<'a> CustomDepTrait<'a> for ContextId {
+impl<'a> CustomDepTrait<'a> for &'a ReactContextData<'a> {
   fn include(&self, analyzer: &mut Analyzer<'a>) {
-    let data = &mut analyzer.builtins.react_data.contexts[*self];
-    data.included = true;
-    let default_value = data.default_value;
-    let dep = data.dep;
-    let stack = mem::take(&mut data.stack);
-    analyzer.include(default_value);
-    analyzer.include(dep);
+    if self.included.replace(true) {
+      return;
+    }
+    let stack = self.stack.replace(analyzer.factory.vec());
+    analyzer.include((self.default_value, self.dep));
     for value in stack {
       analyzer.include(value);
     }
   }
 }
 
-fn create_react_context_provider_impl<'a>(
-  analyzer: &mut Analyzer<'a>,
-  context_id: ContextId,
-) -> Entity<'a> {
-  analyzer.dynamic_implemented_builtin(
-    "React::Context::Provider",
-    move |analyzer, dep, _this, args| {
-      let props = args.get(analyzer, 0);
-      let value = props.get_property(analyzer, dep, builtin_string!("value"));
-
-      let data = &mut analyzer.builtins.react_data.contexts[context_id];
-      let mut need_pop = false;
-      if data.included {
-        analyzer.include(value);
+impl<'a> Analyzer<'a> {
+  pub(crate) fn render_context_provider(
+    &mut self,
+    provider: ObjectId,
+    props: Entity<'a>,
+  ) -> Option<Entity<'a>> {
+    let data = *self.builtins.react_data.contexts.providers.get(&provider)?;
+    let value = props.get_property(self, self.factory.no_dep, builtin_string!("value"));
+    if data.included.get() {
+      self.include(value);
+    } else {
+      // Reentrant consumers can force the context to escape during the read.
+      data.stack.borrow_mut().push(self.factory.computed_unknown(value));
+      if self.request_exhaustive_callbacks(ReadWriteTarget::ObjectAll(data.object_id)) {
+        self.include(data);
       } else {
-        data.stack.push(analyzer.factory.computed_unknown(value));
-
-        let object_id = data.object_id;
-        let dep = data.dep;
-
-        let should_include =
-          analyzer.request_exhaustive_callbacks(ReadWriteTarget::ObjectAll(object_id));
-
-        if should_include {
-          analyzer.include(context_id);
-        } else {
-          // Currently we can't remove <Context.Provider> from the tree,
-          // so we need to include the dep here.
-          analyzer.include(dep);
-
-          let data = &mut analyzer.builtins.react_data.contexts[context_id];
-          data.stack.pop();
-
-          data.stack.push(value);
-          need_pop = true;
+        self.include(data.dep);
+        if let Some(current) = data.stack.borrow_mut().last_mut() {
+          *current = value;
         }
       }
+    }
 
-      let children = props.get_property(analyzer, dep, builtin_string!("children"));
-      children.include(analyzer);
-
-      if need_pop {
-        analyzer.builtins.react_data.contexts[context_id].stack.pop();
-      }
-
-      analyzer.factory.unknown
-    },
-  )
-}
-
-fn create_react_context_consumer_impl<'a>(
-  analyzer: &mut Analyzer<'a>,
-  context_id: ContextId,
-) -> Entity<'a> {
-  analyzer.dynamic_implemented_builtin(
-    "React::Context::Consumer",
-    move |analyzer, dep, _this, _args| {
-      analyzer.include(dep);
-      analyzer.include(context_id);
-
-      analyzer.factory.unknown
-    },
-  )
+    let children = props.get_property(self, self.factory.no_dep, builtin_string!("children"));
+    children.include(self);
+    data.stack.borrow_mut().pop();
+    Some(self.factory.unknown)
+  }
 }
 
 pub fn create_react_use_context_impl<'a>(factory: &'a Factory<'a>) -> Entity<'a> {
   factory.implemented_builtin_fn("React::useContext", move |analyzer, dep, _this, args| {
-    let context_object = args.get(analyzer, 0);
-    let context_id = context_object.get_property(
-      analyzer,
-      analyzer.factory.no_dep,
-      builtin_string!("__#internal__context_id"),
-    );
-    if let Some(id) = analyzer.parse_internal_symbol_id::<ContextId>(context_id) {
-      let data = &analyzer.builtins.react_data.contexts[id];
-      factory.computed(data.get_current(factory), (context_id, dep))
+    let context = args.get(analyzer, 0);
+    if let Some(object) = context.as_object()
+      && let Some(&data) = analyzer.builtins.react_data.contexts.by_object.get(&object.object_id())
+    {
+      analyzer.track_read(object.cf_scope.0, ReadWriteTarget::ObjectAll(object.object_id()), None);
+      factory.computed(data.get_current(factory), (context.get_shallow_dep(factory), dep))
     } else {
-      factory.computed_unknown((context_object, dep))
+      factory.computed_unknown((context, dep))
     }
   })
 }
