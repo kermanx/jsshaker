@@ -1,0 +1,99 @@
+use jsshaker::{JsShakerOptions, JsShakerReturn, TreeShakeConfig, tree_shake, vfs::MultiModuleFs};
+
+fn shake(entry: &str, modules: &[(&str, &str)]) -> JsShakerReturn {
+  let files = std::iter::once(("entry.mjs", entry)).chain(modules.iter().copied());
+  tree_shake(
+    JsShakerOptions {
+      vfs: MultiModuleFs(files.map(|(name, code)| (name.to_owned(), code.to_owned())).collect()),
+      config: TreeShakeConfig { advanced: true, ..TreeShakeConfig::recommended() },
+      minify_options: None,
+      codegen_options: Default::default(),
+      source_map: false,
+    },
+    "entry.mjs".to_owned(),
+  )
+}
+
+#[test]
+fn reads_live_binding_after_call() {
+  let result = shake(
+    "import {inc, v} from './dep.mjs'; inc(); console.log(v);",
+    &[("dep.mjs", "export let v = 0; export function inc() { v++ }")],
+  );
+  assert!(result.codegen_return["entry.mjs"].code.contains("console.log(1)"));
+}
+
+#[test]
+fn cached_reads_follow_reassigned_function_declarations() {
+  let result = shake(
+    "import a, {b, set} from './dep.mjs';
+     function read() { return a() + b() }
+     console.log(read()); set(); console.log(read());",
+    &[(
+      "dep.mjs",
+      "export default function a() { return 0 }
+       export function b() { return 1 }
+       export function set() { a = () => 3; b = () => 4 }",
+    )],
+  );
+  let code = &result.codegen_return["entry.mjs"].code;
+  assert!(code.contains("console.log(1)") && code.contains("console.log(7)"), "{code}");
+}
+
+#[test]
+fn default_alias_is_live_but_default_expression_is_evaluated_once() {
+  let result = shake(
+    "import live, {inc, before} from './bridge.mjs'; inc(); console.log(live, before);",
+    &[
+      (
+        "bridge.mjs",
+        "import {v as current} from './dep.mjs';
+         export {current as default};
+         export {default as before} from './dep.mjs';
+         export * from './dep.mjs';",
+      ),
+      ("dep.mjs", "export let v = 0; export default v; export function inc() { v++ }"),
+    ],
+  );
+  assert!(result.codegen_return["entry.mjs"].code.contains("console.log(1, 0)"));
+  assert!(!result.codegen_return["dep.mjs"].code.contains("export default v"));
+}
+
+#[test]
+fn cyclic_import_only_reads_when_used() {
+  let result = shake(
+    "import {read} from './dep.mjs'; export let v = 0; v++; console.log(read());",
+    &[("dep.mjs", "import {v} from './entry.mjs'; export function read() {return v}")],
+  );
+  assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+  assert!(result.codegen_return["entry.mjs"].code.contains("console.log(1)"));
+}
+
+#[test]
+fn cyclic_read_before_initialization_throws() {
+  let result = shake(
+    "import './dep.mjs'; export let v = 1;",
+    &[("dep.mjs", "import {v} from './entry.mjs'; v;")],
+  );
+  assert!(result.diagnostics.iter().any(|d| d.contains("before initialization at dep.mjs")));
+  let code = &result.codegen_return["dep.mjs"].code;
+  assert!(code.contains("import { v }") && code.contains("v;"));
+}
+
+#[test]
+fn public_reexport_observes_future_writes() {
+  let result = shake(
+    "import {doc as current} from './dep.mjs'; export {current}; export {init} from './dep.mjs';",
+    &[(
+      "dep.mjs",
+      "export var win, doc;
+       export function init() {
+         if (win !== undefined) return;
+         win = window;
+         doc = document;
+       }",
+    )],
+  );
+  let code = &result.codegen_return["dep.mjs"].code;
+  assert!(code.contains("doc = document"), "{code}");
+}

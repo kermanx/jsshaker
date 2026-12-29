@@ -3,7 +3,7 @@ use std::mem;
 use line_index::LineIndex;
 use oxc::{
   allocator::FromIn,
-  ast::ast::{ImportDeclaration, Program, Statement},
+  ast::ast::{Program, Statement},
   parser::Parser,
   semantic::{Semantic, SemanticBuilder, SymbolId},
   span::{Atom, SourceType},
@@ -13,7 +13,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
   analyzer::Analyzer,
-  builtin_string,
   dep::{CustomDepTrait, DepAtom},
   entity::Entity,
   scope::{CfScopeKind, VariableScopeId, call_scope::CallScope, variable_scope::EntityOrTDZ},
@@ -23,9 +22,8 @@ use crate::{
 
 #[derive(Debug, Clone, Copy)]
 pub enum ExportedValue<'a> {
-  Variable(VariableScopeId, SymbolId, DepAtom),
-  Function(Entity<'a>, DepAtom),
-  Namespace(Entity<'a>, DepAtom),
+  Variable(SymbolId, DepAtom),
+  Value(EntityOrTDZ<'a>, DepAtom),
   ReExport(ModuleId, Atom<'a>, DepAtom),
   Unknown(DepAtom),
 }
@@ -33,9 +31,8 @@ pub enum ExportedValue<'a> {
 impl<'a> ExportedValue<'a> {
   pub fn dep(&self) -> DepAtom {
     match self {
-      ExportedValue::Variable(_, _, dep)
-      | ExportedValue::Function(_, dep)
-      | ExportedValue::Namespace(_, dep)
+      ExportedValue::Variable(_, dep)
+      | ExportedValue::Value(_, dep)
       | ExportedValue::ReExport(_, _, dep)
       | ExportedValue::Unknown(dep) => *dep,
     }
@@ -55,7 +52,7 @@ pub struct ModuleInfo<'a> {
 
   pub resolved_imports: FxHashMap<Atom<'a>, ModuleId>,
   pub named_exports: FxHashMap<Atom<'a>, ExportedValue<'a>>,
-  pub default_export: Option<EntityOrTDZ<'a>>,
+  pub imports: FxHashMap<SymbolId, ExportedValue<'a>>,
   pub reexport_all: FxHashSet<ModuleId>,
   pub reexport_unknown: bool,
   pub exports_included: bool,
@@ -64,7 +61,6 @@ pub struct ModuleInfo<'a> {
   pub module_object: Entity<'a>,
   pub initializing: bool,
   pub initialized: bool,
-  pub circular_imports: Vec<(ModuleId, VariableScopeId, &'a ImportDeclaration<'a>)>,
   pub variable_scope: VariableScopeId,
 }
 
@@ -99,8 +95,8 @@ impl<'a> Analyzer<'a> {
     &self.module_info().line_index
   }
 
-  pub fn is_readonly_symbol(&mut self, symbol_id: SymbolId) -> bool {
-    let ModuleInfo { readonly_symbol_cache, semantic, .. } = self.module_info_mut();
+  pub fn is_readonly_symbol(&mut self, module: ModuleId, symbol_id: SymbolId) -> bool {
+    let ModuleInfo { readonly_symbol_cache, semantic, .. } = &mut self.modules.modules[module];
     *readonly_symbol_cache
       .entry(symbol_id)
       .or_insert_with(|| !semantic.symbol_references(symbol_id).any(|r| r.is_write()))
@@ -153,7 +149,7 @@ impl<'a> Analyzer<'a> {
       readonly_symbol_cache: Default::default(),
       resolved_imports: Default::default(),
       named_exports: Default::default(),
-      default_export: None,
+      imports: Default::default(),
       reexport_all: Default::default(),
       reexport_unknown: false,
       exports_included: false,
@@ -161,7 +157,6 @@ impl<'a> Analyzer<'a> {
       module_object: self.factory.alloc(ModuleObjectValue::new(module_id)).into(),
       initializing: false,
       initialized: false,
-      circular_imports: Default::default(),
       variable_scope,
     });
     self.modules.paths.insert(path.clone(), module_id);
@@ -220,23 +215,17 @@ impl<'a> Analyzer<'a> {
 
     // First pass: handle imports and exports
     for node in &program.body {
-      match node {
-        Statement::ImportDeclaration(node) => {
-          self.init_import_declaration(node);
-        }
-        Statement::ExportAllDeclaration(node) => {
-          if let Some(resolved) = self.module_info().resolved_imports.get(&node.source.value) {
-            self.exec_module(*resolved);
-          }
-        }
+      let source = match node {
+        Statement::ImportDeclaration(node) => &node.source,
+        Statement::ExportAllDeclaration(node) => &node.source,
         Statement::ExportNamedDeclaration(node) => {
-          if let Some(source) = &node.source
-            && let Some(resolved) = self.module_info().resolved_imports.get(&source.value)
-          {
-            self.exec_module(*resolved);
-          }
+          let Some(source) = &node.source else { continue };
+          source
         }
-        _ => {}
+        _ => continue,
+      };
+      if let Some(&resolved) = self.module_info().resolved_imports.get(&source.value) {
+        self.exec_module(resolved);
       }
     }
 
@@ -251,12 +240,6 @@ impl<'a> Analyzer<'a> {
     module.initializing = false;
     module.initialized = true;
 
-    for (module, scope, node) in mem::take(&mut module.circular_imports) {
-      self.set_current_module(module);
-      self.replace_variable_scope(Some(scope));
-      self.init_import_declaration(node);
-    }
-
     self.replace_variable_scope(old_variable_scope);
     self.set_current_module(old_module);
   }
@@ -269,12 +252,11 @@ impl<'a> Analyzer<'a> {
     module.exports_included = true;
 
     let call_id = module.call_id;
-    let default_export = module.default_export;
-    let named_exports: Vec<_> = module.named_exports.values().copied().collect::<Vec<_>>();
+    let named_exports = module.named_exports.values().copied().collect::<Vec<_>>();
     let reexport_all = module.reexport_all.iter().copied().collect::<Vec<_>>();
-    self.include((call_id, default_export));
+    self.include(call_id);
     for named_export in named_exports {
-      let value = self.get_named_export_value(module_id, named_export);
+      let value = self.read_export(module_id, named_export, true, &mut Default::default());
       self.include(value);
     }
     for reexport_module_id in reexport_all {
@@ -282,29 +264,47 @@ impl<'a> Analyzer<'a> {
     }
   }
 
-  fn get_named_export_value(
+  pub(crate) fn read_export(
     &mut self,
     module_id: ModuleId,
-    named_export: ExportedValue<'a>,
-  ) -> Entity<'a> {
-    match named_export {
-      ExportedValue::Variable(scope, symbol, dep) => {
-        let old_module = self.set_current_module(module_id);
-        let value = self.read_on_scope(scope, symbol).unwrap();
-        // TODO: handle TDZ
-        let value = value.unwrap_or(self.factory.unknown);
-        self.set_current_module(old_module);
-        self.factory.computed(value, dep)
+    export: ExportedValue<'a>,
+    escaping: bool,
+    searched: &mut FxHashSet<(ModuleId, Atom<'a>)>,
+  ) -> EntityOrTDZ<'a> {
+    let value = match export {
+      ExportedValue::Variable(symbol, _) => {
+        let module = &self.modules.modules[module_id];
+        if let Some(&import) = module.imports.get(&symbol) {
+          // An imported local re-exported with `export { local as alias }`.
+          self.read_export(module_id, import, escaping, searched)
+        } else {
+          let scope = module.variable_scope;
+          if escaping && (!module.initialized || !self.is_readonly_symbol(module_id, symbol)) {
+            // External consumers can observe future writes as well as the current value.
+            self.include_on_scope(scope, symbol);
+            Some(self.factory.unknown)
+          } else {
+            self.read_on_scope(module_id, scope, symbol).unwrap()
+          }
+        }
       }
-      ExportedValue::Function(entity, dep) => self.factory.computed(entity, dep),
-      ExportedValue::Namespace(entity, dep) => self.factory.computed(entity, dep),
-      ExportedValue::ReExport(module, name, dep) => {
-        let value = self
-          .get_export_value_by_name(module, name, &mut FxHashSet::default())
-          .unwrap_or(self.factory.unknown);
-        self.factory.computed(value, dep)
+      ExportedValue::Value(value, _) => {
+        if value.is_none() && !escaping {
+          self.handle_tdz();
+        }
+        value
       }
-      ExportedValue::Unknown(dep) => self.factory.computed_unknown(dep),
+      ExportedValue::ReExport(module, name, _) => {
+        self.resolve_export(module, name, escaping, searched).unwrap_or(Some(self.factory.unknown))
+      }
+      ExportedValue::Unknown(_) => Some(self.factory.unknown),
+    };
+    if let Some(value) = value {
+      Some(self.factory.computed(value, export.dep()))
+    } else {
+      // Keep the entire import/export chain for a read that throws during initialization.
+      self.include(export.dep());
+      None
     }
   }
 
@@ -312,24 +312,36 @@ impl<'a> Analyzer<'a> {
     &mut self,
     module_id: ModuleId,
     name: Atom<'a>,
-    searched: &mut FxHashSet<ModuleId>,
+    searched: &mut FxHashSet<(ModuleId, Atom<'a>)>,
   ) -> Option<Entity<'a>> {
-    if !searched.insert(module_id) {
+    self
+      .resolve_export(module_id, name, false, searched)
+      .map(|value| value.unwrap_or(self.factory.unknown))
+  }
+
+  fn resolve_export(
+    &mut self,
+    module_id: ModuleId,
+    name: Atom<'a>,
+    escaping: bool,
+    searched: &mut FxHashSet<(ModuleId, Atom<'a>)>,
+  ) -> Option<EntityOrTDZ<'a>> {
+    // A re-export cycle can revisit a module under a different name.
+    if !searched.insert((module_id, name)) {
       return None;
     }
     let module = &self.modules.modules[module_id];
-    if name == "default" {
-      module.default_export.map(|e| e.unwrap_or(self.factory.unknown))
-    } else if let Some(exported_value) = module.named_exports.get(&name) {
-      Some(self.get_named_export_value(module_id, *exported_value))
-    } else {
-      for reexport_module_id in module.reexport_all.clone() {
-        if let Some(entity) = self.get_export_value_by_name(reexport_module_id, name, searched) {
-          return Some(entity);
+    if let Some(&export) = module.named_exports.get(&name) {
+      return Some(self.read_export(module_id, export, escaping, searched));
+    }
+    if name != "default" {
+      for source in module.reexport_all.clone() {
+        if let Some(value) = self.resolve_export(source, name, escaping, searched) {
+          return Some(value);
         }
       }
-      None
     }
+    None
   }
 
   pub fn does_module_reexport_unknown(
@@ -357,6 +369,7 @@ impl<'a> Analyzer<'a> {
     module_id: ModuleId,
     searched: &mut FxHashSet<ModuleId>,
   ) -> Vec<Entity<'a>> {
+    let include_default = searched.is_empty();
     if !searched.insert(module_id) {
       return vec![];
     }
@@ -369,19 +382,15 @@ impl<'a> Analyzer<'a> {
       }
     }
     for (name, value) in &module.named_exports {
+      if !include_default && name == "default" {
+        continue;
+      }
       keys.push(
         self
           .factory
           .computed(self.factory.unmangable_string(&*self.factory.alloc(*name)), value.dep()),
       );
     }
-    if searched.is_empty()
-      && let Some(default_export) = &module.default_export
-      && default_export.is_some()
-    {
-      keys.push(self.factory.computed(builtin_string!("default"), *default_export));
-    }
-
     keys
   }
 }
