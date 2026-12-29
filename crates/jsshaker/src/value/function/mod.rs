@@ -251,16 +251,23 @@ impl<'a> FunctionValue<'a> {
   }
 
   fn check_recursion(&self, analyzer: &Analyzer<'a>) -> bool {
-    if !self.finite_recursion {
-      let mut recursion_depth = 0usize;
-      let start = analyzer.callback_base.unwrap_or(0).max(analyzer.widening_base);
-      let calls = &analyzer.scoping.call[start..];
-      for scope in calls.iter().rev() {
-        if scope.callee.instance_id == self.callee.instance_id {
-          recursion_depth += 1;
-          if recursion_depth >= analyzer.config.max_recursion_depth {
-            return true;
-          }
+    if self.finite_recursion {
+      return false;
+    }
+    // A widened callback may use a fresh recursion allowance. Nested
+    // callbacks must not reset the same function's allowance indefinitely.
+    let start = analyzer.callback_base.unwrap_or(0);
+    let limit = analyzer.config.max_recursion_depth;
+    let mut local_depth = 0;
+    let mut total_depth = 0;
+    for (i, scope) in analyzer.scoping.call.iter().enumerate().skip(start).rev() {
+      if scope.callee.instance_id == self.callee.instance_id {
+        total_depth += 1;
+        if i >= analyzer.widening_base {
+          local_depth += 1;
+        }
+        if local_depth >= limit || total_depth >= limit.saturating_mul(2) {
+          return true;
         }
       }
     }
@@ -281,6 +288,15 @@ impl<'a> FunctionValue<'a> {
       FnCacheTrackDeps::wrap::<true>(analyzer, DepAtom::placeholder(), &mut this, &mut args);
     self.body_included.set(Some(analyzer.allocator.alloc(track_deps)));
 
+    self.run_included_body(analyzer, this, args);
+  }
+
+  fn run_included_body(
+    &'a self,
+    analyzer: &mut Analyzer<'a>,
+    this: Entity<'a>,
+    args: ArgumentsValue<'a>,
+  ) {
     analyzer.include(self.callee.into_node());
 
     #[cfg(feature = "flame")]

@@ -142,3 +142,34 @@ test("a cache hit keeps renamed property keys aligned with the receiver", () => 
   for (const flag of [true, false]) run(flag, flag, (...values) => calls.push(values));
   assert.deepEqual([stat.fnCache.cacheHits, calls], [1, [["alpha", "bravo"], ["bravo", "alpha"]]]);
 });
+
+test("a branching call graph keeps the ordered effects of fresh arguments", () => {
+  const layers = Array.from({ length: 14 }, (_, i) =>
+    `function f${i + 1}(x) { f${i}({path:x.path+"L"}); f${i}({path:x.path+"R"}) }`
+  );
+  const { output, diagnostics } = single(`
+    function f0(x) { visit(x.path) }
+    ${layers.join("\n")}
+    f14({path:""});
+  `, { advanced: true, minify: true });
+  const paths = [];
+  runInNewContext(output.code, { visit: path => paths.push(path) });
+  assert.deepEqual([diagnostics, paths.length, paths[0], paths.at(-1)],
+    [[], 16384, "L".repeat(14), "R".repeat(14)]);
+});
+
+test("escaping callbacks cannot reset the recursion limit at every step", () => {
+  const steps = Array.from({ length: 45 }, (_, i) =>
+    `function step${i}() { dispatch(() => later(() => step${i + 1}())) }`
+  );
+  const { output, diagnostics } = single(`
+    function invoke(cb) { cb() }
+    function dispatch(cb) { invoke(cb) }
+    ${steps.join("\n")}
+    function step45() { done() }
+    step0();
+  `, { advanced: true, minify: true });
+  let calls = 0, finishes = 0;
+  runInNewContext(output.code, { later(fn) { calls++; fn(); }, done() { finishes++; } });
+  assert.deepEqual([diagnostics, calls, finishes], [[], 45, 1]);
+});

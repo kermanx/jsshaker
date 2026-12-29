@@ -1,19 +1,26 @@
 use std::mem;
 
 use oxc::{allocator, semantic::SymbolId};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::variable_scope::VariableScopeId;
 use crate::{
   analyzer::Analyzer,
-  dep::DepTrait,
+  dep::{DepAtom, DepTrait},
   entity::Entity,
   module::ModuleId,
-  utils::{CalleeInfo, ast::AstKind2},
-  value::FunctionValue,
+  utils::{CalleeInfo, CalleeInstanceId, ast::AstKind2},
+  value::{FunctionValue, cache::FnCacheTrackDeps},
 };
 
+#[derive(Default)]
+pub(crate) struct Specializations<'a> {
+  pub count: u8,
+  pub summary: Option<&'a FnCacheTrackDeps<'a>>,
+}
+
 pub struct CallScope<'a> {
+  pub(crate) specializations: FxHashMap<(CalleeInstanceId, DepAtom), Specializations<'a>>,
   pub callsite: AstKind2<'a>,
   pub callee: CalleeInfo<'a>,
   pub old_module: ModuleId,
@@ -44,6 +51,7 @@ impl<'a> CallScope<'a> {
     is_generator: bool,
   ) -> Self {
     CallScope {
+      specializations: FxHashMap::default(),
       callsite,
       callee,
       old_module,
