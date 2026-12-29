@@ -104,7 +104,7 @@ impl<'a> Transformer<'a> {
       transformed_body.push(self.build_unused_assignment_target_definition());
     }
     if self.need_non_nullish_helper.get() {
-      transformed_body.push(self.build_non_nullish_helper_definition());
+      transformed_body.insert(0, self.build_non_nullish_helper_definition());
     }
 
     self.ast.program(
@@ -327,19 +327,20 @@ impl<'a> Transformer<'a> {
     &self,
     span: Span,
     left: Expression<'a>,
-    right: Option<Expression<'a>>,
+    right: Expression<'a>,
   ) -> Expression<'a> {
     self.need_non_nullish_helper.set(true);
-    let non_nullish = self.ast.expression_call(
-      left.span(),
-      self.ast.expression_identifier(span, "__non_nullish__"),
-      NONE,
-      self.ast.vec1(left.into()),
-      false,
-    );
-    match right {
-      Some(right) => self.ast.expression_logical(span, non_nullish, LogicalOperator::And, right),
-      None => non_nullish,
-    }
+    self.ast.expression_logical(
+      span,
+      self.ast.expression_call(
+        left.span(),
+        self.ast.expression_identifier(span, "__non_nullish__"),
+        NONE,
+        self.ast.vec1(left.into()),
+        false,
+      ),
+      LogicalOperator::And,
+      right,
+    )
   }
 }

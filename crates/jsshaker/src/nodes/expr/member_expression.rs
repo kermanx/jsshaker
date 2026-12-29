@@ -184,7 +184,6 @@ impl<'a> Transformer<'a> {
     let need_read = need_val || self.is_included(dep_id);
 
     if !need_read {
-      let object = self.transform_expression_in_chain(node.object(), need_optional)?;
       let key_effect = match node {
         MemberExpression::ComputedMemberExpression(node) => {
           self.transform_expression(&node.expression, false)
@@ -192,6 +191,10 @@ impl<'a> Transformer<'a> {
         _ => None,
       };
 
+      let Some(key_effect) = key_effect else {
+        return self.transform_expression_in_chain(node.object(), false);
+      };
+      let object = self.transform_expression_in_chain(node.object(), need_optional)?;
       return Ok(if need_optional {
         Some(self.build_chain_expression_mock(node.span(), object.unwrap(), key_effect))
       } else {
