@@ -10,6 +10,7 @@ impl<'a> Analyzer<'a> {
     original: Entity<'a>,
   ) -> Entity<'a> {
     let original_prim = original.coerce_primitive(self);
+    let original_dep = original.get_shallow_dep(self.factory);
     let (maybe_original, maybe_fallback) = match original_prim.test_is_undefined() {
       Some(true) => (false, true),
       Some(false) => (true, false),
@@ -33,6 +34,8 @@ impl<'a> Analyzer<'a> {
         maybe_fallback,
       );
 
+      // The original value still controls evaluation of an emitted default.
+      analyzer.cf_scope_mut().push_dep(original_dep);
       let val = analyzer.factory.computed(analyzer.exec_expression(default), conditional_dep);
 
       analyzer.pop_cf_scope();
@@ -51,7 +54,7 @@ impl<'a> Analyzer<'a> {
       (false, false) => unreachable!(),
     };
 
-    self.factory.computed(result, original.get_shallow_dep(self.factory))
+    self.factory.computed(result, original_dep)
   }
 }
 
