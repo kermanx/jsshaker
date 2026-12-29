@@ -41,6 +41,18 @@ pub enum AtomState<'a> {
   Builtin,
 }
 
+impl<'a> AtomState<'a> {
+  fn new(name: &'a str, allocator: &'a Allocator) -> Self {
+    // Empty is the only falsy string. Every generated name is truthy,
+    // even when no spelling or uniqueness constraint survives.
+    if name.is_empty() {
+      Self::Constant(name)
+    } else {
+      Self::Constrained(name, None, allocator::HashSet::new_in(allocator))
+    }
+  }
+}
+
 type UniquenessGroups<'a> = BoxBump<
   'a,
   UniquenessGroupId,
@@ -87,11 +99,7 @@ impl<'a> Mangler<'a> {
       .constant_nodes
       .entry(node.into())
       .or_insert_with(|| {
-        let atom = self.states.alloc(AtomState::Constrained(
-          str,
-          None,
-          allocator::HashSet::new_in(self.allocator),
-        ));
+        let atom = self.states.alloc(AtomState::new(str, self.allocator));
         (Some(atom), self.allocator.alloc(LiteralValue::String(str, Some(atom))))
       })
       .1
@@ -126,7 +134,7 @@ impl<'a> Mangler<'a> {
   }
 
   pub fn new_atom(&self, str: &'a str) -> MangleAtom {
-    self.states.alloc(AtomState::Constrained(str, None, allocator::HashSet::new_in(self.allocator)))
+    self.states.alloc(AtomState::new(str, self.allocator))
   }
 
   pub fn new_constant_atom(&self, str: &'a str) -> MangleAtom {
