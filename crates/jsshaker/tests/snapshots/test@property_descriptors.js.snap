@@ -72,4 +72,9 @@ try {
 }
 console.log(fixed.x);
 console.log(8, 1);
+const conditional = Object.create({ x: 0 });
+if (flag) {
+	Object.defineProperty(conditional, "x", { value: 1 });
+}
+console.log(conditional.x);
 var __unused__;

@@ -58,3 +58,14 @@ Object.defineProperty(middle, "x", { value: 1, writable: true });
 const leaf = Object.create(middle);
 leaf.x = 8;
 console.log(leaf.x, middle.x);
+
+function rename(fn) {
+  return Object.defineProperty(fn, "name", { value: "renamed", configurable: true });
+}
+function unused() { console.log("never called"); }
+const conditional = Object.create({ x: 0 });
+if (flag) {
+  rename(unused);
+  Object.defineProperty(conditional, "x", { value: 1 });
+}
+console.log(conditional.x);
