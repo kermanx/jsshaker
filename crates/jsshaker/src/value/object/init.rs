@@ -15,7 +15,7 @@ impl<'a> ObjectValue<'a> {
   /// Define an unconditional new own property without invoking inherited
   /// setters. Defer redefinitions and observable descriptor reads to runtime.
   pub fn try_define_property(
-    &self,
+    &'a self,
     analyzer: &mut Analyzer<'a>,
     dep: Dep<'a>,
     key: Entity<'a>,

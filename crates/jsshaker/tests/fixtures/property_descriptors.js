@@ -26,3 +26,10 @@ function readDefinition() {
 readDefinition();
 fields.value = 2;
 console.log(readDefinition());
+
+const hidden = {};
+Object.defineProperty(hidden, "x", { value: 1, configurable: true });
+delete hidden.x;
+hidden.x = 2;
+for (const key in hidden) console.log(key);
+console.log(({ ...hidden }).x);

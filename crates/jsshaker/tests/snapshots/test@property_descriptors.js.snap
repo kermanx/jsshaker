@@ -29,3 +29,13 @@ const object = {};
 Object.defineProperty(object, "x", descriptor);
 console.log(object.x);
 console.log(2);
+const hidden = {};
+Object.defineProperty(hidden, "x", {
+	value: 1,
+	configurable: true
+});
+delete hidden.x;
+hidden.x = 2;
+for (__unused__ in hidden) console.log("x");
+console.log({ ...hidden }.x);
+var __unused__;

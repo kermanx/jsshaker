@@ -200,30 +200,6 @@ impl<'a> Builtins<'a> {
       } else {
         escaped::builtin_call(analyzer, dep, this, args)
       }
-          analyzer,
-          analyzer.dep((dep, object.get_shallow_dep(analyzer.factory), descriptor)),
-          key,
-          fields,
-        )
-      {
-        let deps = analyzer.dep((dep, key, descriptor));
-        analyzer.add_callsite_dep(deps);
-<<<<<<< HEAD
-        if !configurable {
-          target.note_possible_non_configurable(analyzer, analyzer.dep((deps, descriptor)));
-        }
-
-        return self.factory.computed(object, deps);
-      }
-
-      escaped::builtin_call(analyzer, dep, this, args);
-      object
-=======
-        analyzer.factory.computed(object, deps)
-      } else {
-        escaped::builtin_call(analyzer, dep, object, args)
-      }
->>>>>>> a94b934f (fix: preserve accessor definitions and observable descriptor reads)
     })
   }
 

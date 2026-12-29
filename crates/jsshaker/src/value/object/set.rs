@@ -68,6 +68,16 @@ impl<'a> ObjectValue<'a> {
 
         let target = ReadWriteTarget::ObjectField(self.object_id(), key_str);
         let exists = if let Some(property) = keyed.get_mut(&key_str) {
+          if !property.definite && !property.enumerable {
+            // Assignment after deletion creates an enumerable field. If deletion
+            // was conditional, the old descriptor might still be in force.
+            if !property.possible_values.is_empty() {
+              drop(keyed);
+              self.include(analyzer);
+              return escaped::set_property(analyzer, dep, key, value);
+            }
+            property.enumerable = true;
+          }
           if property.set(
             analyzer,
             is_exhaustive,
