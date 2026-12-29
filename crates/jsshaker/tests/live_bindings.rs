@@ -354,3 +354,71 @@ export function test(x) {
 }
 "#);
 }
+
+fn emitted_paths(result: &JsShakerReturn) -> String {
+  let mut paths = result.codegen_return.keys().map(String::as_str).collect::<Vec<_>>();
+  paths.sort_unstable();
+  paths.join(" ")
+}
+
+#[test]
+fn dynamic_import_follows_reexported_literal_writes_after_suspension() {
+  let result = shake(
+    "import {path} from './relay.mjs'; await import('./change.mjs'); await import(path)",
+    &[
+      ("relay.mjs", "export {target as path} from './state.mjs'"),
+      ("state.mjs", "export let target = './a.mjs'; export function next(){target='./b.mjs'}"),
+      ("change.mjs", "import {next} from './state.mjs'; next()"),
+      ("a.mjs", "log('a')"),
+      ("b.mjs", "log('b')"),
+      ("unused.mjs", "log('unused')"),
+    ],
+  );
+  assert_snapshot!(format!("{}\n{}", emitted_paths(&result), result.codegen_return["entry.mjs"].code), @r#"
+    a.mjs b.mjs change.mjs entry.mjs relay.mjs state.mjs
+    import { path } from "./relay.mjs";
+    await import("./change.mjs");
+    await import(path);
+    "#);
+}
+
+#[test]
+fn dynamic_template_matches_all_static_parts() {
+  let result = shake(
+    "import(`./locale/${lang}/entry-${variant}.mjs`)",
+    &[
+      ("locale/en/entry-main.mjs", "log('en')"),
+      ("locale/fr/entry-small.mjs", "log('fr')"),
+      ("locale/en/other.mjs", "log('other')"),
+      ("locale-extra/en/entry-main.mjs", "log('extra')"),
+      ("locale/en/entry-main.js", "log('wrong suffix')"),
+    ],
+  );
+  assert_snapshot!(emitted_paths(&result), @"entry.mjs locale/en/entry-main.mjs locale/fr/entry-small.mjs");
+}
+
+#[test]
+fn dynamic_import_fallback_preserves_possible_targets_and_runtime_rejections() {
+  let result = shake(
+    "import './a.mjs'; import('./missing.mjs').catch(report); import(choose())",
+    &[
+      ("a.mjs", "export const name = 'a'"),
+      ("b.mjs", "import './not-installed.mjs'"),
+      ("data.txt", "not a module"),
+    ],
+  );
+  assert_snapshot!(format!(
+    "diagnostics: {:?}\n{}\n{}{}",
+    result.diagnostics,
+    emitted_paths(&result),
+    result.codegen_return["entry.mjs"].code,
+    result.codegen_return["a.mjs"].code,
+  ), @r#"
+    diagnostics: {}
+    a.mjs b.mjs entry.mjs
+    import "./a.mjs";
+    import("./missing.mjs").catch(report);
+    import(choose());
+    export const name = "a";
+    "#);
+}

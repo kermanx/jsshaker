@@ -134,6 +134,8 @@ pub struct Modules<'a> {
   paths: FxHashMap<String, ModuleId>,
   links: RefCell<FxHashMap<(ModuleId, Atom<'a>), exports::Link<'a>>>,
   pub(crate) dynamic_imports: Vec<ModuleId>,
+  pub(crate) dynamic_patterns: FxHashSet<DepAtom>,
+  pub(crate) opaque_candidates: Vec<String>,
 }
 
 impl<'a> Analyzer<'a> {
@@ -164,7 +166,12 @@ impl<'a> Analyzer<'a> {
       .or_insert_with(|| !semantic.symbol_references(symbol_id).any(|r| r.is_write()))
   }
 
-  fn resolve_import(&mut self, importer: ModuleId, name: Atom<'a>) -> Option<ModuleId> {
+  fn resolve_import(
+    &mut self,
+    importer: ModuleId,
+    name: Atom<'a>,
+    dynamic: bool,
+  ) -> Option<ModuleId> {
     let module = &self.modules.modules[importer];
     if let Some(id) = module.resolutions.get(&name) {
       return *id;
@@ -172,6 +179,8 @@ impl<'a> Analyzer<'a> {
     let resolved = match self.vfs.resolve_module(&module.path, &name) {
       Ok(Some(path)) => self.load_module(path),
       Ok(None) => None,
+      // A missing dynamic target rejects the promise only if it is requested.
+      Err(error) if dynamic && error.kind() == std::io::ErrorKind::NotFound => None,
       Err(error) => {
         self.abort_analysis(error.to_string());
         None
@@ -190,8 +199,38 @@ impl<'a> Analyzer<'a> {
 
   pub(crate) fn queue_dynamic_import(&mut self, name: Atom<'a>) {
     let first = self.modules.modules.len();
-    let Some(id) = self.resolve_import(self.current_module, name) else { return };
+    let Some(id) = self.resolve_import(self.current_module, name, true) else { return };
     self.link_modules(first);
+    self.mark_dynamic(id);
+  }
+
+  pub(crate) fn queue_dynamic_candidates(&mut self, quasis: &[&str]) {
+    if quasis.iter().all(|q| q.is_empty()) {
+      if self.modules.opaque_candidates.is_empty() {
+        // An unconstrained runtime request can reference any indexed module.
+        // Preserve the public surface of the known graph, but never instantiate
+        // unrelated files or report their link errors as errors in the entry.
+        self.modules.opaque_candidates =
+          self.vfs.dynamic_import_candidates(&self.module_info().path, &[]);
+        if !self.modules.opaque_candidates.is_empty() {
+          for index in 0..self.modules.modules.len() {
+            self.mark_dynamic(ModuleId::from_usize(index));
+          }
+        }
+      }
+      return;
+    }
+
+    let first = self.modules.modules.len();
+    for path in self.vfs.dynamic_import_candidates(&self.module_info().path, quasis) {
+      if let Some(id) = self.load_module(path) {
+        self.mark_dynamic(id);
+      }
+    }
+    self.link_modules(first);
+  }
+
+  fn mark_dynamic(&mut self, id: ModuleId) {
     let module = &mut self.modules.modules[id];
     if !module.dynamic {
       module.dynamic = true;
@@ -261,6 +300,9 @@ impl<'a> Analyzer<'a> {
     while next < self.modules.modules.len() && !self.analysis_aborted() {
       let id = ModuleId::from_usize(next);
       next += 1;
+      if !self.modules.opaque_candidates.is_empty() {
+        self.mark_dynamic(id);
+      }
       let module = &self.modules.modules[id];
       if has_top_level_await(&module.semantic) {
         suspending.push(id);
@@ -277,7 +319,7 @@ impl<'a> Analyzer<'a> {
           }
           _ => continue,
         };
-        if let Some(target) = self.resolve_import(id, source.value)
+        if let Some(target) = self.resolve_import(id, source.value, false)
           && seen.insert(target)
         {
           self.modules.modules[id].dependencies.push(target);

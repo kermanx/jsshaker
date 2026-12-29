@@ -1,4 +1,11 @@
-use oxc::{semantic::SymbolId, span::Atom};
+use oxc::{
+  ast::{
+    AstKind,
+    ast::{AssignmentOperator, BindingPattern, Expression},
+  },
+  semantic::SymbolId,
+  span::Atom,
+};
 use rustc_hash::FxHashSet;
 
 use super::{Evaluation, ExportedValue, ModuleId};
@@ -26,6 +33,38 @@ pub(super) struct Link<'a> {
 }
 
 impl<'a> Analyzer<'a> {
+  // A suspended import can have an unknown current value while its binding
+  // has a finite set of possible literal writes. Never fold the runtime read.
+  pub(crate) fn dynamic_import_target_literals(&self, symbol: SymbolId) -> Option<Vec<Atom<'a>>> {
+    let (module, symbol) = match self.module_info().imports.get(&symbol) {
+      Some(ExportedValue::ReExport(id, name, _)) => match self.export_link(*id, *name).binding {
+        Binding::Local(module, symbol) => (module, symbol),
+        _ => return None,
+      },
+      Some(_) => return None,
+      None => (self.current_module, symbol),
+    };
+    let semantic = &self.modules.modules[module].semantic;
+    let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(symbol).kind() else {
+      return None;
+    };
+    let BindingPattern::BindingIdentifier(_) = &decl.id else { return None };
+    let Some(Expression::StringLiteral(init)) = &decl.init else { return None };
+    let mut names = vec![init.value];
+    for reference in semantic.symbol_references(symbol).filter(|reference| reference.is_write()) {
+      if let AstKind::AssignmentExpression(assignment) =
+        semantic.nodes().parent_kind(reference.node_id())
+        && assignment.operator == AssignmentOperator::Assign
+        && let Expression::StringLiteral(literal) = &assignment.right
+      {
+        names.push(literal.value);
+      } else {
+        return None;
+      }
+    }
+    Some(names)
+  }
+
   // Resolve names without reading their values. A diamond is unambiguous
   // precisely when every path reaches the same binding.
   fn export_link(&self, id: ModuleId, name: Atom<'a>) -> Link<'a> {

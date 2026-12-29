@@ -11,6 +11,12 @@ pub trait Vfs {
 
   /// Reads a module from a path returned by this filesystem or provided as the entry point.
   fn read_file(&self, path: &str) -> io::Result<String>;
+
+  /// Candidate paths for an unknown dynamic import. An empty slice means
+  /// no static pattern. Filesystems without a finite module index can opt out.
+  fn dynamic_import_candidates(&self, _importer: &str, _quasis: &[&str]) -> Vec<String> {
+    Vec::new()
+  }
 }
 
 pub struct StdFs;
@@ -131,6 +137,58 @@ impl Vfs for MultiModuleFs {
       io::Error::new(ErrorKind::NotFound, format!("Module path {path:?} was not found"))
     })
   }
+
+  fn dynamic_import_candidates(&self, importer: &str, quasis: &[&str]) -> Vec<String> {
+    let Some((first, rest)) = quasis.split_first() else {
+      return self.matching_modules(|_| true);
+    };
+    if first.is_empty() {
+      return self.matching_modules(|path| matches_tail(path, rest));
+    }
+    if !is_relative_specifier(first) {
+      return Vec::new();
+    }
+    let base = normalize_path::normalize(&relative_path(importer, first));
+    let mut prefix = base.to_string_lossy().replace('\\', "/");
+    if prefix == "." {
+      prefix.clear();
+    }
+    if first.ends_with('/') && !prefix.is_empty() && !prefix.ends_with('/') {
+      prefix.push('/');
+    }
+    self.matching_modules(|path| {
+      path.strip_prefix(&prefix).is_some_and(|tail| matches_tail(tail, rest))
+    })
+  }
+}
+
+impl MultiModuleFs {
+  fn matching_modules(&self, matches: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut paths: Vec<_> = self
+      .0
+      .keys()
+      .filter(|path| {
+        matches!(
+          Path::new(path).extension().and_then(|ext| ext.to_str()),
+          Some("js" | "mjs" | "cjs")
+        ) && matches(&path.replace('\\', "/"))
+      })
+      .cloned()
+      .collect();
+    paths.sort_unstable();
+    paths
+  }
+}
+
+fn matches_tail(mut path: &str, parts: &[&str]) -> bool {
+  let Some((suffix, middle)) = parts.split_last() else { return true };
+  let Some(head) = path.strip_suffix(suffix) else { return false };
+  path = head;
+  for part in middle {
+    let Some((_, rest)) = path.split_once(part) else { return false };
+    path = rest;
+  }
+  true
 }
 
 fn is_relative_specifier(specifier: &str) -> bool {
