@@ -202,3 +202,62 @@ fn evaluate_diamond_once_in_source_order_and_keep_namespace_effects() {
     console.log(312);
   "#);
 }
+
+#[test]
+fn unused_missing_and_conflicting_imports_still_fail_at_link_time() {
+  let result = shake(
+    "import {x, missing} from './barrel.mjs'; start();",
+    &[
+      ("barrel.mjs", "export * from './a.mjs'; export * from './b.mjs'"),
+      ("a.mjs", "export const x = 7"),
+      ("b.mjs", "export const x = 7"),
+    ],
+  );
+  assert_snapshot!(format!("{}{}{}{}", result.codegen_return["entry.mjs"].code,
+    result.codegen_return["barrel.mjs"].code, result.codegen_return["a.mjs"].code,
+    result.codegen_return["b.mjs"].code), @r#"
+    import { x, missing } from "./barrel.mjs";
+    start();
+    export * from "./a.mjs";
+    export * from "./b.mjs";
+    export const x = 7;
+    export const x = 7;
+    "#);
+}
+
+#[test]
+fn stars_hide_conflicts_and_default_but_keep_explicit_names() {
+  let result = shake(
+    "import * as ns from './barrel.mjs'; log(ns.x, ns.default, ns.alias);",
+    &[
+      (
+        "barrel.mjs",
+        "export * from './a.mjs'; export * from './b.mjs'; export {x as alias} from './a.mjs'",
+      ),
+      ("a.mjs", "export default 1; export const x = 2"),
+      ("b.mjs", "export const x = 3"),
+    ],
+  );
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+    import {} from "./barrel.mjs";
+    log(void 0, void 0, 2);
+    "#);
+}
+
+#[test]
+fn diamond_aliases_share_a_live_binding_while_spread_copies_its_value() {
+  let result = shake(
+    "import {x, bump} from './barrel.mjs'; import * as ns from './barrel.mjs';
+     const copy = {...ns}; bump(); log(copy.x, x);",
+    &[
+      ("barrel.mjs", "export * from './a.mjs'; export * from './b.mjs'"),
+      ("a.mjs", "export let x = 0; export function bump() { x++ }"),
+      ("b.mjs", "import {x as y} from './a.mjs'; export {y as x}"),
+    ],
+  );
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+    import {} from "./barrel.mjs";
+    import {} from "./barrel.mjs";
+    log(0, 1);
+    "#);
+}

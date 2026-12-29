@@ -220,7 +220,7 @@ impl<'a> Analyzer<'a> {
       && let Some(&import) = self.modules.modules[module].imports.get(&symbol)
     {
       drop(variable);
-      return Some(self.read_export(module, import, false, &mut Default::default()));
+      return Some(self.read_import(import, false));
     }
     let decl_node = variable.decl_node;
 
@@ -299,10 +299,9 @@ impl<'a> Analyzer<'a> {
       self.global_effect();
       self.include(decl_node);
       self.include(new_val);
-      let module = self.current_module;
       if let Some(&import) = self.module_info().imports.get(&symbol) {
         // Keep the imported export linked so the assignment can throw at runtime.
-        let value = self.read_export(module, import, true, &mut Default::default());
+        let value = self.read_import(import, true);
         self.include(value);
       }
     } else if variable.value.is_none() && !kind.is_redeclarable() {

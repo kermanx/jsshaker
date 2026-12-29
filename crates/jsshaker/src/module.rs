@@ -1,4 +1,6 @@
-use std::mem;
+mod exports;
+
+use std::{cell::RefCell, mem};
 
 use line_index::LineIndex;
 use oxc::{
@@ -63,6 +65,7 @@ pub enum ExportedValue<'a> {
   Variable(SymbolId, DepAtom),
   Value(EntityOrTDZ<'a>, DepAtom),
   ReExport(ModuleId, Atom<'a>, DepAtom),
+  Namespace(ModuleId, DepAtom),
   Unknown(DepAtom),
 }
 
@@ -72,6 +75,7 @@ impl<'a> ExportedValue<'a> {
       ExportedValue::Variable(_, dep)
       | ExportedValue::Value(_, dep)
       | ExportedValue::ReExport(_, _, dep)
+      | ExportedValue::Namespace(_, dep)
       | ExportedValue::Unknown(dep) => *dep,
     }
   }
@@ -124,6 +128,7 @@ define_index_type! {
 pub struct Modules<'a> {
   pub modules: IndexVec<ModuleId, ModuleInfo<'a>>,
   paths: FxHashMap<String, ModuleId>,
+  links: RefCell<FxHashMap<(ModuleId, Atom<'a>), exports::Link<'a>>>,
   pub(crate) dynamic_imports: Vec<ModuleId>,
 }
 
@@ -246,6 +251,7 @@ impl<'a> Analyzer<'a> {
   // Grow the table in place. Every new module gets exactly one declaration pass,
   // including when a cyclic dependency reaches a module that is still being linked.
   fn link_modules(&mut self, mut next: usize) {
+    let first = next;
     while next < self.modules.modules.len() && !self.analysis_aborted() {
       let id = ModuleId::from_usize(next);
       next += 1;
@@ -276,6 +282,9 @@ impl<'a> Analyzer<'a> {
         }
         analyzer.declare_module_hoisted_vars(program, analyzer.module_info().variable_scope);
       });
+    }
+    if !self.analysis_aborted() {
+      self.check_links(first);
     }
   }
 
@@ -324,159 +333,6 @@ impl<'a> Analyzer<'a> {
         stack.extend(module.dependencies.iter().rev().map(|dep| (*dep, false)));
       }
     }
-  }
-
-  pub fn include_exports(&mut self, module_id: ModuleId) {
-    let module = &mut self.modules.modules[module_id];
-    if module.exports_included {
-      return;
-    }
-    module.exports_included = true;
-
-    let call_id = module.call_id;
-    let named_exports = module.named_exports.values().copied().collect::<Vec<_>>();
-    let reexport_all = module.reexport_all.iter().copied().collect::<Vec<_>>();
-    self.include(call_id);
-    for named_export in named_exports {
-      let value = self.read_export(module_id, named_export, true, &mut Default::default());
-      self.include(value);
-    }
-    for reexport_module_id in reexport_all {
-      self.include_exports(reexport_module_id);
-    }
-  }
-
-  pub(crate) fn read_export(
-    &mut self,
-    module_id: ModuleId,
-    export: ExportedValue<'a>,
-    escaping: bool,
-    searched: &mut FxHashSet<(ModuleId, Atom<'a>)>,
-  ) -> EntityOrTDZ<'a> {
-    let value = match export {
-      ExportedValue::Variable(symbol, _) => {
-        let module = &self.modules.modules[module_id];
-        if let Some(&import) = module.imports.get(&symbol) {
-          // An imported local re-exported with `export { local as alias }`.
-          self.read_export(module_id, import, escaping, searched)
-        } else {
-          let scope = module.variable_scope;
-          if escaping
-            && (module.evaluation != Evaluation::Evaluated
-              || !self.is_readonly_symbol(module_id, symbol))
-          {
-            // External consumers can observe future writes as well as the current value.
-            self.include_on_scope(scope, symbol);
-            Some(self.factory.unknown)
-          } else {
-            self.read_on_scope(module_id, scope, symbol).unwrap()
-          }
-        }
-      }
-      ExportedValue::Value(value, _) => {
-        if value.is_none() && !escaping {
-          self.handle_tdz();
-        }
-        value
-      }
-      ExportedValue::ReExport(module, name, _) => {
-        self.resolve_export(module, name, escaping, searched).unwrap_or(Some(self.factory.unknown))
-      }
-      ExportedValue::Unknown(_) => Some(self.factory.unknown),
-    };
-    if let Some(value) = value {
-      Some(self.factory.computed(value, export.dep()))
-    } else {
-      // Keep the entire import/export chain for a read that throws during initialization.
-      self.include(export.dep());
-      None
-    }
-  }
-
-  pub fn get_export_value_by_name(
-    &mut self,
-    module_id: ModuleId,
-    name: Atom<'a>,
-    searched: &mut FxHashSet<(ModuleId, Atom<'a>)>,
-  ) -> Option<Entity<'a>> {
-    self
-      .resolve_export(module_id, name, false, searched)
-      .map(|value| value.unwrap_or(self.factory.unknown))
-  }
-
-  fn resolve_export(
-    &mut self,
-    module_id: ModuleId,
-    name: Atom<'a>,
-    escaping: bool,
-    searched: &mut FxHashSet<(ModuleId, Atom<'a>)>,
-  ) -> Option<EntityOrTDZ<'a>> {
-    // A re-export cycle can revisit a module under a different name.
-    if !searched.insert((module_id, name)) {
-      return None;
-    }
-    let module = &self.modules.modules[module_id];
-    if let Some(&export) = module.named_exports.get(&name) {
-      return Some(self.read_export(module_id, export, escaping, searched));
-    }
-    if name != "default" {
-      for source in module.reexport_all.clone() {
-        if let Some(value) = self.resolve_export(source, name, escaping, searched) {
-          return Some(value);
-        }
-      }
-    }
-    None
-  }
-
-  pub fn does_module_reexport_unknown(
-    &self,
-    module_id: ModuleId,
-    searched: &mut FxHashSet<ModuleId>,
-  ) -> bool {
-    if !searched.insert(module_id) {
-      return false;
-    }
-    let module = &self.modules.modules[module_id];
-    if module.reexport_unknown {
-      return true;
-    }
-    for reexport_module_id in module.reexport_all.iter() {
-      if self.does_module_reexport_unknown(*reexport_module_id, searched) {
-        return true;
-      }
-    }
-    false
-  }
-
-  pub fn get_exported_keys(
-    &self,
-    module_id: ModuleId,
-    searched: &mut FxHashSet<ModuleId>,
-  ) -> Vec<Entity<'a>> {
-    let include_default = searched.is_empty();
-    if !searched.insert(module_id) {
-      return vec![];
-    }
-    let module = &self.modules.modules[module_id];
-    let mut keys = vec![];
-    for reexport_module_id in module.reexport_all.iter() {
-      let reexported_keys = self.get_exported_keys(*reexport_module_id, searched);
-      for key in reexported_keys {
-        keys.push(key);
-      }
-    }
-    for (name, value) in &module.named_exports {
-      if !include_default && name == "default" {
-        continue;
-      }
-      keys.push(
-        self
-          .factory
-          .computed(self.factory.unmangable_string(&*self.factory.alloc(*name)), value.dep()),
-      );
-    }
-    keys
   }
 }
 

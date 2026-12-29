@@ -23,7 +23,7 @@ impl<'a> Analyzer<'a> {
           // export * as exported from 'module'
           let dep = AstKind2::ExportAllDeclaration(node);
           let value = if let Some(module_id) = module.resolved(&node.source.value) {
-            ExportedValue::Value(Some(self.modules.modules[module_id].module_object), dep.into())
+            ExportedValue::Namespace(module_id, dep.into())
           } else {
             ExportedValue::Unknown(dep.into())
           };

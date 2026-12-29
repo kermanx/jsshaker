@@ -8,8 +8,8 @@ use crate::{
   module::ModuleId,
   use_included_flag,
   value::{
-    AbstractIterator, ArgumentsValue, EnumeratedProperties, LiteralValue, TypeofResult, ValueTrait,
-    cacheable::Cacheable, escaped,
+    AbstractIterator, ArgumentsValue, EnumeratedProperties, LiteralValue, PropertyKeyValue,
+    TypeofResult, ValueTrait, cacheable::Cacheable, escaped,
   },
 };
 
@@ -37,21 +37,11 @@ impl<'a> ValueTrait<'a> for ModuleObjectValue {
   ) -> Entity<'a> {
     let dep = analyzer.dep((dep, key));
     if let Some(key_literals) = key.get_literals(analyzer) {
-      let rest_unknown =
-        analyzer.does_module_reexport_unknown(self.module, &mut Default::default());
       let mut result = analyzer.factory.vec();
       for &key_literal in &key_literals {
         match key_literal {
           LiteralValue::String(key, _) => {
-            if let Some(found) =
-              analyzer.get_export_value_by_name(self.module, *key, &mut Default::default())
-            {
-              result.push(found);
-            } else if rest_unknown {
-              result.push(analyzer.factory.unknown);
-            } else {
-              result.push(analyzer.factory.undefined);
-            }
+            result.push(analyzer.get_export_value_by_name(self.module, *key, dep));
           }
           LiteralValue::Symbol(_key) => todo!(),
           _ => unreachable!("Invalid property key"),
@@ -82,8 +72,20 @@ impl<'a> ValueTrait<'a> for ModuleObjectValue {
     analyzer: &mut Analyzer<'a>,
     dep: Dep<'a>,
   ) -> EnumeratedProperties<'a> {
-    // TODO: Optimize this
-    escaped::enumerate_properties(self, analyzer, dep)
+    let Some(names) = analyzer.get_exported_names(self.module) else {
+      self.include(analyzer);
+      return escaped::enumerate_properties(self, analyzer, dep);
+    };
+    // Spreading a namespace reads each live binding at the point of the copy.
+    let known = names
+      .into_iter()
+      .map(|name| {
+        let key = &*analyzer.factory.alloc(name);
+        let value = analyzer.get_export_value_by_name(self.module, name, dep);
+        (PropertyKeyValue::String(key), (true, analyzer.factory.unmangable_string(key), value))
+      })
+      .collect();
+    EnumeratedProperties { known, unknown: None, dep: analyzer.dep((self, dep)) }
   }
 
   fn call(
@@ -152,14 +154,14 @@ impl<'a> ValueTrait<'a> for ModuleObjectValue {
     analyzer: &Analyzer<'a>,
     _check_proto: bool,
   ) -> Option<Vec<(bool, Entity<'a>)>> {
-    if analyzer.does_module_reexport_unknown(self.module, &mut Default::default()) {
-      return None;
-    }
+    let names = analyzer.get_exported_names(self.module)?;
     Some(
-      analyzer
-        .get_exported_keys(self.module, &mut Default::default())
+      names
         .into_iter()
-        .map(|v| (true, v))
+        .map(|name| {
+          let key = analyzer.factory.unmangable_string(&*analyzer.factory.alloc(name));
+          (true, analyzer.factory.computed(key, self.module))
+        })
         .collect(),
     )
   }
