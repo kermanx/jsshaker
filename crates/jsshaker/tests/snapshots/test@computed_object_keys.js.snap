@@ -1,0 +1,25 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/computed_object_keys.js
+---
+function values() {
+	return Object.values({ ["a"]: 1 });
+}
+log(values());
+function overwrite() {
+	return Object.entries({
+		["same"]: 0,
+		other: 2,
+		["same"]: 3
+	});
+}
+log(overwrite());
+function effects() {
+	return {
+		[(mark(), "a")]: 0,
+		["a"]: notify(),
+		b: input
+	}.b;
+}
+log(effects());
