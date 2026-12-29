@@ -7,7 +7,7 @@ console.log("module", typeof this);
 class Outer {
 	static {
 		class __unused_53B4 {
-			[(console.log("key", 2, 17), "a")];
+			[(console.log("key", 2, 17), "a")]() {}
 			static {
 				console.log("inner", 3, 99);
 			}
@@ -23,7 +23,7 @@ class Outer {
 }
 console.log("closure", true, Outer.a());
 class __unused_FF03 {
-	[(console.log("module computed", this), "a")];
-	[(await Promise.resolve(console.log("await key")), "b")];
+	[(console.log("module computed", this), "a")]() {}
+	[(await Promise.resolve(console.log("await key")), "b")]() {}
 }
 console.log("module", typeof this);

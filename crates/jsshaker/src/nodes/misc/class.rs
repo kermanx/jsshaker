@@ -84,7 +84,19 @@ impl<'a> Analyzer<'a> {
 
     // 2. Execute keys and find constructor
     for element in &node.body.body {
-      let key = element.property_key().map(|key| self.exec_property_key(key, None));
+      let key = element.property_key().map(|node| {
+        if !element.computed() {
+          return self.exec_property_key(node, None);
+        }
+        // A retained key or field initializer effect still emits the key,
+        // even when the method or the initialized value goes unused.
+        let dep = AstKind2::PropertyKey(node);
+        self.push_dependent_cf_scope(dep);
+        let key = self.exec_property_key(node, None);
+        self.pop_cf_scope();
+        self.add_assoc_dep(dep, self.factory.always_mangable_dep(key));
+        key
+      });
       data.keys.push(key);
       if let ClassElement::PropertyDefinition(property) = element
         && let Some(value) = &property.value

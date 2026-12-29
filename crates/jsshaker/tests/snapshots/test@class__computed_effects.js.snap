@@ -1,0 +1,21 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/class/computed_effects.js
+---
+function methods() {
+	class C {
+		[(mark(), "a")]() {}
+		visible = 1;
+	}
+	log(Object.keys(new C()));
+}
+methods();
+function fields() {
+	class C {
+		["a"] = init();
+		static ["a"] = setup();
+	}
+	new C();
+}
+fields();

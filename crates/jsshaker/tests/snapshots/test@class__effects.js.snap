@@ -10,7 +10,7 @@ class __unused_3F5F {
 	static {
 		effect(6);
 	}
-	[effect(7)];
+	[effect(7)]() {}
 	static {
 		effect(9);
 	}

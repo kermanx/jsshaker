@@ -1,10 +1,7 @@
 use oxc::{
   ast::{
     NONE,
-    ast::{
-      ClassElement, Function, MethodDefinition, MethodDefinitionKind, PropertyDefinitionType,
-      PropertyKey,
-    },
+    ast::{ClassElement, Function, MethodDefinition, MethodDefinitionKind, PropertyKey},
   },
   span::GetSpan,
 };
@@ -35,54 +32,36 @@ impl<'a> Transformer<'a> {
     // Keep an observed private brand as a method. A field would conflict
     // with the other half of a retained getter/setter pair.
     let need_brand = matches!(key, PropertyKey::PrivateIdentifier(id) if self.is_included(AstKind2::PrivateIdentifier(id)));
-    let value = self.transform_function(value, need_brand);
+    // An effectful computed method key must stay on a method. A field
+    // would add an enumerable own property to every instance.
+    let need_key = *computed && self.is_included(AstKind2::PropertyKey(key));
+    let value = self.transform_function(value, need_brand || need_key);
     self.has_super_class.borrow_mut().pop();
 
-    if let Some(mut transformed_value) = value {
-      let key = if node.kind.is_constructor() {
-        self.clone_node(key)
-      } else {
-        self.transform_property_key(key, true).unwrap()
-      };
-
-      if *kind == MethodDefinitionKind::Set {
-        self.patch_method_definition_params(&node.value, &mut transformed_value);
-      }
-
-      Some(self.ast.class_element_method_definition(
-        *span,
-        *r#type,
-        self.transform_decorators(decorators),
-        key,
-        transformed_value,
-        *kind,
-        *computed,
-        *r#static,
-        *r#override,
-        *optional,
-        *accessibility,
-      ))
+    let mut transformed_value = value?;
+    let key = if node.kind.is_constructor() {
+      self.clone_node(key)
     } else {
-      let key = self.transform_property_key(key, false);
-      key.map(|key| {
-        self.ast.class_element_property_definition(
-          *span,
-          PropertyDefinitionType::PropertyDefinition,
-          self.ast.vec(),
-          key,
-          NONE,
-          None,
-          true,
-          *r#static,
-          false,
-          false,
-          false,
-          false,
-          false,
-          None,
-        )
-      })
+      self.transform_property_key(key, true).unwrap()
+    };
+
+    if *kind == MethodDefinitionKind::Set {
+      self.patch_method_definition_params(&node.value, &mut transformed_value);
     }
+
+    Some(self.ast.class_element_method_definition(
+      *span,
+      *r#type,
+      self.transform_decorators(decorators),
+      key,
+      transformed_value,
+      *kind,
+      *computed,
+      *r#static,
+      *r#override,
+      *optional,
+      *accessibility,
+    ))
   }
 
   /// It is possible that `set a(param) {}` has been optimized to `set a() {}`.

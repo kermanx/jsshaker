@@ -9,7 +9,10 @@ impl<'a> Analyzer<'a> {
   pub fn exec_property_definition(&mut self, node: &'a PropertyDefinition<'a>) -> Entity<'a> {
     self.factory.computed(
       if let Some(value) = &node.value {
-        self.exec_expression(value)
+        self.exec_expression_with_dependency(
+          value,
+          node.computed.then_some(AstKind2::PropertyKey(&node.key)),
+        )
       } else {
         self.factory.undefined
       },
