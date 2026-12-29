@@ -398,6 +398,11 @@ impl<'a> Analyzer<'a> {
         }
         drop(variable);
 
+        // Widening a live binding can invalidate a captured read just
+        // like an assignment, even before any exported writer runs.
+        let target = ReadWriteTarget::Variable(scope, symbol);
+        self.track_write(self.find_first_different_cf_scope(old_variable.cf_scope), target);
+        self.request_exhaustive_callbacks(target);
         self.include(old_variable.decl_node);
         self.include(old_variable.value);
       }
