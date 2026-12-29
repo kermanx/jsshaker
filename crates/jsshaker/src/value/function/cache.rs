@@ -151,7 +151,8 @@ impl<'a> FnCacheTrackDeps<'a> {
       analyzer.add_assoc_entity_dep(tracker, entity);
     };
     associate(self.this, this);
-    for (dep, arg) in self.args.iter().zip(args.elements.iter()) {
+    // A spread can supply any position after the explicit prefix.
+    for (dep, arg) in self.args.iter().zip(args.elements.iter().chain(args.rest.iter().cycle())) {
       associate(*dep, *arg);
     }
     if let Some(dep) = self.rest {

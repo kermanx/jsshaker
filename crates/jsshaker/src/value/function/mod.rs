@@ -332,8 +332,21 @@ impl<'a> FunctionValue<'a> {
       return;
     }
 
-    // An escaped body can be called with any number of arguments.
-    args.rest.get_or_insert(analyzer.factory.unknown);
+    // A shared body must not inherit the number of arguments at the
+    // first call. Give each named parameter a slot and join the tail.
+    let count = match self.callee.node {
+      CalleeNode::Function(f) => f.params.items.len(),
+      CalleeNode::ArrowFunctionExpression(f) => f.params.items.len(),
+      CalleeNode::ClassConstructor(_, data) => data
+        .try_borrow()
+        .ok()
+        .and_then(|data| data.constructor)
+        .map_or(0, |ctor| ctor.value.params.items.len()),
+      _ => 0,
+    };
+    let (fixed, tail) = args.split_at(analyzer, count);
+    args.elements = oxc::allocator::Vec::from_iter_in(fixed, analyzer.allocator).into_bump_slice();
+    args.rest = Some(analyzer.factory.computed_unknown(tail));
     let track_deps =
       FnCacheTrackDeps::wrap::<true>(analyzer, DepAtom::placeholder(), &mut this, &mut args);
     self.body_included.set(Some(analyzer.allocator.alloc(track_deps)));
