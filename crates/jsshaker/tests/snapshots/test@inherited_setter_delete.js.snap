@@ -1,0 +1,21 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/inherited_setter_delete.js
+---
+class Model {
+	set value(__unused_BEF2) {
+		this.a = 7;
+	}
+}
+const model = new Model();
+if (remove) delete Model.prototype.value;
+model.value = 7;
+log(model.a, model.value);
+const proto = { set value(x) {
+	this.saved = x;
+} };
+const child = Object.create(proto);
+delete child.value;
+child.value = 3;
+log(child.saved, Object.hasOwn(child, "value"));

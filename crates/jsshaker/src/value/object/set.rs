@@ -41,18 +41,24 @@ impl<'a> ObjectValue<'a> {
 
   // An assignment rejected by an own or inherited descriptor can throw in
   // strict mode. In sloppy mode it must not create a shadowing data property.
-  fn may_reject_write(&self, key: PropertyKeyValue<'a>) -> bool {
+  // An optional descriptor or deletion above a setter also affects which
+  // object receives the write. Preserve that lookup instead of installing
+  // a definite own field before the prototype chain has been consulted.
+  fn needs_untracked_write(&self, key: PropertyKeyValue<'a>) -> bool {
     let mut object = self;
+    let mut may_shadow = false;
     loop {
       if let Some(property) = object.keyed.borrow().get(&key) {
         if property.possible_values.iter().any(|v| {
           matches!(v, ObjectPropertyValue::Field(_, true) | ObjectPropertyValue::Property(_, None))
+            || may_shadow && matches!(v, ObjectPropertyValue::Property(_, Some(_)))
         }) {
           return true;
         }
         if property.definite {
           return false;
         }
+        may_shadow = true;
       }
       let ObjectPrototype::Custom(proto) = object.prototype.get() else { return false };
       object = proto;
@@ -83,7 +89,7 @@ impl<'a> ObjectValue<'a> {
     if is_exhaustive && key_literals.is_none()
       || key_literals
         .as_ref()
-        .is_some_and(|keys| keys.into_iter().any(|&k| self.may_reject_write(k.into())))
+        .is_some_and(|keys| keys.into_iter().any(|&k| self.needs_untracked_write(k.into())))
     {
       self.include(analyzer);
       return escaped::set_property(analyzer, dep, key, value);
