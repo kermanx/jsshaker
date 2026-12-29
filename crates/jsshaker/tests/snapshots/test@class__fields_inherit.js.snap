@@ -19,3 +19,9 @@ class SharedChild extends SharedBase {
 }
 if (flag) new SharedChild();
 console.log(target.x, Object.keys(target));
+new class extends function() {
+	return Math;
+} {
+	abs = () => false;
+}();
+console.log(typeof Math.abs(-1));
