@@ -290,7 +290,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
           .any(|key| matches!(key, LiteralValue::String(k, _) if k.as_str() == "length"))
       })
     {
-      escaped::delete_property(analyzer, dep, key);
+      return escaped::delete_property(analyzer, dep, key);
     }
 
     let (is_exhaustive, _, exec_deps) = self.prepare_mutation(analyzer, dep);

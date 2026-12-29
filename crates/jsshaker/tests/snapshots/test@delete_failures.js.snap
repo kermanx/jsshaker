@@ -28,6 +28,15 @@ try {
 } catch (error) {
 	effect("array length", error.name);
 }
+try {
+	effect(delete [
+		,
+		,
+		,
+	].length);
+} catch (error) {
+	effect("array length result", error.name);
+}
 effect(true);
 try {
 	delete (void 0)._;

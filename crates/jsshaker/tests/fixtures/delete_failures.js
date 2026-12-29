@@ -26,6 +26,11 @@ try {
 } catch (error) {
   effect("array length", error.name);
 }
+try {
+  effect(delete ([1, 2, 3])?.length);
+} catch (error) {
+  effect("array length result", error.name);
+}
 
 const absent = null;
 effect(delete absent?.value.x);
