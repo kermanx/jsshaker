@@ -54,6 +54,7 @@ pub struct JsShakerReturn {
 pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) -> JsShakerReturn {
   let JsShakerOptions { vfs, config, minify_options, codegen_options, source_map } = options;
 
+  let entry = normalize_path::normalize_str(&entry);
   let allocator = Allocator::default();
   let config = allocator.alloc(config);
   config.normalize();
@@ -84,7 +85,7 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
       ..
     } = {
       let mut analyzer = Analyzer::new_in(Box::new(vfs), config, &allocator);
-      if let Some(module_id) = analyzer.parse_module(normalize_path::normalize_str(&entry)) {
+      if let Some(module_id) = analyzer.parse_module(entry) {
         analyzer.exec_module(module_id);
         analyzer.post_analysis();
       }

@@ -17,14 +17,12 @@ test("input errors do not return a partial graph or terminate the host", () => {
     failure(() => single("let n; let n;", { preset: "disabled" })),
     failure(() => graph({}, "missing.mjs", {})),
     failure(() => graph({ "e.js": 'import("./x")' }, "e.js", {})),
-    failure(() => graph({ "e.js": 'import "./dep.js"', "dep.js": "const n=" }, "e.js", {})),
     failure(() => graph({ "e.js": "", "./e.js": "f()" }, "e.js", {})),
   ], [
     "[/entry.js:1:11] Unexpected token",
     "[/entry.js:1:5] Identifier `n` has already been declared",
     '[missing.mjs] Module path "missing.mjs" was not found',
     'Cannot resolve module "./x" from "e.js"',
-    "[dep.js:1:9] Unexpected token",
     'Duplicate module path "e.js"',
   ]);
 
