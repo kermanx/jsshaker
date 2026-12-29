@@ -6,7 +6,10 @@ use super::super::{
   react_element::ComponentFrame,
 };
 use crate::{
-  analyzer::{Analyzer, Factory},
+  analyzer::{
+    Analyzer, Factory,
+    rw_tracking::{ReadWriteTarget, TrackReadCacheable},
+  },
   builtin_string,
   dep::Dep,
   entity::Entity,
@@ -16,6 +19,22 @@ use crate::{
 
 trait BuiltinFnImpl<'a>: Debug {
   fn name(&self) -> &'static str;
+  fn properties_changed(&self) -> &Cell<bool>;
+
+  fn mutable_statics(&self) -> Option<&'a ObjectValue<'a>> {
+    self.statics().filter(|object| !object.immutable)
+  }
+
+  // A write through any alias can shadow a modeled method (even .call).
+  // Keep the callable itself known and invalidate only property reads.
+  fn invalidate_properties(&self, analyzer: &mut Analyzer<'a>) {
+    if !self.properties_changed().replace(true) {
+      let target = ReadWriteTarget::BuiltinProperties(self.name());
+      analyzer.track_write(0, target);
+      analyzer.request_exhaustive_callbacks(target);
+    }
+  }
+
   fn statics(&self) -> Option<&'a ObjectValue<'a>> {
     None
   }
@@ -37,8 +56,22 @@ impl<'a, T: BuiltinFnImpl<'a>> ValueTrait<'a> for T {
     self.include(analyzer);
   }
 
-  fn unknown_mutate(&'a self, _analyzer: &mut Analyzer<'a>, _dep: Dep<'a>) {
-    // No effect
+  fn unknown_mutate(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) {
+    if let Some(object) = self.mutable_statics() {
+      object.unknown_mutate(analyzer, dep);
+    } else {
+      self.invalidate_properties(analyzer);
+    }
+  }
+
+  fn track_shape_read(&'a self, analyzer: &mut Analyzer<'a>, _key: Option<PropertyKeyValue<'a>>) {
+    if self.mutable_statics().is_none() && !self.properties_changed().get() {
+      analyzer.track_read(
+        analyzer.factory.root_cf_scope.unwrap(),
+        ReadWriteTarget::BuiltinProperties(self.name()),
+        Some(TrackReadCacheable::Builtin(self.properties_changed())),
+      );
+    }
   }
 
   fn get_property(
@@ -47,6 +80,10 @@ impl<'a, T: BuiltinFnImpl<'a>> ValueTrait<'a> for T {
     dep: Dep<'a>,
     key: Entity<'a>,
   ) -> Entity<'a> {
+    if self.properties_changed().get() {
+      return escaped::get_property(self, analyzer, dep, key);
+    }
+    self.track_shape_read(analyzer, None);
     if let Some(object) = self.statics() {
       object.get_property(analyzer, self, dep, key)
     } else {
@@ -61,33 +98,32 @@ impl<'a, T: BuiltinFnImpl<'a>> ValueTrait<'a> for T {
     key: Entity<'a>,
     value: Entity<'a>,
   ) {
-    if let Some(object) = self.statics() {
+    if let Some(object) = self.mutable_statics() {
       object.set_property(analyzer, dep, key, value)
     } else {
-      analyzer.add_diagnostic(
-        format!(
-          "Should not set property of builtin function `{}`, it may cause unexpected tree-shaking behavior",
-          self.name()
-        )
-    );
+      self.invalidate_properties(analyzer);
       escaped::set_property(analyzer, dep, key, value)
     }
   }
 
   fn delete_property(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>, key: Entity<'a>) {
-    if let Some(object) = self.statics() {
+    if let Some(object) = self.mutable_statics() {
       object.delete_property(analyzer, dep, key)
     } else {
-      analyzer.add_diagnostic("Should not delete property of builtin function, it may cause unexpected tree-shaking behavior");
+      self.invalidate_properties(analyzer);
       escaped::delete_property(analyzer, dep, key)
     }
   }
 
   fn enumerate_properties(
     &'a self,
-    _analyzer: &mut Analyzer<'a>,
+    analyzer: &mut Analyzer<'a>,
     dep: Dep<'a>,
   ) -> EnumeratedProperties<'a> {
+    if self.properties_changed().get() {
+      return escaped::enumerate_properties(self, analyzer, dep);
+    }
+    self.track_shape_read(analyzer, None);
     EnumeratedProperties { known: Default::default(), unknown: None, dep }
   }
 
@@ -173,7 +209,7 @@ impl<'a, T: BuiltinFnImpl<'a>> ValueTrait<'a> for T {
   }
 
   fn test_has_own(&self, key: PropertyKeyValue<'a>, check_proto: bool) -> Option<bool> {
-    if let Some(statics) = self.statics() { statics.test_has_own(key, check_proto) } else { None }
+    self.statics().filter(|_| !self.properties_changed().get())?.test_has_own(key, check_proto)
   }
 
   fn as_cacheable(&self, _factory: &Factory<'a>) -> Option<Cacheable<'a>> {
@@ -196,6 +232,7 @@ pub struct ImplementedBuiltinFnValue<'a, F: BuiltinFnImplementation<'a> + 'a> {
   pub implementation: F,
   pub statics: Option<&'a ObjectValue<'a>>,
   pub included: Cell<bool>,
+  changed: Cell<bool>,
 }
 
 impl<'a, F: BuiltinFnImplementation<'a> + 'a> Debug for ImplementedBuiltinFnValue<'a, F> {
@@ -207,6 +244,9 @@ impl<'a, F: BuiltinFnImplementation<'a> + 'a> Debug for ImplementedBuiltinFnValu
 impl<'a, F: BuiltinFnImplementation<'a> + 'a> BuiltinFnImpl<'a>
   for ImplementedBuiltinFnValue<'a, F>
 {
+  fn properties_changed(&self) -> &Cell<bool> {
+    &self.changed
+  }
   fn name(&self) -> &'static str {
     self.name
   }
@@ -250,6 +290,7 @@ impl<'a> Analyzer<'a> {
         name,
         implementation,
         statics: Some(self.new_function_object(AstKind2::ENVIRONMENT)),
+        changed: Cell::new(false),
         included: Cell::new(false),
       })
       .into()
@@ -260,9 +301,13 @@ impl<'a> Analyzer<'a> {
 pub struct PureBuiltinFnValue<'a> {
   name: &'static str,
   return_value: Entity<'a>,
+  changed: Cell<bool>,
 }
 
 impl<'a> BuiltinFnImpl<'a> for PureBuiltinFnValue<'a> {
+  fn properties_changed(&self) -> &Cell<bool> {
+    &self.changed
+  }
   fn name(&self) -> &'static str {
     self.name
   }
@@ -274,7 +319,10 @@ impl<'a> BuiltinFnImpl<'a> for PureBuiltinFnValue<'a> {
     args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
     let dep = analyzer.dep((dep, this, args));
-    this.unknown_mutate(analyzer, dep);
+    // A pure static method does not rewrite the constructor it belongs to.
+    if !matches!(this.as_cacheable(analyzer.factory), Some(Cacheable::BuiltinFn(_))) {
+      this.unknown_mutate(analyzer, dep);
+    }
     args.unknown_mutate(analyzer, dep);
     analyzer.factory.computed(self.return_value, dep)
   }
@@ -282,7 +330,7 @@ impl<'a> BuiltinFnImpl<'a> for PureBuiltinFnValue<'a> {
 
 impl<'a> PureBuiltinFnValue<'a> {
   pub fn new(name: &'static str, return_value: Entity<'a>) -> Self {
-    Self { name, return_value }
+    Self { name, return_value, changed: Cell::new(false) }
   }
 }
 
@@ -297,6 +345,7 @@ impl<'a> crate::analyzer::Factory<'a> {
         name,
         implementation,
         statics: None,
+        changed: Cell::new(false),
         included: Cell::new(true),
       })
       .into()
@@ -313,6 +362,7 @@ impl<'a> crate::analyzer::Factory<'a> {
         name,
         implementation,
         statics: Some(statics),
+        changed: Cell::new(false),
         included: Cell::new(true),
       })
       .into()

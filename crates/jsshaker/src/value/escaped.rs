@@ -62,6 +62,7 @@ pub fn call<'a>(
   args: ArgumentsValue<'a>,
 ) -> Entity<'a> {
   analyzer.include((target, dep, this, args));
+  args.unknown_mutate(analyzer, dep);
   analyzer.global_effect();
   analyzer.factory.unknown
 }
@@ -73,6 +74,7 @@ pub fn builtin_call<'a>(
   args: ArgumentsValue<'a>,
 ) -> Entity<'a> {
   analyzer.include((dep, this, args));
+  args.unknown_mutate(analyzer, dep);
   analyzer.global_effect();
   analyzer.factory.unknown
 }
@@ -84,6 +86,7 @@ pub fn construct<'a>(
   args: ArgumentsValue<'a>,
 ) -> Entity<'a> {
   analyzer.include((target, dep, args));
+  args.unknown_mutate(analyzer, dep);
   analyzer.global_effect();
   analyzer.factory.unknown
 }
