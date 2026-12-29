@@ -21,7 +21,6 @@ use crate::{
   analyzer::{Analyzer, Factory, rw_tracking::ReadWriteTarget},
   builtin_atom, builtin_string,
   builtins::BuiltinPrototype,
-  define_ptr_idx,
   dep::{Dep, DepAtom, DepCollector},
   entity::Entity,
   mangling::{BUILTIN_ATOM, MangleAtom, UniquenessGroupId, is_literal_mangable},
@@ -50,12 +49,13 @@ impl<'a> ObjectPrototype<'a> {
   }
 }
 
-define_ptr_idx! {
-  pub struct ObjectId for ObjectValue<'a>;
-}
+/// Allocation identity within one analysis, shared by objects and arrays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ObjectId(pub(crate) usize);
 
 #[derive(Debug)]
 pub struct ObjectValue<'a> {
+  id: ObjectId,
   /// A built-in object is usually immutable
   pub immutable: bool,
   pub is_builtin_function: bool,
@@ -337,7 +337,7 @@ impl<'a> ValueTrait<'a> for ObjectValue<'a> {
 
 impl<'a> ObjectValue<'a> {
   pub fn object_id(&self) -> ObjectId {
-    ObjectId::from_ref(self)
+    self.id
   }
 
   fn include_as_prototype(&self, analyzer: &mut Analyzer<'a>) {
@@ -400,6 +400,7 @@ impl<'a> Analyzer<'a> {
     mangling_group: Option<UniquenessGroupId>,
   ) -> &'a mut ObjectValue<'a> {
     self.allocator.alloc(ObjectValue {
+      id: self.factory.alloc_object_id(),
       immutable: false,
       is_builtin_function: false,
       included: Cell::new(false),
@@ -456,6 +457,7 @@ impl<'a> Analyzer<'a> {
 impl<'a> crate::analyzer::Factory<'a> {
   pub fn builtin_object(&self, prototype: ObjectPrototype<'a>) -> &'a mut ObjectValue<'a> {
     self.alloc(ObjectValue {
+      id: self.alloc_object_id(),
       immutable: true,
       is_builtin_function: false,
       included: Cell::new(false),

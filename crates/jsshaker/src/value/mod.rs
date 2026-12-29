@@ -27,7 +27,7 @@ use crate::{
   analyzer::{Analyzer, Factory, rw_tracking::ReadWriteTarget},
   dep::{CustomDepTrait, Dep},
   entity::Entity,
-  value::{array::ArrayId, literal::PossibleLiterals},
+  value::{array::ArrayValue, literal::PossibleLiterals},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -62,7 +62,8 @@ impl<'a> EnumeratedProperties<'a> {
 
 /// (vec![known_elements], rest, dep)
 pub type IteratedElements<'a> = (Vec<Entity<'a>>, Option<Entity<'a>>, Dep<'a>);
-pub type AbstractIterator<'a> = (Vec<Entity<'a>>, Option<Entity<'a>>, Dep<'a>, Vec<ArrayId>);
+pub type AbstractIterator<'a> =
+  (Vec<Entity<'a>>, Option<Entity<'a>>, Dep<'a>, Vec<&'a ArrayValue<'a>>);
 
 pub enum UnionHint {
   Unknown,

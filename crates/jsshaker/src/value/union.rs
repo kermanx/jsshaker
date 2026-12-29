@@ -1,4 +1,4 @@
-use std::{array, cell::Cell, fmt::Debug, iter::Copied, slice};
+use std::{array, cell::Cell, collections::BTreeMap, fmt::Debug, iter::Copied, slice};
 
 use oxc::allocator::{self, Allocator};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -13,7 +13,7 @@ use crate::{
   entity::Entity,
   use_included_flag,
   utils::skip_hash_eq::SkipHashEq,
-  value::{ObjectId, ObjectValue, array::ArrayId, literal::PossibleLiterals},
+  value::{ObjectId, ObjectValue, literal::PossibleLiterals},
 };
 
 #[derive(Debug)]
@@ -186,7 +186,7 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
     let mut max_elements = usize::MAX;
     let mut rest = analyzer.factory.vec();
     let mut deps = analyzer.factory.vec();
-    let mut array_ids = Vec::new();
+    let mut arrays = Vec::new();
 
     analyzer.push_non_det_cf_scope();
     for entity in self.values.iter() {
@@ -206,7 +206,7 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
         rest.push(el);
       }
       deps.push(d);
-      array_ids.extend(arr);
+      arrays.extend(arr);
     }
     if elements.len() > max_elements {
       for e in elements.drain(max_elements..) {
@@ -227,7 +227,7 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
         .collect(),
       analyzer.factory.try_union(rest),
       analyzer.factory.dep(deps),
-      array_ids,
+      arrays,
     )
   }
 
@@ -428,8 +428,8 @@ impl<'a> UnionValues<'a> for (Entity<'a>, Entity<'a>) {
 #[derive(Default)]
 pub struct UnionMerger<'a> {
   unknown: Option<Entity<'a>>,
-  objects: FxHashMap<ObjectId, Entity<'a>>,
-  arrays: FxHashMap<ArrayId, Entity<'a>>,
+  // A join has the same cache key even when its references arrive in a different order.
+  objects: BTreeMap<ObjectId, Entity<'a>>,
   strings: Vec<Entity<'a>>,
   others: FxHashMap<Cacheable<'a>, Entity<'a>>,
 }
@@ -452,17 +452,10 @@ impl<'a> UnionMerger<'a> {
           self.add(c, factory.computed(v.0, dep), factory);
         }
       }
-      Cacheable::Object(object_id) => {
+      Cacheable::Object(object_id) | Cacheable::Array(object_id) => {
         self
           .objects
           .entry(object_id)
-          .and_modify(|v| *v = factory.computed(*v, value.get_shallow_dep(factory)))
-          .or_insert(value);
-      }
-      Cacheable::Array(array_id) => {
-        self
-          .arrays
-          .entry(array_id)
           .and_modify(|v| *v = factory.computed(*v, value.get_shallow_dep(factory)))
           .or_insert(value);
       }
@@ -496,15 +489,14 @@ impl<'a> UnionMerger<'a> {
     results.extend(merger.others.values().copied());
 
     if let Some(unknown) = merger.unknown {
-      if merger.objects.is_empty() && merger.arrays.is_empty() {
+      if merger.objects.is_empty() {
         return if results.is_empty() { unknown } else { factory.computed(unknown, results) };
       } else {
         results.push(unknown);
       }
     }
 
-    results.extend(merger.objects.values().copied());
-    results.extend(merger.arrays.values().copied());
+    results.extend(merger.objects.into_values());
 
     match results.len() {
       0 => factory.never,
@@ -524,5 +516,47 @@ impl<'a> UnionMerger<'a> {
         })
         .into(),
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use insta::assert_snapshot;
+  use oxc::allocator::Allocator;
+
+  use crate::{
+    Analyzer, TreeShakeConfig,
+    dep::DepAtom,
+    entity::Entity,
+    value::{ObjectPrototype, cacheable::Cacheable},
+    vfs::SingleFileFs,
+  };
+
+  #[test]
+  fn joining_aliases_is_independent_of_order_and_grouping() {
+    let allocator = Allocator::default();
+    let config = TreeShakeConfig::recommended();
+    let mut analyzer = Analyzer::new_in(Box::new(SingleFileFs(String::new())), &config, &allocator);
+    let f = analyzer.factory;
+    let a: Entity<'_> = analyzer.new_empty_object(ObjectPrototype::ImplicitOrNull, None).into();
+    let b: Entity<'_> = analyzer.new_empty_array().into();
+    let c: Entity<'_> = analyzer.new_empty_object(ObjectPrototype::ImplicitOrNull, None).into();
+    let sources = [(); 4].map(|_| DepAtom::from_counter());
+    let [x, y, z, alias] = std::array::from_fn(|i| f.computed([a, b, c, a][i], sources[i]));
+    let left = f.union((f.union((x, y)), f.union((z, alias))));
+    let right = f.union((z, f.union((alias, f.union((y, x))))));
+    assert_eq!(left.as_cacheable(f), right.as_cacheable(f));
+    let Some(Cacheable::Union(values)) = right.as_cacheable(f) else { unreachable!() };
+    let order: String = values
+      .iter()
+      .map(|(key, _)| {
+        let index =
+          [a, b, c].iter().position(|value| value.as_cacheable(f).as_ref() == Some(key)).unwrap();
+        ['a', 'b', 'c'][index]
+      })
+      .collect();
+    analyzer.include(right.get_shallow_dep(f));
+    let included = sources.iter().filter(|s| analyzer.is_included(**s)).count();
+    assert_snapshot!(format!("{order}, {included} sources"), @"abc, 4 sources");
   }
 }

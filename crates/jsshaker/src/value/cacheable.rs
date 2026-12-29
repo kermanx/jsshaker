@@ -4,7 +4,7 @@ use crate::{
   entity::Entity,
   module::ModuleId,
   utils::{CalleeInstanceId, skip_hash_eq::SkipHashEq},
-  value::{ObjectId, array::ArrayId, primitive::PrimitiveValue},
+  value::{ObjectId, primitive::PrimitiveValue},
 };
 
 use super::LiteralValue;
@@ -18,7 +18,7 @@ pub enum Cacheable<'a> {
   Literal(LiteralValue<'a>),
   Primitive(PrimitiveValue),
   Object(ObjectId),
-  Array(ArrayId),
+  Array(ObjectId),
   ModuleObject(ModuleId),
   Function(CalleeInstanceId),
   BuiltinFn(&'static str),

@@ -4,12 +4,11 @@ use oxc::allocator;
 use rustc_hash::FxHashMap;
 
 use super::{
-  AbstractIterator, ArgumentsValue, EnumeratedProperties, LiteralValue, PropertyKeyValue,
+  AbstractIterator, ArgumentsValue, EnumeratedProperties, LiteralValue, ObjectId, PropertyKeyValue,
   TypeofResult, ValueTrait, cacheable::Cacheable, escaped,
 };
 use crate::{
   analyzer::{Analyzer, Factory, rw_tracking::ReadWriteTarget},
-  define_ptr_idx,
   dep::{Dep, DepCollector, DepVec},
   entity::Entity,
   scope::CfScopeVer,
@@ -26,16 +25,13 @@ fn array_index(key: &str) -> Option<usize> {
 
 #[derive(Debug)]
 pub struct ArrayValue<'a> {
+  id: ObjectId,
   pub included: Cell<bool>,
   pub version: Version,
   pub deps: RefCell<DepCollector<'a>>,
   pub cf_scope: CfScopeVer,
   pub elements: RefCell<SnapshotVec<'a, Option<Entity<'a>>>>,
   pub rest: RefCell<SnapshotVec<'a, Entity<'a>>>,
-}
-
-define_ptr_idx! {
-  pub struct ArrayId for ArrayValue<'a>;
 }
 
 impl<'a> ValueTrait<'a> for ArrayValue<'a> {
@@ -48,8 +44,8 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     self.rest.borrow().include(analyzer);
 
     let target_depth = analyzer.find_first_different_cf_scope(self.cf_scope.0);
-    analyzer.track_write(target_depth, ReadWriteTarget::Array(self.array_id()));
-    analyzer.request_exhaustive_callbacks(ReadWriteTarget::Array(self.array_id()));
+    analyzer.track_write(target_depth, ReadWriteTarget::Array(self.id));
+    analyzer.request_exhaustive_callbacks(ReadWriteTarget::Array(self.id));
   }
 
   fn unknown_mutate(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) {
@@ -78,7 +74,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
       return escaped::get_property(self, analyzer, dep, key);
     }
 
-    analyzer.track_read(self.cf_scope.0, ReadWriteTarget::Array(self.array_id()), None);
+    analyzer.track_read(self.cf_scope.0, ReadWriteTarget::Array(self.id), None);
 
     if !self.version.trackable() {
       return analyzer.factory.computed_unknown((self, dep, key));
@@ -254,7 +250,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
       return escaped::enumerate_properties(self, analyzer, dep);
     }
 
-    analyzer.track_read(self.cf_scope.0, ReadWriteTarget::Array(self.array_id()), None);
+    analyzer.track_read(self.cf_scope.0, ReadWriteTarget::Array(self.id), None);
 
     if !self.version.trackable() {
       return EnumeratedProperties {
@@ -333,7 +329,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
       return escaped::iterate(analyzer, dep);
     }
 
-    analyzer.track_read(self.cf_scope.0, ReadWriteTarget::Array(self.array_id()), None);
+    analyzer.track_read(self.cf_scope.0, ReadWriteTarget::Array(self.id), None);
 
     if !self.version.trackable() {
       return (
@@ -356,7 +352,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
         analyzer.allocator,
       )),
       analyzer.dep((self.deps(analyzer), dep)),
-      Vec::from_iter([self.array_id()]),
+      vec![self],
     )
   }
 
@@ -400,7 +396,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
 
   fn track_shape_read(&'a self, analyzer: &mut Analyzer<'a>, _key: Option<PropertyKeyValue<'a>>) {
     if !self.included.get() {
-      analyzer.track_read(self.cf_scope.0, ReadWriteTarget::Array(self.array_id()), None);
+      analyzer.track_read(self.cf_scope.0, ReadWriteTarget::Array(self.id), None);
     }
   }
 
@@ -426,15 +422,11 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
   }
 
   fn as_cacheable(&self, _factory: &Factory<'a>) -> Option<Cacheable<'a>> {
-    Some(Cacheable::Array(self.array_id()))
+    Some(Cacheable::Array(self.id))
   }
 }
 
 impl<'a> ArrayValue<'a> {
-  pub fn array_id(&self) -> ArrayId {
-    ArrayId::from_ref(self)
-  }
-
   pub fn push_element(&self, element: Entity<'a>) {
     if self.rest.borrow().is_empty() {
       self.elements.borrow_mut().push(Some(element));
@@ -474,8 +466,8 @@ impl<'a> ArrayValue<'a> {
       }
     }
 
-    analyzer.track_write(target_depth, ReadWriteTarget::Array(self.array_id()));
-    analyzer.request_exhaustive_callbacks(ReadWriteTarget::Array(self.array_id()));
+    analyzer.track_write(target_depth, ReadWriteTarget::Array(self.id));
+    analyzer.request_exhaustive_callbacks(ReadWriteTarget::Array(self.id));
 
     (is_exhaustive, non_det, exec_deps)
   }
@@ -489,6 +481,7 @@ impl<'a> Analyzer<'a> {
   pub fn new_empty_array(&mut self) -> &'a mut ArrayValue<'a> {
     let cf_scope = self.current_cf_scope_ver();
     self.factory.alloc(ArrayValue {
+      id: self.factory.alloc_object_id(),
       included: Cell::new(false),
       version: Version::default(),
       deps: RefCell::new(DepCollector::new(self.factory.vec())),
