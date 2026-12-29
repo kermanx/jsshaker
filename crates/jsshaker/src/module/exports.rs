@@ -1,4 +1,11 @@
-use oxc::{semantic::SymbolId, span::Atom};
+use oxc::{
+  ast::{
+    AstKind,
+    ast::{AssignmentOperator, BindingPattern, Expression},
+  },
+  semantic::SymbolId,
+  span::Atom,
+};
 use rustc_hash::FxHashSet;
 
 use super::{Evaluation, ExportedValue, ModuleId};
@@ -26,6 +33,46 @@ pub(super) struct Link<'a> {
 }
 
 impl<'a> Analyzer<'a> {
+  pub(crate) fn dynamic_import_target_literals(
+    &self,
+    importer: ModuleId,
+    symbol: SymbolId,
+  ) -> Vec<Atom<'a>> {
+    let (module, symbol) = match self.modules.modules[importer].imports.get(&symbol) {
+      Some(ExportedValue::ReExport(id, name, _)) => match self.export_link(*id, *name).binding {
+        Binding::Local(module, symbol) => (module, symbol),
+        _ => return Vec::new(),
+      },
+      Some(_) => return Vec::new(),
+      None => (importer, symbol),
+    };
+    let semantic = &self.modules.modules[module].semantic;
+    let mut strings: FxHashSet<Atom<'a>> = FxHashSet::default();
+    let mut add = |value: Atom<'a>| {
+      strings.insert(value);
+    };
+
+    if let AstKind::VariableDeclarator(declarator) = semantic.symbol_declaration(symbol).kind()
+      && let BindingPattern::BindingIdentifier(binding) = &declarator.id
+      && binding.symbol_id() == symbol
+      && let Some(Expression::StringLiteral(literal)) = &declarator.init
+    {
+      add(literal.value);
+    }
+    for reference in semantic.symbol_references(symbol).filter(|reference| reference.is_write()) {
+      if let AstKind::AssignmentExpression(assignment) =
+        semantic.nodes().parent_kind(reference.node_id())
+        && assignment.operator == AssignmentOperator::Assign
+        && let Expression::StringLiteral(literal) = &assignment.right
+      {
+        add(literal.value);
+      }
+    }
+    let mut strings = strings.into_iter().collect::<Vec<_>>();
+    strings.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+    strings
+  }
+
   // Resolve names without reading their values. A diamond is unambiguous
   // precisely when every path reaches the same binding.
   fn export_link(&self, id: ModuleId, name: Atom<'a>) -> Link<'a> {

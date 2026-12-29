@@ -12,14 +12,9 @@ pub trait Vfs {
   /// Reads a module from a path returned by this filesystem or provided as the entry point.
   fn read_file(&self, path: &str) -> io::Result<String>;
 
-  /// Optionally resolves a relative template with one unknown middle section.
+  /// Optionally resolves a relative template with finite indexed module paths.
   /// Implementations without a finite module index leave this unsupported.
-  fn match_module_template(
-    &self,
-    _importer: &str,
-    _prefix: &str,
-    _suffix: &str,
-  ) -> Option<Vec<String>> {
+  fn match_module_template(&self, _importer: &str, _quasis: &[&str]) -> Option<Vec<String>> {
     None
   }
 }
@@ -143,22 +138,23 @@ impl Vfs for MultiModuleFs {
     })
   }
 
-  fn match_module_template(
-    &self,
-    importer: &str,
-    prefix: &str,
-    suffix: &str,
-  ) -> Option<Vec<String>> {
+  fn match_module_template(&self, importer: &str, quasis: &[&str]) -> Option<Vec<String>> {
+    let prefix = *quasis.first()?;
     if !is_relative_specifier(prefix) {
       return None;
     }
     let base = normalize_path::normalize(&relative_path(importer, prefix));
     let mut base = path_as_str(&base).ok()?.to_owned();
+    if base == "." {
+      base.clear();
+    }
     if prefix.ends_with(std::path::MAIN_SEPARATOR)
       || prefix.ends_with('/')
       || prefix.ends_with('\\')
     {
-      base.push(std::path::MAIN_SEPARATOR);
+      if !base.is_empty() {
+        base.push(std::path::MAIN_SEPARATOR);
+      }
     }
     let mut paths: Vec<_> = self
       .0
@@ -166,7 +162,7 @@ impl Vfs for MultiModuleFs {
       .filter(|path| {
         let path = path.replace('\\', "/");
         path.starts_with(&base.replace('\\', "/"))
-          && path.ends_with(suffix)
+          && template_tail_matches(&path[base.len().min(path.len())..], &quasis[1..])
           && matches!(
             Path::new(&path).extension().and_then(|ext| ext.to_str()),
             Some("js" | "mjs" | "cjs")
@@ -177,6 +173,21 @@ impl Vfs for MultiModuleFs {
     paths.sort();
     Some(paths)
   }
+}
+
+fn template_tail_matches(candidate: &str, quasis: &[&str]) -> bool {
+  let mut offset = 0;
+  for (index, quasi) in quasis.iter().enumerate() {
+    if quasi.is_empty() {
+      continue;
+    }
+    if index + 1 == quasis.len() {
+      return candidate.ends_with(quasi) && candidate.len() - quasi.len() >= offset;
+    }
+    let Some(found) = candidate[offset..].find(quasi) else { return false };
+    offset += found + quasi.len();
+  }
+  true
 }
 
 fn is_relative_specifier(specifier: &str) -> bool {

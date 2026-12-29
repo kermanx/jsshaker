@@ -426,9 +426,10 @@ mod tests {
   fn unknown_template_import_resolves_only_matching_virtual_modules() {
     let files = MultiModuleFs(
       [
-        ("entry.mjs".into(), "import(`./locale/${name}.mjs`)".into()),
-        ("locale/en.mjs".into(), "console.log('en')".into()),
-        ("locale/fr.mjs".into(), "console.log('fr')".into()),
+        ("entry.mjs".into(), "import(`./locale/${language}/entry-${variant}.mjs`)".into()),
+        ("locale/en/entry-main.mjs".into(), "console.log('en')".into()),
+        ("locale/fr/entry-main.mjs".into(), "console.log('fr')".into()),
+        ("locale/en/readme.mjs".into(), "console.log('not a candidate')".into()),
         ("locale/readme.txt".into(), "not javascript".into()),
         ("locale-extra/unused.mjs".into(), "console.log('unrelated')".into()),
       ]
@@ -439,11 +440,63 @@ mod tests {
     let mut analyzer = Analyzer::new_in(Box::new(files), &config, &allocator);
     let entry = analyzer.parse_module("entry.mjs".into()).unwrap();
     analyzer.exec_module(entry);
-    assert_eq!(analyzer.modules.modules.len(), 3);
-    assert_eq!(analyzer.modules.dynamic_imports.len(), 2);
-    assert_eq!(
-      analyzer.modules.modules.iter().map(|module| module.path.as_str()).collect::<Vec<_>>(),
-      ["entry.mjs", "locale/en.mjs", "locale/fr.mjs"]
+    insta::assert_snapshot!(format!(
+      "modules: {}\ndynamic: {}",
+      analyzer
+        .modules
+        .modules
+        .iter()
+        .map(|module| module.path.as_str())
+        .collect::<Vec<_>>()
+        .join(", "),
+      analyzer.modules.dynamic_imports.len()
+    ));
+  }
+
+  #[test]
+  fn imported_dynamic_target_literals_follow_reexports_and_direct_writes() {
+    let files = MultiModuleFs(
+      [
+        ("entry.mjs".into(), "import {target} from './bridge.mjs'; await import(target)".into()),
+        ("bridge.mjs".into(), "export {target} from './state.mjs'".into()),
+        (
+          "state.mjs".into(),
+          "export let target = './before.mjs'; export function set() { target = './after.mjs' }"
+            .into(),
+        ),
+        ("before.mjs".into(), "export const before = true".into()),
+        ("after.mjs".into(), "export const after = true".into()),
+      ]
+      .into(),
     );
+    let allocator = Allocator::default();
+    let config = TreeShakeConfig::recommended();
+    let mut analyzer = Analyzer::new_in(Box::new(files), &config, &allocator);
+    let entry = analyzer.parse_module("entry.mjs".into()).unwrap();
+    let Statement::ImportDeclaration(import) = &analyzer.modules.modules[entry].program.body[0]
+    else {
+      panic!("expected import declaration")
+    };
+    let oxc::ast::ast::ImportDeclarationSpecifier::ImportSpecifier(specifier) =
+      &import.specifiers.as_ref().unwrap()[0]
+    else {
+      panic!("expected named import")
+    };
+    let targets = analyzer.dynamic_import_target_literals(entry, specifier.local.symbol_id());
+    for target in &targets {
+      analyzer.queue_dynamic_import(*target);
+    }
+    insta::assert_snapshot!(format!(
+      "targets: {}\nmodules: {}\ndynamic: {}",
+      targets.iter().map(|value| value.as_str()).collect::<Vec<_>>().join(", "),
+      analyzer
+        .modules
+        .modules
+        .iter()
+        .map(|module| module.path.as_str())
+        .collect::<Vec<_>>()
+        .join(", "),
+      analyzer.modules.dynamic_imports.len()
+    ));
   }
 }

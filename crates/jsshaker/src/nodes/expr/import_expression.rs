@@ -21,21 +21,28 @@ impl<'a> Analyzer<'a> {
     } else {
       false
     };
+    if let Expression::Identifier(identifier) = &node.source
+      && let Some(symbol) =
+        self.semantic().scoping().get_reference(identifier.reference_id()).symbol_id()
+    {
+      for name in self.dynamic_import_target_literals(self.current_module, symbol) {
+        self.queue_dynamic_import(name);
+      }
+    }
     // When a template has an unknown interpolation, a finite VFS can still
     // resolve the candidates matching its fixed prefix and suffix. Keep the
     // original expression in output; this only extends the analysis graph.
     if !has_literal_candidates
       && let Expression::TemplateLiteral(template) = &node.source
-      && template.expressions.len() == 1
-      && template.quasis.len() == 2
-      && !template.quasis[0].lone_surrogates
-      && !template.quasis[1].lone_surrogates
+      && template.quasis.len() == template.expressions.len() + 1
+      && template.quasis.iter().all(|quasi| !quasi.lone_surrogates)
     {
-      let prefix = template.quasis[0].value.cooked.unwrap();
-      let suffix = template.quasis[1].value.cooked.unwrap();
-      if let Some(paths) =
-        self.vfs.match_module_template(&self.module_info().path, prefix.as_str(), suffix.as_str())
-      {
+      let quasis = template
+        .quasis
+        .iter()
+        .map(|quasi| quasi.value.cooked.unwrap().as_str())
+        .collect::<Vec<_>>();
+      if let Some(paths) = self.vfs.match_module_template(&self.module_info().path, &quasis) {
         for path in paths {
           self.queue_dynamic_import_path(path);
         }
