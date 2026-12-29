@@ -1,0 +1,29 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/shared_loop_inputs.js
+---
+function register({ a: names, b: ready, c: count, d: items }) {
+	for (let i = 0; i < names.length; i++) save(names[i]);
+	while (ready) {
+		start();
+		break;
+	}
+	let j = 0;
+	do
+		tick(j);
+	while (++j < count);
+	for (const item of items) send(item);
+}
+register({
+	a: [],
+	b: false,
+	c: 1,
+	d: []
+});
+register({
+	a: ["x"],
+	b: true,
+	c: 2,
+	d: [3, 4]
+});

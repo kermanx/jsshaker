@@ -44,7 +44,7 @@ export function closure_not_recused() {
 function visit(outer) {
 	do {
 		tick();
-	} while (outer ? visit(false) : again());
+	} while (outer ? (visit(false), void 0) : again());
 	if (outer) return done();
 	effect();
 }

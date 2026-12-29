@@ -21,6 +21,8 @@ impl<'a> Analyzer<'a> {
 
     let dep = if let Some(test) = &node.test {
       let test = self.exec_expression(test).coerce_primitive(self);
+      // Another call can retain this loop even when this call never enters it.
+      self.add_assoc_dep(AstKind2::ForStatement(node), self.dep(test));
       if test.test_truthy() == Some(false) {
         return;
       }
@@ -45,6 +47,7 @@ impl<'a> Analyzer<'a> {
       if let Some(test) = &node.test {
         let test = analyzer.exec_expression(test).coerce_primitive(analyzer);
         let dep = analyzer.dep(test);
+        analyzer.add_assoc_dep(AstKind2::ForStatement(node), dep);
         analyzer.cf_scope_mut().push_dep(dep);
         let truthy = test.test_truthy();
         if truthy != Some(true) {
