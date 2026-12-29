@@ -1,0 +1,15 @@
+---
+source: crates/jsshaker/tests/function_cache.rs
+expression: "cached(\"let key = a ? 'A' : 'B';\n     function read() { return { A: 1, B: 2 }[key] }\n     log(read()); key = b ? 'B' : 'A'; log(read())\")"
+---
+hits: 1
+let key = a ? "a" : "b";
+function read() {
+	return {
+		a: 1,
+		b: 2
+	}[key];
+}
+log(read());
+key = b ? "b" : "a";
+log(read());

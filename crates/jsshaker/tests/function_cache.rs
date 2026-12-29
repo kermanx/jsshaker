@@ -132,8 +132,18 @@ fn cached_key_reads_link_strings_by_text() {
   assert_snapshot!(
     "cached_key_reads",
     cached(
-      "function read(key) { const box = { A: 'alpha', B: 'bravo' }; return box[key] }
-     log(read(a ? 'A' : 'B'), read(b ? 'B' : 'A'))"
+      "let n = 1;
+     function read(key) { const box = { A: 'alpha', B: 'bravo' }; return n + box[key] }
+     log(read(a ? 'A' : 'B')); n = 2;
+     log(read(b ? 'B' : 'A'), read(c ? 'A' : 'B'))"
+    )
+  );
+  assert_snapshot!(
+    "cached_captured_key",
+    cached(
+      "let key = a ? 'A' : 'B';
+     function read() { return { A: 1, B: 2 }[key] }
+     log(read()); key = b ? 'B' : 'A'; log(read())"
     )
   );
 }

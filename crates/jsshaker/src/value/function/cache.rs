@@ -9,7 +9,7 @@ use crate::{
   entity::Entity,
   scope::VariableScopeId,
   utils::CalleeInstanceId,
-  value::{ArgumentsValue, cacheable::Cacheable, call::FnCallInfo},
+  value::{ArgumentsValue, TypeofResult, cacheable::Cacheable, call::FnCallInfo},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -18,6 +18,16 @@ pub struct FnCachedInput<'a> {
   pub this: &'a Cacheable<'a>,
   pub args: &'a [Cacheable<'a>],
   pub rest: Option<&'a Cacheable<'a>>,
+}
+
+// Equivalent string inputs now share their spelling constraints. Retain each
+// source without independently pinning the strings to their original names.
+fn linked_input<'a>(analyzer: &Analyzer<'a>, entity: Entity<'a>) -> Entity<'a> {
+  if entity.test_typeof().intersects(TypeofResult::String) {
+    analyzer.factory.computed_unknown(analyzer.factory.always_mangable_dep(entity))
+  } else {
+    entity
+  }
 }
 
 type FnReads<'a> =
@@ -134,14 +144,8 @@ impl<'a> FnCacheTrackDeps<'a> {
     args: &ArgumentsValue<'a>,
   ) {
     analyzer.add_assoc_dep(self.call_id, call_dep);
-    // Cached string arguments share their original spelling constraints. Keep
-    // the new dependencies without independently pinning each string literal.
     let mut associate = |tracker, entity| {
-      let entity = if CACHED {
-        analyzer.factory.computed_unknown(analyzer.factory.always_mangable_dep(entity))
-      } else {
-        entity
-      };
+      let entity = if CACHED { linked_input(analyzer, entity) } else { entity };
       analyzer.add_assoc_entity_dep(tracker, entity);
     };
     associate(self.this, this);
@@ -299,10 +303,14 @@ impl<'a> FnCache<'a> {
       );
       if let Some(value) = variable.value {
         if !last_value.exactly_same(value) {
+          let mut value = value;
           if let (Some(old), Some(new)) =
             (last_value.as_cacheable(analyzer.factory), value.as_cacheable(analyzer.factory))
           {
             old.link_strings(analyzer, &new);
+            if old == new {
+              value = linked_input(analyzer, value);
+            }
           }
           replay.push((tracker, analyzer.factory.optional_computed(value, outer)));
         } else if let Some(outer) = outer
