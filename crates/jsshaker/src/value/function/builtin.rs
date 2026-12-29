@@ -322,7 +322,9 @@ impl<'a> BuiltinFnImpl<'a> for PureBuiltinFnValue<'a> {
     this: Entity<'a>,
     args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
-    let dep = if matches!(this.as_cacheable(analyzer.factory), Some(Cacheable::BuiltinFn(_))) {
+    let dep = if this.as_object().is_some_and(|object| object.global_namespace)
+      || matches!(this.as_cacheable(analyzer.factory), Some(Cacheable::BuiltinFn(_)))
+    {
       analyzer.dep((dep, this.get_shallow_dep(analyzer.factory), args))
     } else {
       let dep = analyzer.dep((dep, this, args));

@@ -59,6 +59,8 @@ pub struct ObjectValue<'a> {
   /// A built-in object is usually immutable
   pub immutable: bool,
   pub is_builtin_function: bool,
+  /// Global namespaces escape as a whole on the first possible write.
+  pub(crate) global_namespace: bool,
   /// Operations that may have established non-configurable properties.
   non_configurable_dep: Cell<Option<Dep<'a>>>,
 
@@ -105,6 +107,9 @@ impl<'a> ValueTrait<'a> for ObjectValue<'a> {
       return;
     }
 
+    if self.global_namespace {
+      self.include(analyzer);
+    }
     if self.included_as_prototype.get() {
       return escaped::unknown_mutate(analyzer, dep);
     }
@@ -411,6 +416,7 @@ impl<'a> Analyzer<'a> {
       id: self.factory.alloc_object_id(),
       immutable: false,
       is_builtin_function: false,
+      global_namespace: false,
       non_configurable_dep: Cell::new(None),
       included: Cell::new(false),
       included_as_prototype: Cell::new(false),
@@ -465,11 +471,21 @@ impl<'a> Analyzer<'a> {
 }
 
 impl<'a> crate::analyzer::Factory<'a> {
+  pub(crate) fn global_namespace(&self, prototype: ObjectPrototype<'a>) -> &'a mut ObjectValue<'a> {
+    let object = self.builtin_object(prototype);
+    object.immutable = false;
+    object.global_namespace = true;
+    // Runtime descriptors also govern deletes and class field definitions.
+    object.non_configurable_dep.set(Some(self.no_dep));
+    object
+  }
+
   pub fn builtin_object(&self, prototype: ObjectPrototype<'a>) -> &'a mut ObjectValue<'a> {
     self.alloc(ObjectValue {
       id: self.alloc_object_id(),
       immutable: true,
       is_builtin_function: false,
+      global_namespace: false,
       non_configurable_dep: Cell::new(None),
       included: Cell::new(false),
       included_as_prototype: Cell::new(false),
