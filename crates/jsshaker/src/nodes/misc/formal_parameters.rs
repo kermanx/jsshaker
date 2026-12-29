@@ -44,6 +44,9 @@ impl<'a> Analyzer<'a> {
     if let Some(rest) = &node.rest {
       let arr = self.new_empty_array();
       if args.elements.len() > node.items.len() {
+        // Reading the rest array can observe its length without reading
+        // its last value. Keep the corresponding call position.
+        arr.deps.get_mut().push(args.get_last_shallow_dep(self));
         for element in &args.elements[node.items.len()..] {
           arr.push_element(*element);
         }

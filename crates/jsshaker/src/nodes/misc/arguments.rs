@@ -17,6 +17,7 @@ impl<'a> Analyzer<'a> {
     let mut elements = self.factory.vec();
     let mut rest = self.factory.vec();
 
+    let mut prefix = None;
     for element in node {
       let mut push_element = |element: Entity<'a>| {
         if rest.is_empty() {
@@ -28,6 +29,13 @@ impl<'a> Analyzer<'a> {
       match element {
         Argument::SpreadElement(node) => {
           let (els, r, d) = self.exec_spread_element(node);
+          // A retained argument needs preceding spreads to stay at its index.
+          if let Some(previous) = prefix {
+            self.add_assoc_dep(AstKind2::SpreadElement(node), previous);
+          }
+          if !els.is_empty() || r.is_some() {
+            prefix = Some(d);
+          }
           for el in els {
             push_element(self.factory.computed(el, d));
           }
@@ -37,6 +45,9 @@ impl<'a> Analyzer<'a> {
         }
         _ => {
           let dep = AstKind2::Argument(element);
+          if let Some(previous) = prefix {
+            self.add_assoc_dep(dep, previous);
+          }
           let element = self.exec_expression(element.to_expression());
           push_element(self.factory.computed(element, dep));
         }
