@@ -3,17 +3,18 @@ source: crates/jsshaker/tests/mod.rs
 expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/callback_publication.js
 ---
-function helper() {
-	return 1;
+function make() {
+	return () => 1;
 }
+const shared = make();
 function wrap() {
-	return helper();
+	return shared();
 }
 function read() {
-	return wrap();
+	return [wrap(), 2];
 }
 function publish() {
-	expose(helper);
+	expose(shared);
 }
 subscribe(read, publish);
 function call(cb, n) {

@@ -1,7 +1,8 @@
-function helper() { return 1; }
-function wrap() { return helper(); }
-function read() { return wrap(); }
-function publish() { expose(helper); }
+function make(value) { return () => value; }
+const shared = make(1), local = make(2);
+function wrap() { return shared(); }
+function read() { return [wrap(), local()]; }
+function publish() { expose(shared); }
 subscribe(read, publish);
 
 function call(cb, n) {
