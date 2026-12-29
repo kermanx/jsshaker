@@ -14,7 +14,7 @@ const obj = { a: (0, function() {}) };
 class View {
 	a = (0, () => 3);
 }
-let tmp;
-const assigned = tmp = () => 4;
+let tmp = 1;
+const assigned = tmp &&= () => 4;
 log(f.name, g.name, h.name, read(), obj.a.name, new View().a.name, assigned.name);
 export default (0, () => 5);

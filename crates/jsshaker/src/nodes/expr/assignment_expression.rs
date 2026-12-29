@@ -83,9 +83,15 @@ impl<'a> Analyzer<'a> {
 
         let val = analyzer.factory.computed(analyzer.exec_expression(&node.right), conditional_dep);
         keep_operand_deps(analyzer, val);
-        keep_operand_deps(analyzer, left);
-
         // An emitted logical assignment must still read and test its target.
+        if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = target {
+          analyzer.add_assoc_dep(
+            AstKind2::IdentifierReference(id),
+            left.get_shallow_dep(analyzer.factory),
+          );
+        } else {
+          keep_operand_deps(analyzer, left);
+        }
         analyzer.push_dependent_cf_scope(left);
         reference.write(analyzer, val);
         analyzer.pop_cf_scope();
