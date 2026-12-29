@@ -101,7 +101,6 @@ impl TreeShakeConfig {
   pub fn smallest() -> Self {
     Self {
       iterate_side_effects: false,
-      unknown_property_read_side_effects: false,
       unmatched_prototype_property_as_undefined: true,
 
       ..Self::recommended()
