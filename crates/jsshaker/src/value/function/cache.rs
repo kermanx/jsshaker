@@ -271,6 +271,7 @@ impl<'a> FnCache<'a> {
 
     // Register reads only after validating the entire entry. A hit is still a
     // read for enclosing summaries and loops, even if its value is unchanged.
+    let mut replay = Vec::new();
     for (&(scope, symbol), &(last_value, tracker)) in &cached.reads {
       let variable = *analyzer.scoping.variable.get(scope).variables[&symbol].borrow();
       let outer = analyzer.track_read(
@@ -278,10 +279,16 @@ impl<'a> FnCache<'a> {
         ReadWriteTarget::Variable(scope, symbol),
         Some(TrackReadCacheable::Mutable(variable.value)),
       );
-      if let Some(value) = variable.value
-        && (outer.is_some() || !last_value.exactly_same(value))
-      {
-        analyzer.add_assoc_entity_dep(tracker, analyzer.factory.optional_computed(value, outer));
+      if let Some(value) = variable.value {
+        if !last_value.exactly_same(value) {
+          replay.push((tracker, analyzer.factory.optional_computed(value, outer)));
+        } else if let Some(outer) = outer
+          && tracker != outer
+        {
+          // The original read already carries the value. Re-including it would
+          // make a known callee escape just because a caller is being cached.
+          replay.push((tracker, analyzer.factory.computed_unknown(outer)));
+        }
       }
     }
 
@@ -295,6 +302,11 @@ impl<'a> FnCache<'a> {
     let ret = analyzer.factory.computed(cached.ret, call_dep);
     let has_global_effects = cached.has_global_effects;
     drop(table);
+    // A live tracker can synchronously execute a function and invalidate the
+    // enclosing summary. Register all reads before triggering those effects.
+    for (tracker, entity) in replay {
+      analyzer.add_assoc_entity_dep(tracker, entity);
+    }
     // A summarized call can become necessary after the summary is built.
     // Keep the hit's control dependencies for that deferred inclusion too.
     let assoc_dep = if has_global_effects {

@@ -102,3 +102,15 @@ fn hits_preserve_control_dependencies_for_deferred_effects() {
     )
   );
 }
+
+#[test]
+fn replayed_callees_do_not_escape() {
+  assert_snapshot!(
+    "replayed_callees",
+    cached(
+      "let n=0; var a=x=>{if(!x)n++;log(x)}, b=x=>{if(!x)n--;log(x)};
+            function both(){a(1);b(2)} function outer(){both()}
+            both(); outer(); log(n)"
+    )
+  );
+}
