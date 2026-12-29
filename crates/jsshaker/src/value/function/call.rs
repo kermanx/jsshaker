@@ -138,13 +138,18 @@ impl<'a> FunctionValue<'a> {
     {
       return false;
     }
+    // In replayable callbacks the same inner site can be reached through
+    // independent wrappers. Separate the two nearest callers without using
+    // activation IDs, which would reset the bound on every invocation.
+    let mut sites = [DepAtom::placeholder(); 3];
+    sites[0] = analyzer.scoping.current_callsite.into();
+    if start != 0 {
+      for (slot, caller) in sites[1..].iter_mut().zip(analyzer.scoping.call[root..].iter().rev()) {
+        *slot = caller.callsite.into();
+      }
+    }
     // A missing argument remains undefined. A spread can supply more.
-    let key = (
-      self.callee.instance_id,
-      analyzer.scoping.current_callsite.into(),
-      args.elements.len(),
-      args.rest.is_some(),
-    );
+    let key = (self.callee.instance_id, sites, args.elements.len(), args.rest.is_some());
     let site = analyzer.scoping.call[root].specializations.entry(key).or_default();
     if site.count < MAX_SPECIALIZATIONS {
       site.count += 1;
