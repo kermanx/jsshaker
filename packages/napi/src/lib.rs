@@ -9,7 +9,7 @@ use jsshaker::{
 use napi::{Error, Result};
 use napi_derive::napi;
 use oxc::{
-  codegen::CodegenOptions,
+  codegen::{CodegenOptions, CommentOptions},
   minifier::{MangleOptions, MangleOptionsKeepNames, MinifierOptions},
 };
 
@@ -176,7 +176,11 @@ fn resolve_options<F: Vfs>(vfs: F, options: Options) -> Result<JsShakerOptions<F
     vfs,
     config,
     minify_options,
-    codegen_options: CodegenOptions { minify, ..Default::default() },
+    codegen_options: CodegenOptions {
+      minify,
+      comments: CommentOptions { normal: !minify, jsdoc: !minify, ..Default::default() },
+      ..Default::default()
+    },
     source_map: options.source_map.unwrap_or(false),
   })
 }
