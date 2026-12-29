@@ -1,6 +1,5 @@
 use std::{
   fmt,
-  hash::{Hash, Hasher},
   sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -12,20 +11,21 @@ use crate::{
   ast::{AstKind2, AstKindTag},
   dep::CustomDepTrait,
   transformer::Transformer,
+  utils::skip_hash_eq::SkipHashEq,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DepAtom {
   identity: (AstKindTag, usize),
   // Function statistics can outlive the AST arena.
-  span: Span,
+  span: SkipHashEq<Span>,
 }
 
 impl fmt::Debug for DepAtom {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self.identity {
       (AstKindTag::Index, index) => write!(f, "Index({index})"),
-      (kind, _) => write!(f, "{kind:?}({}-{})", self.span.start, self.span.end),
+      (kind, _) => write!(f, "{kind:?}({}-{})", self.span.0.start, self.span.0.end),
     }
   }
 }
@@ -48,27 +48,13 @@ impl<'a> CustomDepTrait<'a> for DepAtom {
 
 impl From<AstKind2<'_>> for DepAtom {
   fn from(node: AstKind2<'_>) -> Self {
-    Self { identity: node.identity(), span: node.span() }
+    Self { identity: node.identity(), span: SkipHashEq(node.span()) }
   }
 }
 
 impl GetSpan for DepAtom {
   fn span(&self) -> Span {
-    self.span
-  }
-}
-
-impl PartialEq for DepAtom {
-  fn eq(&self, other: &Self) -> bool {
-    self.identity == other.identity
-  }
-}
-
-impl Eq for DepAtom {}
-
-impl Hash for DepAtom {
-  fn hash<H: Hasher>(&self, state: &mut H) {
-    self.identity.hash(state);
+    self.span.0
   }
 }
 
@@ -134,7 +120,7 @@ mod tests {
   #[test]
   fn node_identity_and_diagnostics() {
     let span = Span::new(10, 20);
-    let atom = {
+    let (atom, identities) = {
       let allocator = Allocator::default();
       let ast = AstBuilder::new(&allocator);
       let first = ast.alloc_block_statement(span, Vec::new_in(&allocator));
@@ -147,11 +133,10 @@ mod tests {
       ]);
       let atom = DepAtom::from(AstKind2::BlockStatement(&first));
       assert!(atoms.contains(&atom));
-      assert_eq!(atoms.len(), 3);
-      atom
+      (atom, atoms.len())
     };
 
     assert_eq!(atom.span(), span);
-    assert_eq!(format!("{atom:?}"), "BlockStatement(10-20)");
+    insta::assert_snapshot!(format!("{identities} distinct atoms, {atom:?}"), @"3 distinct atoms, BlockStatement(10-20)");
   }
 }

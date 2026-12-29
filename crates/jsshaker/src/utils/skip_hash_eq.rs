@@ -1,3 +1,4 @@
+#[derive(Clone, Copy)]
 pub struct SkipHashEq<T>(pub T);
 
 impl<T> PartialEq for SkipHashEq<T> {
