@@ -119,7 +119,25 @@ impl<'a> ValueTrait<'a> for ReactElementValue<'a> {
       let value = props.get_property(analyzer, analyzer.factory.no_dep, key);
       let reference = props.get_property(analyzer, analyzer.factory.no_dep, builtin_string!("ref"));
       analyzer.include((value, reference));
-      copied_props.delete_property(analyzer, analyzer.factory.no_dep, key);
+      // Development builds can expose a non-enumerable warning getter even
+      // when the JSX runtime received the key separately from props.
+      copied_props.init_property(
+        analyzer,
+        oxc::ast::ast::PropertyKind::Init,
+        key,
+        analyzer.factory.undefined,
+        true,
+      );
+      {
+        let mut fields = copied_props.keyed.borrow_mut();
+        let key = fields.get_mut(&PropertyKeyValue::String(builtin_atom!("key"))).unwrap();
+        key.definite = false;
+        key.enumerable = false;
+        // React 19 passes ref as a prop. React 18 can omit it.
+        if let Some(reference) = fields.get_mut(&PropertyKeyValue::String(builtin_atom!("ref"))) {
+          reference.definite = false;
+        }
+      }
       tag.jsx(analyzer, props)
     });
   }

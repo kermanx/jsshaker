@@ -14,7 +14,6 @@ use crate::{
   dep::Dep,
   entity::Entity,
   use_included_flag,
-  utils::ast::AstKind2,
 };
 
 trait BuiltinFnImpl<'a>: Debug {
@@ -285,25 +284,6 @@ impl<'a, F: BuiltinFnImplementation<'a> + 'a> BuiltinFnImpl<'a>
         analyzer.factory.unknown_arguments,
       )
     });
-  }
-}
-
-impl<'a> Analyzer<'a> {
-  pub fn dynamic_implemented_builtin<F: BuiltinFnImplementation<'a> + 'a>(
-    &mut self,
-    name: &'static str,
-    implementation: F,
-  ) -> Entity<'a> {
-    self
-      .factory
-      .alloc(ImplementedBuiltinFnValue {
-        name,
-        implementation,
-        statics: Some(self.new_function_object(AstKind2::ENVIRONMENT)),
-        changed: Cell::new(false),
-        included: Cell::new(false),
-      })
-      .into()
   }
 }
 
