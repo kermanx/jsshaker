@@ -30,18 +30,22 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
   fn include(&'a self, analyzer: &mut Analyzer<'a>) {
     use_included_flag!(self);
 
-    for value in self.values.iter() {
-      value.include(analyzer);
-    }
+    analyzer.with_deferred_calls(|analyzer| {
+      for value in self.values.iter() {
+        value.include(analyzer);
+      }
+    });
   }
 
   fn include_mangable(&'a self, analyzer: &mut Analyzer<'a>) -> bool {
     if !self.included.get() {
       let mut included = true;
-      for value in self.values.iter() {
-        included &= value.include_mangable(analyzer);
-      }
-      self.included.set(included);
+      analyzer.with_deferred_calls(|analyzer| {
+        for value in self.values.iter() {
+          included &= value.include_mangable(analyzer);
+        }
+        self.included.set(included);
+      });
       included
     } else {
       true

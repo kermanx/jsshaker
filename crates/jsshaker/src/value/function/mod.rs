@@ -321,13 +321,16 @@ impl<'a> FunctionValue<'a> {
       && !calls.iter().any(|scope| {
         scope.callee.module_id == self.callee.module_id && scope.callee.node == self.callee.node
       });
-    if active || local {
-      analyzer.widening_base = calls.len();
-    }
     analyzer.exec_included_fn(name, move |analyzer| {
-      self.call_impl::<false>(analyzer, analyzer.factory.no_dep, this, args, true)
+      // Registration can precede execution. Use the stack of the actual invocation.
+      let previous = analyzer.widening_base;
+      if active || local {
+        analyzer.widening_base = analyzer.scoping.call.len();
+      }
+      let ret = self.call_impl::<false>(analyzer, analyzer.factory.no_dep, this, args, true);
+      analyzer.widening_base = previous;
+      ret
     });
-    analyzer.widening_base = previous;
   }
 }
 

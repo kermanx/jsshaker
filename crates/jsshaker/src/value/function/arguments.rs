@@ -14,8 +14,7 @@ pub struct ArgumentsValue<'a> {
 
 impl<'a> CustomDepTrait<'a> for ArgumentsValue<'a> {
   fn include(&self, analyzer: &mut Analyzer<'a>) {
-    analyzer.include(self.elements);
-    analyzer.include(self.rest);
+    analyzer.with_deferred_calls(|analyzer| analyzer.include((self.elements, self.rest)));
   }
 }
 

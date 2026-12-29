@@ -57,7 +57,7 @@ pub struct Analyzer<'a> {
   // Replaying an invalidated callback starts a separate call chain.
   pub callback_base: Option<usize>,
   pub widening_base: usize,
-  deferred_export_calls: Option<Vec<exhaustive::Runner<'a>>>,
+  deferred_calls: Option<Vec<exhaustive::Runner<'a>>>,
   pub pending_deps: FxHashSet<ExhaustiveCallback<'a>>,
   pub(crate) budget: budget::AnalysisBudget,
   pub diagnostics: BTreeSet<String>,
@@ -95,7 +95,7 @@ impl<'a> Analyzer<'a> {
       mangler,
       callback_base: None,
       widening_base: 0,
-      deferred_export_calls: None,
+      deferred_calls: None,
       pending_deps: Default::default(),
       budget: Default::default(),
       diagnostics: Default::default(),
