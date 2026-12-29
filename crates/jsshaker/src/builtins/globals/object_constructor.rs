@@ -276,8 +276,8 @@ impl<'a> Builtins<'a> {
       };
       let mangling = analyzer.mangler.new_object_group();
       let object = analyzer.new_empty_object(prototype, Some(mangling));
-      object.add_extra_dep(deps);
-      object.into()
+      // Even a shallow use, such as a retained write, needs the prototype argument.
+      analyzer.factory.computed(object.into(), deps)
     })
   }
 
