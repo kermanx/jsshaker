@@ -64,13 +64,7 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
     dep: Dep<'a>,
     key: Entity<'a>,
   ) -> Entity<'a> {
-    let values = analyzer.exec_non_det(|analyzer| {
-      self.values.map(analyzer.allocator, |v| {
-        analyzer.cf_scope_mut().reset_non_det();
-        v.get_property(analyzer, dep, key)
-      })
-    });
-    analyzer.factory.union(values)
+    self.dispatch(analyzer, |analyzer, v| v.get_property(analyzer, dep, key))
   }
 
   fn set_property(
@@ -80,12 +74,7 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
     key: Entity<'a>,
     value: Entity<'a>,
   ) {
-    analyzer.exec_non_det(|analyzer| {
-      for entity in self.values.iter() {
-        analyzer.cf_scope_mut().reset_non_det();
-        entity.set_property(analyzer, dep, key, value)
-      }
-    });
+    self.dispatch_each(analyzer, |analyzer, v| v.set_property(analyzer, dep, key, value));
   }
 
   fn enumerate_properties(
@@ -353,28 +342,41 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
 }
 
 impl<'a, V: UnionValues<'a> + Debug> UnionValue<'a, V> {
-  // One alternative can publish a helper that a sibling already specialized.
-  // Only functions that predate this dispatch can invalidate another arm.
   fn dispatch(
     &self,
     analyzer: &mut Analyzer<'a>,
     run: impl Fn(&mut Analyzer<'a>, Entity<'a>) -> Entity<'a>,
   ) -> Entity<'a> {
+    let mut results = analyzer.factory.vec();
+    self.dispatch_each(analyzer, |analyzer, value| results.push(run(analyzer, value)));
+    if analyzer.analysis_aborted() {
+      analyzer.factory.unknown
+    } else {
+      analyzer.factory.union(results)
+    }
+  }
+
+  // One alternative can publish a helper that a sibling already specialized.
+  // Only functions that predate this dispatch can invalidate another arm.
+  fn dispatch_each(
+    &self,
+    analyzer: &mut Analyzer<'a>,
+    mut run: impl FnMut(&mut Analyzer<'a>, Entity<'a>),
+  ) {
     use crate::scope::CfScopeKind;
 
     let first_new = analyzer.factory.next_instance_id();
     let mut pending: Vec<(Entity<'a>, Vec<&Cell<bool>>)> = Vec::new();
     let mut choices = self.values.iter();
-    let mut results = analyzer.factory.vec();
     while let Some(value) = choices.next().or_else(|| {
       let index = pending.iter().position(|(_, guards)| guards.iter().any(|flag| flag.get()))?;
       Some(pending.swap_remove(index).0)
     }) {
       if !analyzer.analysis_step() {
-        return analyzer.factory.unknown;
+        return;
       }
       analyzer.push_cf_scope(CfScopeKind::Dispatch { first_new, guards: Vec::new() }, true);
-      results.push(run(analyzer, value));
+      run(analyzer, value);
       let CfScopeKind::Dispatch { mut guards, .. } = analyzer.pop_cf_scope().kind else {
         unreachable!()
       };
@@ -385,7 +387,6 @@ impl<'a, V: UnionValues<'a> + Debug> UnionValue<'a, V> {
         pending.push((value, guards));
       }
     }
-    analyzer.factory.union(results)
   }
 
   fn key(
