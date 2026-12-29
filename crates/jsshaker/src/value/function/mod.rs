@@ -379,24 +379,24 @@ impl<'a> FunctionValue<'a> {
     #[cfg(not(feature = "flame"))]
     let name = "";
 
-    // Widening an active function or a callback escaping its defining scope
-    // starts a new call chain. A factory producing a fresh instance at the
-    // same source location must still count its recursive activations.
+    // An escaped callback starts its own invocation chain even when a
+    // helper publishes it. Re-entering the same closure site still counts
+    // toward recursion, including factories creating fresh instances.
     let previous = analyzer.widening_base;
     let calls = &analyzer.scoping.call;
     let active =
       calls[previous..].iter().any(|scope| scope.callee.instance_id == self.callee.instance_id);
-    let local = self.lexical_scope == analyzer.scoping.variable.top()
+    let escaped = self.body_included.get().is_some();
+    let fresh = (escaped || self.lexical_scope == analyzer.scoping.variable.top())
       && !calls.iter().any(|scope| {
         scope.callee.module_id == self.callee.module_id && scope.callee.node == self.callee.node
       });
     // An escaped callback owns its own specialization budget. Widening a
     // hot call in an existing activation must keep sharing that budget.
-    let escaped = self.body_included.get().is_some();
     analyzer.exec_included_fn(name, move |analyzer| {
       // Registration can precede execution. Use the stack of the actual invocation.
       let previous = analyzer.widening_base;
-      if active || local {
+      if active || fresh {
         analyzer.widening_base = analyzer.scoping.call.len();
       }
       let parent = analyzer.specialization_base;

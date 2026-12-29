@@ -1,0 +1,15 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/nested_scheduled_calls.js
+---
+function schedule(cb) {
+	queue(cb);
+}
+function first() {
+	schedule(second);
+}
+function second() {
+	schedule(done);
+}
+register(() => (schedule(first), void 0), () => (schedule(second), void 0));
