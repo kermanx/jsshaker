@@ -86,6 +86,16 @@ test("minification shortens locals while keeping script globals and callable nam
   assert.deepEqual(JSON.parse(output.sourceMapJson).names, ["veryLongLocalBinding"]);
 });
 
+test("minification keeps legal notices and bundler annotations", () => {
+  const source = `/*! @license keep */
+    /** API docs */
+    // implementation
+    export const load = () => import(/* @vite-ignore */ "./chunk.js");`;
+  assert.equal(single(source, { minify: true }).output.code,
+    "/*! @license keep */\nexport const load=()=>import(\n/* @vite-ignore */\n`./chunk.js`);");
+  assert.match(single(source, {}).output.code, /API docs[\s\S]*implementation/);
+});
+
 test("minification keeps names inferred from parameter defaults", () => {
   const { output } = single(`
     function read(handler = () => 1, { e = class {} } = {}, veryLongParameter) {
