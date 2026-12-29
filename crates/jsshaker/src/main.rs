@@ -1,13 +1,12 @@
 use std::{
   fs::{self, File},
   io::Write,
-  path::PathBuf,
+  path::{Path, PathBuf},
 };
 
 use clap::Parser;
-use flate2::{Compression, write::GzEncoder};
 use jsshaker::{
-  JsShakerOptions, TreeShakeConfig, TreeShakeJsxPreset, tree_shake,
+  JsShakerOptions, JsShakerReturn, TreeShakeConfig, TreeShakeJsxPreset, tree_shake,
   vfs::{SingleFileFs, StdFs, Vfs, normalize_path::normalize},
 };
 use oxc::{
@@ -109,153 +108,57 @@ fn main() {
     }
   };
 
-  let minify_options = MinifierOptions {
+  let minify_options = args.minify.then(|| MinifierOptions {
     mangle: Some(MangleOptions { top_level: true, ..Default::default() }),
     ..Default::default()
+  });
+  let codegen_options = if args.minify {
+    CodegenOptions { minify: true, comments: CommentOptions::disabled(), ..Default::default() }
+  } else {
+    CodegenOptions::default()
   };
-  let min_codegen_options =
-    CodegenOptions { minify: true, comments: CommentOptions::disabled(), ..Default::default() };
+  let start_time = std::time::Instant::now();
 
   if args.single_file {
-    let source = match std::fs::read_to_string(&args.path) {
-      Err(why) => {
-        eprintln!("Couldn't read {}: {}", args.path, why);
-        std::process::exit(1);
-      }
-      Ok(content) => content,
+    let source = fs::read_to_string(&args.path).unwrap_or_else(|error| {
+      eprintln!("Couldn't read {}: {error}", args.path);
+      std::process::exit(1);
+    });
+    let code = single_output(tree_shake(
+      JsShakerOptions {
+        vfs: SingleFileFs(source),
+        config: if args.no_shake { shake_disabled } else { shake_enabled },
+        minify_options,
+        codegen_options,
+        source_map: false,
+      },
+      SingleFileFs::ENTRY_PATH.to_string(),
+    ));
+
+    let input_path = PathBuf::from(&args.path);
+    let output_path = match args.output.as_deref() {
+      Some(".") => input_path,
+      Some(output) => PathBuf::from(output),
+      None => input_path.with_extension(match (args.minify, args.no_shake) {
+        (true, _) => "min.js",
+        (false, true) => "copy.js",
+        (false, false) => "out.js",
+      }),
     };
-
-    let start_time = std::time::Instant::now();
-
-    let copied = tree_shake(
-      JsShakerOptions {
-        vfs: SingleFileFs(source.clone()),
-        config: shake_disabled.clone(),
-        minify_options: None,
-        codegen_options: CodegenOptions::default(),
-        source_map: false,
-      },
-      SingleFileFs::ENTRY_PATH.to_string(),
-    );
-    let copied_code = copied.codegen_return[SingleFileFs::ENTRY_PATH].code.clone();
-    let minified = tree_shake(
-      JsShakerOptions {
-        vfs: SingleFileFs(source.clone()),
-        config: shake_disabled.clone(),
-        minify_options: Some(minify_options.clone()),
-        codegen_options: min_codegen_options.clone(),
-        source_map: false,
-      },
-      SingleFileFs::ENTRY_PATH.to_string(),
-    );
-    let minified_code = minified.codegen_return[SingleFileFs::ENTRY_PATH].code.clone();
-    let shaken = tree_shake(
-      JsShakerOptions {
-        vfs: SingleFileFs(source.clone()),
-        config: shake_enabled,
-        minify_options: None,
-        codegen_options: CodegenOptions::default(),
-        source_map: false,
-      },
-      SingleFileFs::ENTRY_PATH.to_string(),
-    );
-    let shaken_code = shaken.codegen_return[SingleFileFs::ENTRY_PATH].code.clone();
-    let shaken_minified = tree_shake(
-      JsShakerOptions {
-        vfs: SingleFileFs(shaken_code.clone()),
-        config: shake_disabled.clone(),
-        minify_options: Some(minify_options.clone()),
-        codegen_options: min_codegen_options,
-        source_map: false,
-      },
-      SingleFileFs::ENTRY_PATH.to_string(),
-    );
-    let shaken_minified_code =
-      shaken_minified.codegen_return[SingleFileFs::ENTRY_PATH].code.clone();
-
-    let elapsed = start_time.elapsed();
-
-    for diagnostic in shaken.diagnostics.iter() {
-      eprintln!("{}", diagnostic);
-    }
-
-    eprintln!("Completed in {:?}", elapsed);
-    eprintln!("Original: {}B", copied_code.len());
-    eprintln!("Minified: {}B", minified_code.len());
-    eprintln!("  Shaken: {}B", shaken_code.len());
-    eprintln!("    Both: {}B", shaken_minified_code.len());
-    eprintln!(
-      "Minified/Both = {:.2}%",
-      (shaken_minified_code.len() as f64 / minified_code.len() as f64) * 100.0
-    );
-
-    let explicit_output = args.output.is_some();
-    // If the input file is dir/a.js, the output file will be dir/a.out.js
-    let output_path = args.output.map_or_else(
-      || {
-        let mut output_path = PathBuf::from(&args.path);
-        if !args.no_shake {
-          output_path.set_extension("out.js");
-        }
-        if args.minify {
-          output_path.set_extension("min.js");
-        }
-        if args.no_shake && !args.minify {
-          output_path.set_extension("copy.js");
-        }
-        output_path
-      },
-      |output| {
-        if output == "." { (&args.path).into() } else { output.into() }
-      },
-    );
-
-    let output_file =
-      if explicit_output { File::create(&output_path) } else { File::create_new(&output_path) };
-    let mut output_file = match output_file {
-      Err(why) => {
-        eprintln!("Couldn't create {}: {}", output_path.display(), why);
-        std::process::exit(1);
-      }
-      Ok(file) => file,
-    };
-
-    let code = match (!args.no_shake, args.minify) {
-      (true, true) => shaken_minified_code,
-      (true, false) => shaken_code,
-      (false, true) => minified_code,
-      (false, false) => copied_code,
-    };
-    match output_file.write_all(code.as_bytes()) {
-      Err(why) => {
-        eprintln!("Couldn't write to {}: {}", output_path.display(), why);
-        std::process::exit(1);
-      }
-      Ok(_) => {
-        println!("Wrote to {}", output_path.display());
-      }
-    }
+    write_output(&output_path, &code, args.output.is_some());
+    println!("Wrote to {}", output_path.display());
   } else {
-    let start_time = std::time::Instant::now();
-
     let shaken = tree_shake(
       JsShakerOptions {
         vfs: StdFs,
         config: shake_enabled,
-        minify_options: args.minify.then_some(minify_options.clone()),
-        codegen_options: if args.minify {
-          min_codegen_options.clone()
-        } else {
-          CodegenOptions::default()
-        },
+        minify_options: minify_options.clone(),
+        codegen_options: codegen_options.clone(),
         source_map: false,
       },
-      args.path.clone(),
+      args.path,
     );
-
-    for diagnostic in shaken.diagnostics.iter() {
-      eprintln!("{}", diagnostic);
-    }
+    report_diagnostics(&shaken);
 
     let cwd = std::env::current_dir().unwrap_or_else(|error| {
       eprintln!("Couldn't read the working directory: {error}");
@@ -276,7 +179,17 @@ fn main() {
             eprintln!("Module path {path} must be inside the working directory");
             std::process::exit(1);
           });
-        (path, out_dir.join(relative_path), codegen_return)
+        let original = single_output(tree_shake(
+          JsShakerOptions {
+            vfs: SingleFileFs(StdFs.read_file(&path)),
+            config: shake_disabled.clone(),
+            minify_options: minify_options.clone(),
+            codegen_options: codegen_options.clone(),
+            source_map: false,
+          },
+          SingleFileFs::ENTRY_PATH.to_string(),
+        ));
+        (path, out_dir.join(relative_path), codegen_return.code, original)
       })
       .collect::<Vec<_>>();
 
@@ -292,100 +205,53 @@ fn main() {
       std::process::exit(1);
     }
 
-    let mut input_total = 0;
-    let mut output_total = 0;
-    let mut input_g_total = 0;
-    let mut output_g_total = 0;
-    for (path, out_path, codegen_return) in outputs {
-      let orig_ext = if let Some(ext) = out_path.extension() {
-        format!("orig.{}", ext.to_string_lossy())
-      } else {
-        "orig".to_string()
-      };
+    for (path, out_path, code, original) in outputs {
+      let orig_ext = out_path
+        .extension()
+        .map_or_else(|| "orig".to_string(), |ext| format!("orig.{}", ext.to_string_lossy()));
       let copy_path = out_path.with_extension(orig_ext);
-      println!("{}\t--> {}", path, out_path.display());
-
-      if let Err(e) = fs::create_dir_all(out_path.parent().unwrap()) {
-        eprintln!("Couldn't create directory {}: {}", out_dir.display(), e);
+      let parent = out_path.parent().unwrap_or(&out_dir);
+      if let Err(error) = fs::create_dir_all(parent) {
+        eprintln!("Couldn't create directory {}: {error}", parent.display());
         std::process::exit(1);
       }
-      let mut output_file = match File::create_new(&out_path) {
-        Err(why) => {
-          eprintln!("Couldn't create {}: {}", out_path.display(), why);
-          std::process::exit(1);
-        }
-        Ok(file) => file,
-      };
-      output_file.write_all(codegen_return.code.as_bytes()).unwrap();
-
-      let source = StdFs.read_file(&path);
-
-      let non_shaken = tree_shake(
-        JsShakerOptions {
-          vfs: SingleFileFs(source.clone()),
-          config: shake_disabled.clone(),
-          minify_options: args.minify.then_some(minify_options.clone()),
-          codegen_options: if args.minify {
-            min_codegen_options.clone()
-          } else {
-            CodegenOptions::default()
-          },
-          source_map: false,
-        },
-        SingleFileFs::ENTRY_PATH.to_string(),
-      );
-      let non_shaken_code = non_shaken.codegen_return[SingleFileFs::ENTRY_PATH].code.clone();
-
-      let mut copy_file = match File::create_new(&copy_path) {
-        Err(why) => {
-          eprintln!("Couldn't create {}: {}", copy_path.display(), why);
-          std::process::exit(1);
-        }
-        Ok(file) => file,
-      };
-      copy_file.write_all(non_shaken_code.as_bytes()).unwrap();
-
-      input_total += non_shaken_code.len();
-      output_total += codegen_return.code.len();
-      println!(
-        "    [RAW]  Original: {}B\t{}: {}B\t{}: {}B\tRate: {:.2}%",
-        source.len(),
-        if args.minify { "Shaken&Minified" } else { "Shaken" },
-        codegen_return.code.len(),
-        if args.minify { "Minified" } else { "Copied" },
-        non_shaken_code.len(),
-        (codegen_return.code.len() as f64 / non_shaken_code.len() as f64) * 100.0
-      );
-
-      let source_g_size = get_gzipped_size(&source);
-      let input_g_size = get_gzipped_size(&non_shaken_code);
-      let output_g_size = get_gzipped_size(&codegen_return.code);
-      input_g_total += input_g_size;
-      output_g_total += output_g_size;
-      println!(
-        "    [GZIP] Original: {}B\t{}: {}B\t{}: {}B\tRate: {:.2}%",
-        source_g_size,
-        if args.minify { "Shaken&Minified" } else { "Shaken" },
-        output_g_size,
-        if args.minify { "Minified" } else { "Copied" },
-        input_g_size,
-        (output_g_size as f64 / input_g_size as f64) * 100.0,
-      );
+      write_output(&out_path, &code, false);
+      write_output(&copy_path, &original, false);
+      println!("{path}\t--> {}", out_path.display());
     }
+  }
+  eprintln!("Completed in {:?}", start_time.elapsed());
+}
 
-    let elapsed = start_time.elapsed();
-    println!("-------------------");
-    println!(
-      "Completed in {:?}\tRate: {:.2}%\tGzipped Rate: {:.2}%",
-      elapsed,
-      (output_total as f64 / input_total as f64) * 100.0,
-      (output_g_total as f64 / input_g_total as f64) * 100.0,
-    );
+fn report_diagnostics(result: &JsShakerReturn) {
+  for diagnostic in &result.diagnostics {
+    eprintln!("{diagnostic}");
+  }
+  if result.codegen_return.is_empty() {
+    eprintln!("No output generated");
+    std::process::exit(1);
   }
 }
 
-fn get_gzipped_size(content: &str) -> usize {
-  let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-  encoder.write_all(content.as_bytes()).unwrap();
-  encoder.finish().unwrap().len()
+fn single_output(mut result: JsShakerReturn) -> String {
+  report_diagnostics(&result);
+  match result.codegen_return.remove(SingleFileFs::ENTRY_PATH) {
+    Some(output) => output.code,
+    None => {
+      eprintln!("No output generated for the entry module");
+      std::process::exit(1);
+    }
+  }
+}
+
+fn write_output(path: &Path, code: &str, overwrite: bool) {
+  let result = if overwrite {
+    fs::write(path, code)
+  } else {
+    File::create_new(path).and_then(|mut file| file.write_all(code.as_bytes()))
+  };
+  if let Err(error) = result {
+    eprintln!("Couldn't write to {}: {error}", path.display());
+    std::process::exit(1);
+  }
 }
