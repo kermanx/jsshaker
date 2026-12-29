@@ -79,6 +79,13 @@ for (const [name, command, singleOutput] of cases) {
       [1, 0, 1, "keep this file", true],
     );
 
+    write("early.js", 'console.log("before"); value; let value; console.log("after");');
+    assert.equal(cli("-s", "-m", "early.js", "-o", "early.min.js").status, 0);
+    const early = run(process.execPath, ["early.min.js"]);
+    assert.deepEqual([early.status, early.stdout, /ReferenceError/.test(early.stderr)], [
+      1, "before\n", true,
+    ]);
+
     if (name === "Rust") {
       write("entry.js", "const value = 1; value = 2;");
       const copy = cli("-s", "--no-shake", "entry.js");

@@ -64,3 +64,8 @@ test("module output keys are stable across calls and source registration order",
     "entry.mjs", "lazy.js",
   ]);
 });
+
+test("minification preserves unused reads that can throw", () => {
+  const { output } = single("function f() { Thing; class Thing {} } f()", { advanced: true, minify: true });
+  assert.equal(output.code, "function f(){Thing;class Thing{}}f();");
+});
