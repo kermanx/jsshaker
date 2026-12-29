@@ -16,7 +16,7 @@ test("input errors do not return a partial graph or terminate the host", () => {
     failure(() => single("const x = ;", {})),
     failure(() => single("let n; let n;", { preset: "disabled" })),
     failure(() => graph({}, "missing.mjs", {})),
-    failure(() => graph({ "e.js": 'import("./x")' }, "e.js", {})),
+    failure(() => graph({ "e.js": 'import "./x"' }, "e.js", {})),
     failure(() => graph({ "e.js": "", "./e.js": "f()" }, "e.js", {})),
   ], [
     "[/entry.js:1:11] Unexpected token",
@@ -68,4 +68,15 @@ test("module output keys are stable across calls and source registration order",
 test("minification preserves unused reads that can throw", () => {
   const { output } = single("function f() { Thing; class Thing {} } f()", { advanced: true, minify: true });
   assert.equal(output.code, "function f(){Thing;class Thing{}}f();");
+});
+
+test("a cache hit keeps renamed property keys aligned with the receiver", () => {
+  const { output, stat } = single(`
+    function read() { return { A: "alpha", B: "bravo" }[this] }
+    emit(read.call(a ? "A" : "B"), read.call(b ? "B" : "A"));
+  `, { advanced: true, enableFnStats: true });
+  const run = new Function("a", "b", "emit", '"use strict";' + output.code);
+  const calls = [];
+  for (const flag of [true, false]) run(flag, flag, (...values) => calls.push(values));
+  assert.deepEqual([stat.fnCache.cacheHits, calls], [1, [["alpha", "bravo"], ["bravo", "alpha"]]]);
 });

@@ -114,3 +114,36 @@ fn replayed_callees_do_not_escape() {
     )
   );
 }
+
+#[test]
+fn union_arguments_reuse_the_same_call_in_either_order() {
+  assert_snapshot!(cached(
+    "function size(key) { return key.length }
+     console.log(size(a ? 'A' : 'B'), size(b ? 'B' : 'A'), size(c ? 'A' : 'CC'))"
+  ), @r#"hits: 1
+function size(key) {
+	return key.length;
+}
+console.log(1, 1, size(c ? "A" : "CC"));"#);
+}
+
+#[test]
+fn cached_key_reads_link_strings_by_text() {
+  assert_snapshot!(
+    "cached_key_reads",
+    cached(
+      "let n = 1;
+     function read(key) { const box = { A: 'alpha', B: 'bravo' }; return n + box[key] }
+     log(read(a ? 'A' : 'B')); n = 2;
+     log(read(b ? 'B' : 'A'), read(c ? 'A' : 'B'))"
+    )
+  );
+  assert_snapshot!(
+    "cached_captured_key",
+    cached(
+      "let key = a ? 'A' : 'B';
+     function read() { return { A: 1, B: 2 }[key] }
+     log(read()); key = b ? 'B' : 'A'; log(read())"
+    )
+  );
+}
