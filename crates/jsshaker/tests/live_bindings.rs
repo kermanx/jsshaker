@@ -301,6 +301,32 @@ fn suspended_siblings_observe_live_state() {
 }
 
 #[test]
+fn lazy_siblings_can_read_before_or_without_the_writer() {
+  let result = shake(
+    "export const write = () => import('./write.mjs'), read = () => import('./read.mjs')",
+    &[
+      (
+        "state.mjs",
+        "export let v = 1; export function set(n) { v = n } export default { n: 1 }; export const k = 2",
+      ),
+      ("write.mjs", "import box, { set } from './state.mjs'; set(3); box.n = 6"),
+      ("read.mjs", "import box, { v, k } from './state.mjs'; log(v, box.n, k + 1)"),
+    ],
+  );
+  assert_snapshot!(
+    format!("write:\n{}read:\n{}", result.codegen_return["write.mjs"].code, result.codegen_return["read.mjs"].code),
+    @r#"
+    write:
+    import box, { set } from "./state.mjs";
+    set(3);
+    box.n = 6;
+    read:
+    import box, { v } from "./state.mjs";
+    log(v, box.n, 3);
+    "#);
+}
+
+#[test]
 fn dynamically_discovered_suspension_preserves_shared_bindings() {
   let result = shake(
     "await Promise.all([import('./a.mjs'), import('./b.mjs')])",

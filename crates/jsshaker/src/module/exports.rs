@@ -14,6 +14,7 @@ use crate::{
   dep::{Dep, DepAtom},
   entity::Entity,
   scope::variable_scope::EntityOrTDZ,
+  value::TypeofResult,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -154,12 +155,16 @@ impl<'a> Analyzer<'a> {
   }
 
   fn read_link(&mut self, link: Link<'a>, escaping: bool) -> EntityOrTDZ<'a> {
+    // A lazy root can run before, after, or without any of its siblings.
+    // Its imports may already have been mutated, even if we discover the
+    // sibling later. Only immutable primitive values cross this boundary.
+    let deferred = !escaping && self.module_info().deferred;
     let value = match link.binding {
       Binding::Local(id, symbol) => {
         let module = &self.modules.modules[id];
         let scope = module.variable_scope;
         if module.async_observable
-          || (escaping
+          || ((escaping || deferred)
             && (module.evaluation != Evaluation::Evaluated || !self.is_readonly_symbol(id, symbol)))
         {
           self.include_on_scope(scope, symbol);
@@ -188,7 +193,11 @@ impl<'a> Analyzer<'a> {
       Binding::Ambiguous | Binding::Missing => Some(self.factory.undefined),
     };
     if let Some(value) = value {
-      Some(self.factory.computed(value, link.path))
+      if deferred && value.test_typeof().intersects(TypeofResult::Object | TypeofResult::Function) {
+        Some(self.factory.computed_unknown((value, link.path)))
+      } else {
+        Some(self.factory.computed(value, link.path))
+      }
     } else {
       self.include(link.path);
       None
