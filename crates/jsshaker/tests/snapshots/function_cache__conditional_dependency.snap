@@ -1,0 +1,11 @@
+---
+source: crates/jsshaker/tests/function_cache.rs
+expression: "format!(\"hits: {hits}\\n{code}\")"
+---
+hits: 0
+let n;
+function f() {
+	return n;
+}
+n = 2;
+log(f());
