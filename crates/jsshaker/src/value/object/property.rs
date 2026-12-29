@@ -259,7 +259,7 @@ impl<'a> ObjectProperty<'a> {
     for possible_value in &self.possible_values {
       if let ObjectPropertyValue::Property(_, Some(setter)) = *possible_value {
         setters.push(PendingSetter {
-          non_det: self.possible_values.len() > 1,
+          non_det: self.possible_values.len() > 1 || !self.definite,
           dep: self.non_existent.collect(analyzer.factory),
           setter: analyzer.factory.optional_computed(setter, mangling_dep),
         });
