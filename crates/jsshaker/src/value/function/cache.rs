@@ -20,10 +20,17 @@ pub struct FnCachedInput<'a> {
   pub rest: Option<&'a Cacheable<'a>>,
 }
 
-// Equivalent string inputs now share their spelling constraints. Retain each
-// source without independently pinning the strings to their original names.
+// Retain the new source without promoting a shallow use to a full escape.
 fn linked_input<'a>(analyzer: &Analyzer<'a>, entity: Entity<'a>) -> Entity<'a> {
-  if entity.test_typeof().intersects(TypeofResult::String) {
+  let ty = entity.test_typeof();
+  if ty == TypeofResult::Function
+    && matches!(entity.as_cacheable(analyzer.factory), Some(Cacheable::Function(_)))
+  {
+    // A hit on the same callable instance shares the original use of its
+    // value. Link the new source without publishing a directly called helper.
+    analyzer.factory.computed_unknown(entity.get_shallow_dep(analyzer.factory))
+  } else if ty.intersects(TypeofResult::String) {
+    // Equivalent strings already share spelling constraints.
     analyzer.factory.computed_unknown(analyzer.factory.always_mangable_dep(entity))
   } else {
     entity

@@ -1,0 +1,18 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/cached_callback_input.js
+---
+function dispatch(cb) {
+	cb(42);
+}
+function internal() {
+	emit(42);
+}
+function external(value, unused) {
+	emit(value);
+}
+dispatch(internal);
+dispatch(internal);
+dispatch(external);
+publish(external);
