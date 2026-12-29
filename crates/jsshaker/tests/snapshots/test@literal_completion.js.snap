@@ -1,0 +1,20 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/literal_completion.js
+---
+function check() {
+	if (fail) throw error;
+	return;
+}
+const item = {
+	root: 0,
+	id: (check(), 1)
+};
+item.root = item;
+log(item);
+const __unused_7A34 = check();
+log(2);
+const visible = { a: 1 };
+if (change) visible.a = 2;
+log(visible.a);

@@ -47,6 +47,9 @@ impl<'a> Analyzer<'a> {
       array.init_rest(self.factory.union(rest));
     }
 
+    // No caller can see the literal before its initializers finish.
+    // A possible exit during evaluation cannot skip a later write to it.
+    array.cf_scope = self.current_cf_scope_ver();
     array.into()
   }
 }
