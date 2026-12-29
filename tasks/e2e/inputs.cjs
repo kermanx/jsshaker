@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
+const { runInNewContext } = require("node:vm");
 const { shakeSingleModule: single, shakeMultiModule: graph } = require(process.argv[2] || "jsshaker");
 
 function failure(run) {
@@ -68,6 +69,21 @@ test("module output keys are stable across calls and source registration order",
 test("minification preserves unused reads that can throw", () => {
   const { output } = single("function f() { Thing; class Thing {} } f()", { advanced: true, minify: true });
   assert.equal(output.code, "function f(){Thing;class Thing{}}f();");
+});
+
+test("minification shortens locals while keeping script globals and callable names", () => {
+  const source = `
+    var scriptGlobal = 7;
+    function read(veryLongLocalBinding) {
+      function inner() {}
+      return [veryLongLocalBinding, inner.name, (class Example {}).name, globalThis.scriptGlobal].join("/");
+    }
+    read(23);
+  `;
+  const { output } = single(source, { sourceType: "script", sourceMap: true, minify: true });
+  assert.equal(runInNewContext(output.code), "23/inner/Example/7");
+  assert.doesNotMatch(output.code, /veryLongLocalBinding/);
+  assert.deepEqual(JSON.parse(output.sourceMapJson).names, ["veryLongLocalBinding"]);
 });
 
 test("a cache hit keeps renamed property keys aligned with the receiver", () => {
