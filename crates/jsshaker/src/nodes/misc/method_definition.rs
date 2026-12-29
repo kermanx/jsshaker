@@ -100,7 +100,7 @@ impl<'a> Transformer<'a> {
         self.ast.vec(),
         self.build_unused_binding_pattern(span),
         NONE,
-        if self.config.preserve_function_length
+        if self.preserve_arity(&original_node.params)
           && let Some(initializer) = &original_param.initializer
         {
           Some(self.build_unused_expression(initializer.span()))

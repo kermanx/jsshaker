@@ -3,7 +3,7 @@ source: crates/jsshaker/tests/mod.rs
 expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/computed_default_keys.js
 ---
-function nested(__unused_89DA, { ["a"]: { a: __unused_0A50 = log("nested") } = {} } = {}) {}
+function nested(key, { ["a"]: { a: __unused_0A50 = log("nested") } = {} } = {}) {}
 nested();
 function assign() {
 	({["a"]: __unused__ = log("assigned")} = {});

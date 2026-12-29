@@ -3,8 +3,8 @@ source: crates/jsshaker/tests/mod.rs
 expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/rest_parameters.js
 ---
-function tail(__unused_2789, ...items) {
+function tail(head, ...items) {
 	return items;
 }
-const afterPair = (__unused_4685, __unused_95BF, ...items) => items;
+const afterPair = (first, second, ...items) => items;
 log(tail(0, 2, 3), tail(), afterPair(...args));

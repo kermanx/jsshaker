@@ -23,7 +23,7 @@ class Replacement {
 	}
 }
 class Child extends Replacement {
-	constructor() {
+	constructor(x) {
 		const init = () => super();
 		console.log("receiver", (init(), 11));
 	}

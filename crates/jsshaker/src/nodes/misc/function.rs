@@ -2,7 +2,7 @@ use oxc::{
   allocator,
   ast::{
     NONE,
-    ast::{Function, FunctionType},
+    ast::{Expression, Function, FunctionType},
   },
 };
 
@@ -17,6 +17,17 @@ use crate::{
 };
 
 impl<'a> Analyzer<'a> {
+  // A property's spelling can be observed through the name inferred for its value.
+  pub fn link_inferred_name(&mut self, expr: &'a Expression<'a>, key: Entity<'a>) {
+    let signature = match expr.without_parentheses() {
+      Expression::FunctionExpression(f) if f.id.is_none() => AstKind2::FormalParameters(&f.params),
+      Expression::ArrowFunctionExpression(f) => AstKind2::FormalParameters(&f.params),
+      Expression::ClassExpression(c) if c.id.is_none() => AstKind2::ClassConstructor(c),
+      _ => return,
+    };
+    self.add_assoc_dep(signature, self.dep(key));
+  }
+
   pub fn exec_function(&mut self, node: &'a Function<'a>) -> Entity<'a> {
     if self.has_no_shake_notation(node.span) {
       return self.factory.computed_unknown(AstKind2::FunctionNoShake(node));
@@ -107,6 +118,9 @@ impl<'a> Transformer<'a> {
     let Function { r#type, span, id, generator, r#async, params, body, .. } = node;
 
     let need_id = id.as_ref().is_some_and(|id| self.is_included(AstKind2::BindingIdentifier(id)));
+    let keep_id = need_id
+      || self.config.preserve_function_name
+      || self.is_included(AstKind2::FormalParameters(params));
     if self.is_included(AstKind2::Function(node)) {
       let old_declaration_only = self.declaration_only.replace(false);
 
@@ -125,7 +139,7 @@ impl<'a> Transformer<'a> {
       Some(self.ast.alloc_function(
         *span,
         *r#type,
-        if need_id { id.clone() } else { None },
+        if keep_id { id.clone() } else { None },
         *generator,
         *r#async,
         false,
@@ -139,7 +153,7 @@ impl<'a> Transformer<'a> {
       Some(self.ast.alloc_function(
         *span,
         *r#type,
-        if need_id { id.clone() } else { None },
+        if keep_id { id.clone() } else { None },
         *generator,
         *r#async,
         false,

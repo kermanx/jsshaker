@@ -1,13 +1,16 @@
 use oxc::{
   ast::{
     NONE,
-    ast::{FormalParameter, FormalParameters},
+    ast::{BindingPattern, FormalParameter, FormalParameters},
   },
   span::GetSpan,
 };
 
 use crate::{
-  analyzer::Analyzer, ast::DeclarationKind, entity::Entity, transformer::Transformer,
+  analyzer::Analyzer,
+  ast::{AstKind2, DeclarationKind},
+  entity::Entity,
+  transformer::Transformer,
   value::ArgumentsValue,
 };
 
@@ -70,6 +73,18 @@ impl<'a> Analyzer<'a> {
 }
 
 impl<'a> Transformer<'a> {
+  pub fn preserve_arity(&self, node: &'a FormalParameters<'a>) -> bool {
+    self.config.preserve_function_length || self.is_included(AstKind2::FormalParameters(node))
+  }
+
+  fn unused_formal_pattern(&self, pattern: &'a BindingPattern<'a>) -> BindingPattern<'a> {
+    if matches!(pattern, BindingPattern::BindingIdentifier(_)) {
+      self.clone_node(pattern)
+    } else {
+      self.build_unused_binding_pattern(pattern.span())
+    }
+  }
+
   pub fn transform_formal_parameters(
     &self,
     node: &'a FormalParameters<'a>,
@@ -78,13 +93,12 @@ impl<'a> Transformer<'a> {
 
     let mut transformed_items = self.ast.vec();
 
-    let mut counting_length = self.config.preserve_function_length;
+    let mut counting_length = self.preserve_arity(node);
     let mut used_length = 0;
 
     for (index, param) in items.iter().enumerate() {
       let FormalParameter { span, decorators, pattern, initializer, .. } = param;
 
-      let pattern_span = pattern.span();
       let pattern = self.transform_binding_pattern(pattern, false);
       let initializer_span = initializer.as_ref().map(|init| init.span());
       let initializer = if let Some(initializer) = initializer {
@@ -93,9 +107,9 @@ impl<'a> Transformer<'a> {
         None
       };
 
-      if initializer_span.is_some() {
-        counting_length = false;
-      }
+      // A retained parameter after a removed default must not increase .length.
+      let first_default = initializer_span.filter(|_| counting_length);
+      counting_length &= initializer_span.is_none();
       if counting_length || pattern.is_some() || initializer.is_some() {
         used_length = index + 1;
       }
@@ -103,16 +117,9 @@ impl<'a> Transformer<'a> {
       transformed_items.push(self.ast.formal_parameter(
         *span,
         self.transform_decorators(decorators),
-        pattern.unwrap_or_else(|| self.build_unused_binding_pattern(pattern_span)),
+        pattern.unwrap_or_else(|| self.unused_formal_pattern(&param.pattern)),
         NONE,
-        if counting_length
-          && initializer.is_none()
-          && let Some(span) = initializer_span
-        {
-          Some(self.build_unused_expression(span))
-        } else {
-          initializer
-        },
+        initializer.or_else(|| first_default.map(|span| self.build_unused_expression(span))),
         false,
         None,
         false,
@@ -141,7 +148,7 @@ impl<'a> Transformer<'a> {
   ) -> FormalParameters<'a> {
     let FormalParameters { span, items, kind, rest: _ } = node;
 
-    if !self.config.preserve_function_length {
+    if !self.preserve_arity(node) {
       return self.ast.formal_parameters(*span, *kind, self.ast.vec(), NONE);
     }
 
@@ -156,7 +163,7 @@ impl<'a> Transformer<'a> {
       transformed_items.push(self.ast.formal_parameter(
         *span,
         self.transform_decorators(decorators),
-        self.build_unused_binding_pattern(*span),
+        self.unused_formal_pattern(&param.pattern),
         NONE,
         NONE,
         false,

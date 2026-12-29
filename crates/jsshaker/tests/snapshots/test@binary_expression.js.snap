@@ -3,7 +3,7 @@ source: crates/jsshaker/tests/mod.rs
 expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/binary_expression.js
 ---
-export const strict_equality = (a) => ({
+export const strict_equality = (a, b) => ({
 	s1: true,
 	s2: false,
 	s3: unknown === 1,

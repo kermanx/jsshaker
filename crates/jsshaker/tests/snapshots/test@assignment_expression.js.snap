@@ -6,14 +6,14 @@ input_file: crates/jsshaker/tests/fixtures/assignment_expression.js
 export function f1() {
 	return 2;
 }
-export function f2() {
+export function f2(a) {
 	return 2;
 }
 export function f3(a, b) {
 	if (b) a = 2;
 	return a;
 }
-export function f4() {
+export function f4(a, b) {
 	return 3;
 }
 export function f5(a, b) {

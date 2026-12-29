@@ -86,6 +86,11 @@ impl<'a> Analyzer<'a> {
     for element in &node.body.body {
       let key = element.property_key().map(|key| self.exec_property_key(key, None));
       data.keys.push(key);
+      if let ClassElement::PropertyDefinition(property) = element
+        && let Some(value) = &property.value
+      {
+        self.link_inferred_name(value, key.unwrap());
+      }
 
       if let ClassElement::MethodDefinition(method) = element
         && method.kind.is_constructor()
@@ -93,6 +98,10 @@ impl<'a> Analyzer<'a> {
         if data.constructor.is_some() {
           self.throw_builtin_error("A class may only have one constructor");
         }
+        self.add_assoc_dep(
+          AstKind2::ClassConstructor(node),
+          self.dep(AstKind2::FormalParameters(&method.value.params)),
+        );
         data.constructor = Some(method);
       }
     }
@@ -128,6 +137,7 @@ impl<'a> Analyzer<'a> {
           instance_scope
         }));
         let value = self.exec_function(&node.value);
+        self.add_assoc_dep(AstKind2::FormalParameters(&node.value.params), self.dep(key.unwrap()));
         self.replace_variable_scope(Some(class_scope));
         if node.r#static {
           class.statics.init_property(self, kind, key.unwrap(), value, true);
@@ -404,7 +414,9 @@ impl<'a> Transformer<'a> {
       return None;
     }
 
-    let id = if self.config.preserve_function_name {
+    let id = if self.config.preserve_function_name
+      || self.is_included(AstKind2::ClassConstructor(node))
+    {
       self.clone_node(id)
     } else if *r#type == ClassType::ClassDeclaration {
       transformed_id.or_else(|| id.as_ref().map(|id| self.build_unused_binding_identifier(id.span)))
