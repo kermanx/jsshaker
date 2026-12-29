@@ -49,7 +49,7 @@ process.on('message', (test: SupervisorToWorker) => {
       process.send!(result satisfies WorkerToSupervisor, handleSendError);
     }
   } catch (e) {
-    process.send!(fails(test, util.inspect(e), []), handleSendError);
+    process.send!(fails(test, util.inspect(e, { customInspect: false }), []), handleSendError);
   }
 });
 
@@ -94,15 +94,7 @@ function run(test: Test): WorkerToSupervisor {
         specifier: stack.getSpecifier(),
       });
     }
-    return {
-      status: 'FAIL',
-      file: test.file,
-      flags: test.currentTestFlag,
-      testId: test.id,
-      description: test.attrs.description,
-      error: inspect(error),
-      stack: reportStack,
-    };
+    return fails(test, formatThrownValue(error), reportStack);
   }
 
   const { realm, resolverCache, setPrintHandle } = createRealm({ specifier: test.specifier });
@@ -260,13 +252,25 @@ function isError(type: string, value: unknown) {
   return nameProp instanceof JSStringValue && nameProp.stringValue() === type;
 }
 
+function formatThrownValue(error: Value): string {
+  try {
+    return inspect(error);
+  } catch {
+    // Reuse the engine's captured error without invoking guest accessors again.
+    if (error instanceof ObjectValue && 'ErrorData' in error && error.ErrorData instanceof JSStringValue) {
+      return error.ErrorData.stringValue();
+    }
+    return 'Thrown value could not be formatted';
+  }
+}
+
 function fails(test: Test, error: string, stack: Stack[]): WorkerToSupervisor {
   return {
     status: 'FAIL',
     file: test.file,
     flags: test.currentTestFlag,
     testId: test.id,
-    description: test.attrs.description,
+    description: typeof test.attrs.description === 'string' ? test.attrs.description : '',
     error,
     stack,
   };

@@ -58,7 +58,7 @@ export class Test {
 
   currentTestFlag: string;
 
-  status: 'pending' | 'skipped' | 'running' | 'passed' | 'failed' = 'pending';
+  status: 'pending' | 'skipped' | 'running' | 'passed' | 'xfailed' | 'failed' = 'pending';
 
   skipReason: SkipReason | null = null;
 
