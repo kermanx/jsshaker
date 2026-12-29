@@ -4,7 +4,8 @@ use crate::utils::box_bump::{BoxBump, Idx};
 
 pub struct StackedTreeId<I: Idx> {
   depth: usize,
-  parent: Option<I>,
+  // Capture the parent revision at entry. A child has its own independent counter.
+  parent: Option<(I, usize)>,
 }
 
 #[macro_export]
@@ -75,10 +76,10 @@ impl<'a, I: Idx, T> StackedTree<'a, I, T> {
     self.stack.iter_mut().map(|item| &mut item.data)
   }
 
-  pub fn push(&mut self, data: T) -> I {
+  pub fn push(&mut self, data: T, parent_version: usize) -> I {
     let id = self.ids.alloc(StackedTreeId {
       depth: self.stack.len(),
-      parent: Some(self.stack.last().unwrap().id),
+      parent: Some((self.current_id(), parent_version)),
     });
     self.stack.push(StackedTreeItem { id, data });
     id
@@ -96,18 +97,18 @@ impl<'a, I: Idx, T> StackedTree<'a, I, T> {
     self.ids.get(id).depth
   }
 
-  fn get_parent(&self, id: I) -> Option<I> {
+  fn get_parent(&self, id: I) -> Option<(I, usize)> {
     self.ids.get(id).parent
   }
 
-  pub fn find_lca(&self, another: I) -> (usize, I) {
+  /// Return the depth and the saved revision in the common ancestor.
+  pub fn find_lca(&self, (mut another, mut version): (I, usize)) -> (usize, usize) {
     let current_depth = self.stack.len() - 1;
     let another_depth = self.get_depth(another);
     let min_depth = current_depth.min(another_depth);
 
-    let mut another = another;
     for _ in min_depth..another_depth {
-      another = self.get_parent(another).unwrap();
+      (another, version) = self.get_parent(another).unwrap();
     }
     debug_assert_eq!(min_depth, self.get_depth(another));
 
@@ -117,10 +118,10 @@ impl<'a, I: Idx, T> StackedTree<'a, I, T> {
         break;
       }
       depth -= 1;
-      another = self.get_parent(another).unwrap();
+      (another, version) = self.get_parent(another).unwrap();
     }
 
     debug_assert_eq!(self.stack[depth].id, another);
-    (depth, another)
+    (depth, version)
   }
 }

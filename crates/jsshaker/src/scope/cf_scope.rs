@@ -172,12 +172,12 @@ impl<'a> Analyzer<'a> {
   }
 
   pub fn find_first_different_cf_scope(&self, another: CfScopeId) -> usize {
-    self.scoping.cf.find_lca(another).0 + 1
+    self.scoping.cf.find_lca((another, 0)).0 + 1
   }
 
   pub fn find_first_different_cf_scope_for_object(&self, another: CfScopeVer) -> usize {
-    let lca = self.scoping.cf.find_lca(another.0).0;
-    if self.scoping.cf.data_at(lca).version == another.1 { lca + 1 } else { lca }
+    let (lca, version) = self.scoping.cf.find_lca(another);
+    if self.scoping.cf.data_at(lca).version == version { lca + 1 } else { lca }
   }
 
   pub fn get_exec_dep(&mut self, target_depth: usize) -> (DepVec<'a>, bool) {

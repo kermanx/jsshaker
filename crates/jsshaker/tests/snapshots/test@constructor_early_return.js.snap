@@ -1,0 +1,16 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/constructor_early_return.js
+---
+function Block() {
+	this.a = 0;
+}
+const Layout = enabled ? Block : false;
+function measure(text) {
+	const block = new Layout();
+	if (!text) return block;
+	block.a = 9;
+	return block;
+}
+if (Layout) log(measure(input).a);
