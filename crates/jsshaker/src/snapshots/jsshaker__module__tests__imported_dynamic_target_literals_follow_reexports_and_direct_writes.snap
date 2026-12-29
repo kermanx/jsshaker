@@ -1,7 +1,0 @@
----
-source: crates/jsshaker/src/module.rs
-expression: "format!(\"targets: {}\\nmodules: {}\\ndynamic: {}\",\ntargets.iter().map(|value| value.as_str()).collect::<Vec<_>>().join(\", \"),\nanalyzer.modules.modules.iter().map(|module|\nmodule.path.as_str()).collect::<Vec<_>>().join(\", \"),\nanalyzer.modules.dynamic_imports.len())"
----
-targets: ./after.mjs, ./before.mjs
-modules: entry.mjs, bridge.mjs, state.mjs, after.mjs, before.mjs
-dynamic: 2

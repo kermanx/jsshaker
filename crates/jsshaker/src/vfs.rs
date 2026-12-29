@@ -12,10 +12,10 @@ pub trait Vfs {
   /// Reads a module from a path returned by this filesystem or provided as the entry point.
   fn read_file(&self, path: &str) -> io::Result<String>;
 
-  /// Optionally resolves a relative template with finite indexed module paths.
-  /// Implementations without a finite module index leave this unsupported.
-  fn match_module_template(&self, _importer: &str, _quasis: &[&str]) -> Option<Vec<String>> {
-    None
+  /// Candidate paths for an unknown dynamic import. An empty slice means
+  /// no static pattern. Filesystems without a finite module index can opt out.
+  fn dynamic_import_candidates(&self, _importer: &str, _quasis: &[&str]) -> Vec<String> {
+    Vec::new()
   }
 }
 
@@ -138,54 +138,55 @@ impl Vfs for MultiModuleFs {
     })
   }
 
-  fn match_module_template(&self, importer: &str, quasis: &[&str]) -> Option<Vec<String>> {
-    let prefix = *quasis.first()?;
-    if !is_relative_specifier(prefix) {
-      return None;
+  fn dynamic_import_candidates(&self, importer: &str, quasis: &[&str]) -> Vec<String> {
+    let Some((first, rest)) = quasis.split_first() else {
+      return self.matching_modules(|_| true);
+    };
+    if first.is_empty() {
+      return self.matching_modules(|path| matches_tail(path, rest));
     }
-    let base = normalize_path::normalize(&relative_path(importer, prefix));
-    let mut base = path_as_str(&base).ok()?.to_owned();
-    if base == "." {
-      base.clear();
+    if !is_relative_specifier(first) {
+      return Vec::new();
     }
-    if prefix.ends_with(std::path::MAIN_SEPARATOR)
-      || prefix.ends_with('/')
-      || prefix.ends_with('\\')
-    {
-      if !base.is_empty() {
-        base.push(std::path::MAIN_SEPARATOR);
-      }
+    let base = normalize_path::normalize(&relative_path(importer, first));
+    let mut prefix = base.to_string_lossy().replace('\\', "/");
+    if prefix == "." {
+      prefix.clear();
     }
+    if first.ends_with('/') && !prefix.is_empty() && !prefix.ends_with('/') {
+      prefix.push('/');
+    }
+    self.matching_modules(|path| {
+      path.strip_prefix(&prefix).is_some_and(|tail| matches_tail(tail, rest))
+    })
+  }
+}
+
+impl MultiModuleFs {
+  fn matching_modules(&self, matches: impl Fn(&str) -> bool) -> Vec<String> {
     let mut paths: Vec<_> = self
       .0
       .keys()
       .filter(|path| {
-        let path = path.replace('\\', "/");
-        path.starts_with(&base.replace('\\', "/"))
-          && template_tail_matches(&path[base.len().min(path.len())..], &quasis[1..])
-          && matches!(
-            Path::new(&path).extension().and_then(|ext| ext.to_str()),
-            Some("js" | "mjs" | "cjs")
-          )
+        matches!(
+          Path::new(path).extension().and_then(|ext| ext.to_str()),
+          Some("js" | "mjs" | "cjs")
+        ) && matches(&path.replace('\\', "/"))
       })
       .cloned()
       .collect();
-    paths.sort();
-    Some(paths)
+    paths.sort_unstable();
+    paths
   }
 }
 
-fn template_tail_matches(candidate: &str, quasis: &[&str]) -> bool {
-  let mut offset = 0;
-  for (index, quasi) in quasis.iter().enumerate() {
-    if quasi.is_empty() {
-      continue;
-    }
-    if index + 1 == quasis.len() {
-      return candidate.ends_with(quasi) && candidate.len() - quasi.len() >= offset;
-    }
-    let Some(found) = candidate[offset..].find(quasi) else { return false };
-    offset += found + quasi.len();
+fn matches_tail(mut path: &str, parts: &[&str]) -> bool {
+  let Some((suffix, middle)) = parts.split_last() else { return true };
+  let Some(head) = path.strip_suffix(suffix) else { return false };
+  path = head;
+  for part in middle {
+    let Some((_, rest)) = path.split_once(part) else { return false };
+    path = rest;
   }
   true
 }

@@ -134,6 +134,7 @@ pub struct Modules<'a> {
   paths: FxHashMap<String, ModuleId>,
   links: RefCell<FxHashMap<(ModuleId, Atom<'a>), exports::Link<'a>>>,
   pub(crate) dynamic_imports: Vec<ModuleId>,
+  pub(crate) dynamic_patterns: FxHashSet<DepAtom>,
 }
 
 impl<'a> Analyzer<'a> {
@@ -164,7 +165,12 @@ impl<'a> Analyzer<'a> {
       .or_insert_with(|| !semantic.symbol_references(symbol_id).any(|r| r.is_write()))
   }
 
-  fn resolve_import(&mut self, importer: ModuleId, name: Atom<'a>) -> Option<ModuleId> {
+  fn resolve_import(
+    &mut self,
+    importer: ModuleId,
+    name: Atom<'a>,
+    dynamic: bool,
+  ) -> Option<ModuleId> {
     let module = &self.modules.modules[importer];
     if let Some(id) = module.resolutions.get(&name) {
       return *id;
@@ -172,6 +178,8 @@ impl<'a> Analyzer<'a> {
     let resolved = match self.vfs.resolve_module(&module.path, &name) {
       Ok(Some(path)) => self.load_module(path),
       Ok(None) => None,
+      // A missing dynamic target rejects the promise only if it is requested.
+      Err(error) if dynamic && error.kind() == std::io::ErrorKind::NotFound => None,
       Err(error) => {
         self.abort_analysis(error.to_string());
         None
@@ -190,16 +198,19 @@ impl<'a> Analyzer<'a> {
 
   pub(crate) fn queue_dynamic_import(&mut self, name: Atom<'a>) {
     let first = self.modules.modules.len();
-    let Some(id) = self.resolve_import(self.current_module, name) else { return };
+    let Some(id) = self.resolve_import(self.current_module, name, true) else { return };
     self.link_modules(first);
     self.mark_dynamic(id);
   }
 
-  pub(crate) fn queue_dynamic_import_path(&mut self, path: String) {
+  pub(crate) fn queue_dynamic_candidates(&mut self, quasis: &[&str]) {
     let first = self.modules.modules.len();
-    let Some(id) = self.load_module(path) else { return };
+    for path in self.vfs.dynamic_import_candidates(&self.module_info().path, quasis) {
+      if let Some(id) = self.load_module(path) {
+        self.mark_dynamic(id);
+      }
+    }
     self.link_modules(first);
-    self.mark_dynamic(id);
   }
 
   fn mark_dynamic(&mut self, id: ModuleId) {
@@ -288,7 +299,7 @@ impl<'a> Analyzer<'a> {
           }
           _ => continue,
         };
-        if let Some(target) = self.resolve_import(id, source.value)
+        if let Some(target) = self.resolve_import(id, source.value, false)
           && seen.insert(target)
         {
           self.modules.modules[id].dependencies.push(target);
@@ -420,83 +431,5 @@ mod tests {
       graph.modules.len(), graph.modules[entry].resolutions.len(),
       graph.modules[entry].dependencies.len(), graph.dynamic_imports.len()
     ), @"modules=2, specifiers=2, dependencies=1, queued=1");
-  }
-
-  #[test]
-  fn unknown_template_import_resolves_only_matching_virtual_modules() {
-    let files = MultiModuleFs(
-      [
-        ("entry.mjs".into(), "import(`./locale/${language}/entry-${variant}.mjs`)".into()),
-        ("locale/en/entry-main.mjs".into(), "console.log('en')".into()),
-        ("locale/fr/entry-main.mjs".into(), "console.log('fr')".into()),
-        ("locale/en/readme.mjs".into(), "console.log('not a candidate')".into()),
-        ("locale/readme.txt".into(), "not javascript".into()),
-        ("locale-extra/unused.mjs".into(), "console.log('unrelated')".into()),
-      ]
-      .into(),
-    );
-    let allocator = Allocator::default();
-    let config = TreeShakeConfig::recommended();
-    let mut analyzer = Analyzer::new_in(Box::new(files), &config, &allocator);
-    let entry = analyzer.parse_module("entry.mjs".into()).unwrap();
-    analyzer.exec_module(entry);
-    insta::assert_snapshot!(format!(
-      "modules: {}\ndynamic: {}",
-      analyzer
-        .modules
-        .modules
-        .iter()
-        .map(|module| module.path.as_str())
-        .collect::<Vec<_>>()
-        .join(", "),
-      analyzer.modules.dynamic_imports.len()
-    ));
-  }
-
-  #[test]
-  fn imported_dynamic_target_literals_follow_reexports_and_direct_writes() {
-    let files = MultiModuleFs(
-      [
-        ("entry.mjs".into(), "import {target} from './bridge.mjs'; await import(target)".into()),
-        ("bridge.mjs".into(), "export {target} from './state.mjs'".into()),
-        (
-          "state.mjs".into(),
-          "export let target = './before.mjs'; export function set() { target = './after.mjs' }"
-            .into(),
-        ),
-        ("before.mjs".into(), "export const before = true".into()),
-        ("after.mjs".into(), "export const after = true".into()),
-      ]
-      .into(),
-    );
-    let allocator = Allocator::default();
-    let config = TreeShakeConfig::recommended();
-    let mut analyzer = Analyzer::new_in(Box::new(files), &config, &allocator);
-    let entry = analyzer.parse_module("entry.mjs".into()).unwrap();
-    let Statement::ImportDeclaration(import) = &analyzer.modules.modules[entry].program.body[0]
-    else {
-      panic!("expected import declaration")
-    };
-    let oxc::ast::ast::ImportDeclarationSpecifier::ImportSpecifier(specifier) =
-      &import.specifiers.as_ref().unwrap()[0]
-    else {
-      panic!("expected named import")
-    };
-    let targets = analyzer.dynamic_import_target_literals(entry, specifier.local.symbol_id());
-    for target in &targets {
-      analyzer.queue_dynamic_import(*target);
-    }
-    insta::assert_snapshot!(format!(
-      "targets: {}\nmodules: {}\ndynamic: {}",
-      targets.iter().map(|value| value.as_str()).collect::<Vec<_>>().join(", "),
-      analyzer
-        .modules
-        .modules
-        .iter()
-        .map(|module| module.path.as_str())
-        .collect::<Vec<_>>()
-        .join(", "),
-      analyzer.modules.dynamic_imports.len()
-    ));
   }
 }

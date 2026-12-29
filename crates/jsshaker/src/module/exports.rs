@@ -33,44 +33,36 @@ pub(super) struct Link<'a> {
 }
 
 impl<'a> Analyzer<'a> {
-  pub(crate) fn dynamic_import_target_literals(
-    &self,
-    importer: ModuleId,
-    symbol: SymbolId,
-  ) -> Vec<Atom<'a>> {
-    let (module, symbol) = match self.modules.modules[importer].imports.get(&symbol) {
+  // A suspended import can have an unknown current value while its binding
+  // has a finite set of possible literal writes. Never fold the runtime read.
+  pub(crate) fn dynamic_import_target_literals(&self, symbol: SymbolId) -> Option<Vec<Atom<'a>>> {
+    let (module, symbol) = match self.module_info().imports.get(&symbol) {
       Some(ExportedValue::ReExport(id, name, _)) => match self.export_link(*id, *name).binding {
         Binding::Local(module, symbol) => (module, symbol),
-        _ => return Vec::new(),
+        _ => return None,
       },
-      Some(_) => return Vec::new(),
-      None => (importer, symbol),
+      Some(_) => return None,
+      None => (self.current_module, symbol),
     };
     let semantic = &self.modules.modules[module].semantic;
-    let mut strings: FxHashSet<Atom<'a>> = FxHashSet::default();
-    let mut add = |value: Atom<'a>| {
-      strings.insert(value);
+    let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(symbol).kind() else {
+      return None;
     };
-
-    if let AstKind::VariableDeclarator(declarator) = semantic.symbol_declaration(symbol).kind()
-      && let BindingPattern::BindingIdentifier(binding) = &declarator.id
-      && binding.symbol_id() == symbol
-      && let Some(Expression::StringLiteral(literal)) = &declarator.init
-    {
-      add(literal.value);
-    }
+    let BindingPattern::BindingIdentifier(_) = &decl.id else { return None };
+    let Some(Expression::StringLiteral(init)) = &decl.init else { return None };
+    let mut names = vec![init.value];
     for reference in semantic.symbol_references(symbol).filter(|reference| reference.is_write()) {
       if let AstKind::AssignmentExpression(assignment) =
         semantic.nodes().parent_kind(reference.node_id())
         && assignment.operator == AssignmentOperator::Assign
         && let Expression::StringLiteral(literal) = &assignment.right
       {
-        add(literal.value);
+        names.push(literal.value);
+      } else {
+        return None;
       }
     }
-    let mut strings = strings.into_iter().collect::<Vec<_>>();
-    strings.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
-    strings
+    Some(names)
   }
 
   // Resolve names without reading their values. A diamond is unambiguous
