@@ -17,9 +17,12 @@ use crate::{
   ast::{AstKind2, DeclarationKind},
   dep::DepAtom,
   entity::Entity,
+  scope::variable_scope::DerivedConstructor,
   transformer::Transformer,
   utils::{CalleeNode, ClassData},
-  value::{ObjectPrototype, cache::FnCacheTrackingData, call::FnCallInfo},
+  value::{
+    ArgumentsValue, ObjectPrototype, TypeofResult, cache::FnCacheTrackingData, call::FnCallInfo,
+  },
 };
 
 impl<'a> Analyzer<'a> {
@@ -206,7 +209,7 @@ impl<'a> Analyzer<'a> {
   pub fn call_class_constructor(
     &mut self,
     node: &'a Class<'a>,
-    data_cell: &RefCell<ClassData<'a>>,
+    data_cell: &'a RefCell<ClassData<'a>>,
     info: FnCallInfo<'a>,
   ) -> (Entity<'a>, FnCacheTrackingData<'a>) {
     let Ok(data) = data_cell.try_borrow() else {
@@ -223,8 +226,19 @@ impl<'a> Analyzer<'a> {
 
     self.push_call_scope(info, false, false);
     let super_class = data.super_class.unwrap_or(self.factory.undefined);
+    if data.super_class.is_some() {
+      let derived = self.allocator.alloc(DerivedConstructor {
+        scope: self.call_scope().body_variable_scope,
+        cf_depth: self.call_scope().cf_scope_depth,
+        target: info.this,
+        node,
+        data: data_cell,
+      });
+      self.variable_scope_mut().derived = Some(derived);
+    } else {
+      self.variable_scope_mut().this = Some(info.this);
+    }
     let variable_scope = self.variable_scope_mut();
-    variable_scope.this = Some(info.this);
     variable_scope.arguments =
       Some((info.args, factory.vec(/* later filled by formal parameters */)));
     variable_scope.super_class = Some(super_class);
@@ -238,17 +252,10 @@ impl<'a> Analyzer<'a> {
       );
     }
 
-    // 1. Init properties
-    for (key, element) in data.keys.iter().zip(node.body.body.iter()) {
-      if let ClassElement::PropertyDefinition(node) = element
-        && !node.r#static
-      {
-        let value = self.exec_property_definition(node);
-        info.this.set_property(self, self.factory.no_dep, key.unwrap(), value);
-      }
+    if data.super_class.is_none() {
+      self.init_instance_fields(node, &data, info.this);
     }
 
-    // 2. Call constructor
     if let Some(constructor) = data.constructor {
       let function = constructor.value.as_ref();
       let dep = self.factory.dep(AstKind2::Function(function));
@@ -258,16 +265,72 @@ impl<'a> Analyzer<'a> {
       if info.include {
         self.include_return_values();
       }
-      let (ret_val, _) = self.pop_call_scope();
+      let this = self.variable_scope().this;
+      let (mut ret_val, _) = self.pop_call_scope();
+      if data.super_class.is_some() {
+        // A path skipping super() must return an object even for an unused new.
+        if ret_val.test_typeof().intersects(TypeofResult::Object | TypeofResult::Function) {
+          self.add_assoc_dep(AstKind2::Function(function), ret_val.get_shallow_dep(factory));
+        }
+        if let Some(this) = this {
+          ret_val = self.constructor_result(ret_val, this);
+        }
+      }
       let ret_val = self.factory.computed(ret_val, dep);
       (ret_val, FnCacheTrackingData::worst_case())
-    } else if let Some(super_class) = &data.super_class {
+    } else if data.super_class.is_some() {
+      let ret_val = self.call_super_constructor(AstKind2::ClassConstructor(node), info.args);
       self.pop_call_scope();
-      let ret_val = super_class.call(self, self.factory.no_dep, info.this, info.args);
       (ret_val, FnCacheTrackingData::worst_case())
     } else {
       let (_, cache_tracking) = self.pop_call_scope();
       (self.factory.undefined, cache_tracking)
+    }
+  }
+
+  pub fn call_super_constructor(
+    &mut self,
+    dep: AstKind2<'a>,
+    args: ArgumentsValue<'a>,
+  ) -> Entity<'a> {
+    // Arrow functions inherit the enclosing constructor's super binding.
+    let Some(derived) = self.scoping.variable.iter_rev().find_map(|scope| scope.derived) else {
+      return self.factory.unknown;
+    };
+    let scope = derived.scope;
+    let data = derived.data.borrow();
+    let result = data.super_class.unwrap().call(self, dep, derived.target, args);
+    if result.test_typeof().is_empty() {
+      return result;
+    }
+    let this = self.constructor_result(result, derived.target);
+    let binding = &mut self.scoping.variable.get_mut(scope).this;
+    // Different branches can call super() with different receivers.
+    *binding = Some(self.factory.optional_union(this, *binding));
+
+    // A retained constructor needs the path to super(), even if the base is
+    // pure. Dropping extends would move field effects before the body.
+    if let Some(constructor) = data.constructor {
+      let path = self.get_exec_dep(derived.cf_depth + 1).0;
+      self.add_assoc_dep(AstKind2::Function(&constructor.value), self.factory.dep((path, dep)));
+    }
+    let previous = self.replace_variable_scope(Some(scope));
+    self.push_variable_scope();
+    self.variable_scope_mut().this = Some(this);
+    self.init_instance_fields(derived.node, &data, this);
+    self.pop_variable_scope();
+    self.replace_variable_scope(previous);
+    this
+  }
+
+  fn init_instance_fields(&mut self, node: &'a Class<'a>, data: &ClassData<'a>, this: Entity<'a>) {
+    for (key, element) in data.keys.iter().zip(node.body.body.iter()) {
+      if let ClassElement::PropertyDefinition(node) = element
+        && !node.r#static
+      {
+        let value = self.exec_property_definition(node);
+        this.set_property(self, self.factory.no_dep, key.unwrap(), value);
+      }
     }
   }
 }

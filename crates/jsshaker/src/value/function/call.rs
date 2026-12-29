@@ -74,20 +74,7 @@ impl<'a> FunctionValue<'a> {
       _ => unreachable!(),
     };
 
-    let ret_val = if IS_CTOR {
-      let typeof_ret = ret_val.test_typeof();
-      match (
-        typeof_ret.intersects(TypeofResult::Object | TypeofResult::Function),
-        typeof_ret.intersects(TypeofResult::_Primitive),
-      ) {
-        (true, true) => analyzer.factory.union((ret_val, this)),
-        (true, false) => ret_val,
-        (false, true) => this,
-        (false, false) => analyzer.factory.never,
-      }
-    } else {
-      ret_val
-    };
+    let ret_val = if IS_CTOR { analyzer.constructor_result(ret_val, this) } else { ret_val };
 
     if let Some(cache_key) = cache_key {
       let has_global_effects = analyzer.is_included(call_id);
@@ -121,5 +108,22 @@ impl<'a> FunctionValue<'a> {
       analyzer.new_empty_object(ObjectPrototype::Unknown(analyzer.dep(prototype)), None)
     };
     self.call_impl::<true>(analyzer, dep, target.into(), args, include)
+  }
+}
+
+impl<'a> Analyzer<'a> {
+  pub fn constructor_result(&self, result: Entity<'a>, this: Entity<'a>) -> Entity<'a> {
+    let ty = result.test_typeof();
+    let nullish = result.test_nullish();
+    if ty.is_empty() {
+      self.factory.never
+    } else if nullish == Some(true) || !ty.intersects(TypeofResult::Object | TypeofResult::Function)
+    {
+      this
+    } else if nullish.is_none() || ty.intersects(TypeofResult::_Primitive) {
+      self.factory.union((result, this))
+    } else {
+      result
+    }
   }
 }
