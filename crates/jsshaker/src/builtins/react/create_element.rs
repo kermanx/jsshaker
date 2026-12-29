@@ -25,26 +25,6 @@ pub fn create_react_create_element_impl<'a>(factory: &'a Factory<'a>) -> Entity<
     analyzer.init_react_children(props, children);
     let props = Entity::from(props);
 
-    // Special prop: ref
-    let r#ref = props.get_property(analyzer, analyzer.factory.no_dep, builtin_string!("ref"));
-    if r#ref.test_nullish() != Some(true) {
-      // TODO: currently we haven't implemented useRef, so we just consider it as a callback
-      analyzer.exec_included_fn("React_ref", move |analyzer| {
-        r#ref.call(
-          analyzer,
-          analyzer.factory.no_dep,
-          analyzer.factory.unknown,
-          analyzer.factory.unknown_arguments,
-        )
-      });
-    }
-
-    // Special prop: key
-    let key = props.get_property(analyzer, analyzer.factory.no_dep, builtin_string!("key"));
-    if r#ref.test_nullish() != Some(true) {
-      analyzer.include(key);
-    }
-
     let element = analyzer.factory.react_element(tag, analyzer.factory.computed(props, dep));
     analyzer.factory.computed(element, dep)
   })

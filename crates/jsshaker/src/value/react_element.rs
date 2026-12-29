@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
   analyzer::{Analyzer, Factory},
+  builtin_string,
   dep::{CustomDepTrait, Dep, DepVec},
   entity::Entity,
   use_included_flag,
@@ -89,7 +90,15 @@ impl<'a> ValueTrait<'a> for ReactElementValue<'a> {
         Some(group_id),
       );
       copied_props.init_spread(analyzer, analyzer.factory.no_dep, props);
-      tag.jsx(analyzer, copied_props.into())
+      // React consumes the key even when the component reads no props.
+      // Read special props from the copy so getters in the input run only once.
+      let props = Entity::from(&*copied_props);
+      let key = builtin_string!("key");
+      let value = props.get_property(analyzer, analyzer.factory.no_dep, key);
+      let reference = props.get_property(analyzer, analyzer.factory.no_dep, builtin_string!("ref"));
+      analyzer.include((value, reference));
+      copied_props.delete_property(analyzer, analyzer.factory.no_dep, key);
+      tag.jsx(analyzer, props)
     });
   }
 

@@ -51,3 +51,14 @@ export function partial(value) {
     <Second>{ignored}{value}{sideEffect()}</Second>,
   ];
 }
+
+import { jsx as runtime } from "react/jsx-runtime";
+
+export function keyed(id) {
+  const props = {};
+  return [
+    React.createElement(First, { key: id }, "A", "B"),
+    <First key={id}>{"A"}{"B"}</First>,
+    runtime(Second, { ...props, children: ["A", "B"] }, id),
+  ];
+}
