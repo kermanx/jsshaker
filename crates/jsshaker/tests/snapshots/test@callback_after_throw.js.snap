@@ -1,0 +1,27 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/callback_after_throw.js
+---
+let active = null;
+function current() {
+	if (active === null) throw Error();
+	return active;
+}
+function read(x) {
+	active = current();
+	return { current: x };
+}
+function init() {
+	active = {};
+}
+register(read, init);
+let ready = false;
+function load() {
+	if (!ready) {
+		ready = true;
+		throw Error();
+	}
+	return 7;
+}
+expose(load);
