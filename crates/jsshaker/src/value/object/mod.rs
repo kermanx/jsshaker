@@ -189,7 +189,9 @@ impl<'a> ValueTrait<'a> for ObjectValue<'a> {
   }
 
   fn jsx(&'a self, analyzer: &mut Analyzer<'a>, props: Entity<'a>) -> Entity<'a> {
-    escaped::jsx(self, analyzer, props)
+    analyzer
+      .render_context_provider(self.object_id(), props)
+      .unwrap_or_else(|| escaped::jsx(self, analyzer, props))
   }
 
   fn r#await(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) -> Entity<'a> {
@@ -367,6 +369,9 @@ impl<'a> ObjectValue<'a> {
       property.include(analyzer, &mut suspended);
     }
     self.unknown.borrow().include(analyzer, &mut suspended);
+    if let Some(rest) = &self.rest {
+      rest.borrow().include(analyzer, &mut suspended);
+    }
     analyzer.include(suspended);
   }
 

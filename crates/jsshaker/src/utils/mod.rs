@@ -9,7 +9,6 @@ mod found;
 mod get_two_mut;
 pub mod skip_hash_eq;
 pub mod snapshot_vec;
-mod symbol_id;
 pub mod version;
 
 pub use callee_info::*;
