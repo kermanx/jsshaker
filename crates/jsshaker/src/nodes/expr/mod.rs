@@ -39,6 +39,9 @@ use crate::{
 
 impl<'a> Analyzer<'a> {
   pub fn exec_expression_no_fold(&mut self, node: &'a Expression<'a>) -> Entity<'a> {
+    if !self.analysis_step() {
+      return self.factory.unknown;
+    }
     self.push_span(node);
     let value = match node {
       match_member_expression!(Expression) => {

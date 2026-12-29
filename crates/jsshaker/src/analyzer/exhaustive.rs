@@ -50,7 +50,7 @@ impl<'a> Analyzer<'a> {
 
     let cf_scope = self.cf_scope();
     if cf_scope.include_state != IncludeState::IncludedClean && cf_scope.deps.may_not_included() {
-      runner(self);
+      self.with_analysis_frame(|analyzer| runner(analyzer));
     }
   }
 
@@ -94,9 +94,7 @@ impl<'a> Analyzer<'a> {
     );
     let mut round_counter = 0;
     let mut first_ret = None;
-    loop {
-      // println!("_kind: {}", _kind);
-
+    while self.next_analysis_round("Exhaustive analysis", &mut round_counter) {
       self.cf_scope_mut().exited = None;
       #[cfg(feature = "flame")]
       let _scope_guard = flame::start_guard(format!(
@@ -105,13 +103,9 @@ impl<'a> Analyzer<'a> {
         round_counter
       ));
 
-      let ret = runner(self);
+      let ret = self.with_analysis_frame(|analyzer| runner(analyzer));
       first_ret.get_or_insert(ret);
 
-      round_counter += 1;
-      if round_counter > 1000 {
-        unreachable!("Exhaustive loop is too deep");
-      }
       if !self.cf_scope_mut().post_exhaustive_iterate() {
         break;
       }
@@ -120,10 +114,12 @@ impl<'a> Analyzer<'a> {
     let CfScopeKind::Exhaustive(data) = scope.kind else {
       unreachable!();
     };
-    if let Some(register_deps) = data.register_deps {
+    if !self.analysis_aborted()
+      && let Some(register_deps) = data.register_deps
+    {
       self.register_exhaustive_callbacks(drain, runner, register_deps);
     }
-    first_ret.unwrap()
+    first_ret.unwrap_or(self.factory.unknown)
   }
 
   fn register_exhaustive_callbacks(
@@ -159,24 +155,28 @@ impl<'a> Analyzer<'a> {
   pub fn call_exhaustive_callbacks(&mut self) -> bool {
     // Enqueue invalidations raised by a replay for the next round. Draining
     // recursively would put unrelated handlers on one JavaScript call stack.
-    if self.callback_base.is_some() || self.pending_deps.is_empty() {
+    if self.callback_base.is_some() || self.pending_deps.is_empty() || self.analysis_aborted() {
       return false;
     }
     self.callback_base = Some(self.scoping.call.len());
     let old_callsite = self.scoping.current_callsite;
     let old_try_catch_depth = self.scoping.try_catch_depth.take();
-    loop {
+    let mut rounds = 0;
+    while !self.pending_deps.is_empty()
+      && self.next_analysis_round("Callback analysis", &mut rounds)
+    {
       for ExhaustiveCallback { drain, handler } in mem::take(&mut self.pending_deps) {
         self.scoping.current_callsite = AstKind2::ENVIRONMENT;
         self.exec_exhaustively("dep", drain, true, handler.clone());
-      }
-      if self.pending_deps.is_empty() {
-        self.callback_base = None;
-        self.scoping.current_callsite = old_callsite;
-        self.scoping.try_catch_depth = old_try_catch_depth;
-        return true;
+        if self.analysis_aborted() {
+          break;
+        }
       }
     }
+    self.callback_base = None;
+    self.scoping.current_callsite = old_callsite;
+    self.scoping.try_catch_depth = old_try_catch_depth;
+    !self.analysis_aborted()
   }
 
   pub fn has_exhaustive_scope_since(&self, target_depth: usize) -> bool {

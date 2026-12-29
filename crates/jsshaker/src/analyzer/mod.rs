@@ -1,3 +1,4 @@
+mod budget;
 pub mod conditional;
 pub mod exhaustive;
 mod factory;
@@ -57,6 +58,7 @@ pub struct Analyzer<'a> {
   pub callback_base: Option<usize>,
   pub widening_base: usize,
   pub pending_deps: FxHashSet<ExhaustiveCallback<'a>>,
+  pub(crate) budget: budget::AnalysisBudget,
   pub diagnostics: BTreeSet<String>,
   aborted: bool,
   pub fn_stats: Option<RefCell<FnStats>>,
@@ -93,6 +95,7 @@ impl<'a> Analyzer<'a> {
       callback_base: None,
       widening_base: 0,
       pending_deps: Default::default(),
+      budget: Default::default(),
       diagnostics: Default::default(),
       aborted: false,
       fn_stats: config.enable_fn_stats.then(|| RefCell::new(FnStats::new())),
