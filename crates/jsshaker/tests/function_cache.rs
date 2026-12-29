@@ -114,3 +114,15 @@ fn replayed_callees_do_not_escape() {
     )
   );
 }
+
+#[test]
+fn union_arguments_reuse_the_same_call_in_either_order() {
+  assert_snapshot!(cached(
+    "function size(key) { return key.length }
+     console.log(size(a ? 'A' : 'B'), size(b ? 'B' : 'A'), size(c ? 'A' : 'CC'))"
+  ), @r#"hits: 1
+function size(key) {
+	return key.length;
+}
+console.log(1, 1, size(c ? "A" : "CC"));"#);
+}
