@@ -20,3 +20,9 @@ class Pair {
   constructor() { this.a = 3; }
 }
 console.log(JSON.stringify(new Pair()));
+
+const maybe = {};
+if (flag) maybe.a = 1;
+maybe.b = 2;
+maybe.a = 3;
+console.log(Object.keys(maybe));

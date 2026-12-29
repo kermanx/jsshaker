@@ -166,7 +166,6 @@ impl<'a> ObjectProperty<'a> {
     setters: &mut Vec<PendingSetter<'a>>,
     deferred_deps: &mut Vec<Entity<'a>>,
   ) -> bool {
-    let was_definite = self.definite;
     let mangling_dep = key_atom.map(|key_atom| self.make_mangling_dep(key, key_atom));
 
     if non_det || is_private_identifier {
@@ -202,6 +201,17 @@ impl<'a> ObjectProperty<'a> {
     }
 
     if writable {
+      // Any write while the key might be absent could establish its position.
+      // A definite deletion clears all earlier candidates.
+      if !is_private_identifier && !self.definite {
+        self.key = Some(if self.possible_values.is_empty() {
+          key
+        } else {
+          analyzer.factory.computed(key, self.key)
+        });
+        self.mangling = key_atom;
+      }
+
       if !non_det || is_exhaustive {
         // Remove all writable fields
         self
@@ -213,11 +223,6 @@ impl<'a> ObjectProperty<'a> {
         // Keep the deletion dependency. Recreating a field may rely on it
         // to bypass the old setter, even if another write replaces this value.
         self.definite = true;
-
-        if !is_private_identifier && !was_definite {
-          self.key = Some(key);
-          self.mangling = key_atom;
-        }
       }
 
       if is_exhaustive {
