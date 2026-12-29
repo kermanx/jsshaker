@@ -75,9 +75,10 @@ impl<'a> Analyzer<'a> {
     runner: impl Fn(&mut Analyzer<'a>) -> Entity<'a> + 'a,
   ) -> Entity<'a> {
     let runner = Rc::new(move |analyzer: &mut Analyzer<'a>| {
-      analyzer.scoping.current_callsite = AstKind2::ENVIRONMENT;
+      let previous = mem::replace(&mut analyzer.scoping.current_callsite, AstKind2::ENVIRONMENT);
       let ret_val = runner(analyzer);
       analyzer.include(ret_val);
+      analyzer.scoping.current_callsite = previous;
       ret_val
     });
     self.exec_exhaustively(kind, true, true, runner)
