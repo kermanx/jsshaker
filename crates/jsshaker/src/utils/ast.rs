@@ -1,4 +1,7 @@
-use std::fmt::{self, Debug};
+use std::{
+  fmt,
+  hash::{Hash, Hasher},
+};
 
 use oxc::{
   allocator::Vec,
@@ -6,7 +9,10 @@ use oxc::{
   span::{GetSpan, SPAN},
 };
 
-use crate::{analyzer::Analyzer, dep::CustomDepTrait};
+use crate::{
+  analyzer::Analyzer,
+  dep::{CustomDepTrait, DepAtom},
+};
 
 pub type Arguments<'a> = Vec<'a, Argument<'a>>;
 
@@ -14,14 +20,27 @@ macro_rules! ast_kind_2 {
   ($($x:ident($t:ty)),+ $(,)?) => {
     #[allow(dead_code)]
     #[derive(Clone, Copy)]
-    #[repr(u8)]
     pub enum AstKind2<'a> {
       Index(usize),
       $( $x($t), )+
     }
 
-    impl<'a> AstKind2<'a> {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[repr(u8)]
+    pub(crate) enum AstKindTag {
+      Index,
+      $( $x, )+
+    }
+
+    impl AstKind2<'_> {
       pub const ENVIRONMENT: Self = AstKind2::Index(0);
+
+      pub(crate) fn identity(self) -> (AstKindTag, usize) {
+        match self {
+          Self::Index(index) => (AstKindTag::Index, index),
+          $( Self::$x(node) => (AstKindTag::$x, std::ptr::from_ref(node).addr()), )+
+        }
+      }
     }
 
     impl GetSpan for AstKind2<'_> {
@@ -33,19 +52,6 @@ macro_rules! ast_kind_2 {
       }
     }
 
-    impl fmt::Debug for AstKind2<'_> {
-      fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-          AstKind2::Index(index) => write!(f, "Index({})", index),
-          $(AstKind2::$x(node) => {
-            // Example: "IdentifierName(111-222)"
-            let span = node.span();
-            let name = stringify!($x);
-            write!(f, "{}({}-{})", name, span.start, span.end)
-          })+
-        }
-      }
-    }
   };
 }
 
@@ -172,6 +178,26 @@ ast_kind_2! {
   FunctionNoShake(&'a Function<'a>),
   JSXIdentifier(&'a JSXIdentifier<'a>),
   SuperExpr(&'a Expression<'a>),
+}
+
+impl fmt::Debug for AstKind2<'_> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    DepAtom::from(*self).fmt(f)
+  }
+}
+
+impl PartialEq for AstKind2<'_> {
+  fn eq(&self, other: &Self) -> bool {
+    self.identity() == other.identity()
+  }
+}
+
+impl Eq for AstKind2<'_> {}
+
+impl Hash for AstKind2<'_> {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.identity().hash(state);
+  }
 }
 
 impl<'a> CustomDepTrait<'a> for AstKind2<'a> {

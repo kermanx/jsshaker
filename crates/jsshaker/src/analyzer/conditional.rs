@@ -9,7 +9,7 @@ use crate::{
   entity::Entity,
   scope::CfScopeKind,
   transformer::Transformer,
-  utils::ast::AstKind2,
+  utils::ast::{AstKind2, AstKindTag},
 };
 
 #[derive(Debug, Default)]
@@ -156,7 +156,7 @@ impl<'a> Analyzer<'a> {
 
     let data = node_to_data.entry(id).or_insert_with(ConditionalData::default);
 
-    if !self.config.branch_folding && matches!(id.into(), AstKind2::IfStatement(_)) {
+    if !self.config.branch_folding && id.kind() == AstKindTag::IfStatement {
       data.maybe_true |= maybe_true;
       data.maybe_false |= maybe_false;
     }
