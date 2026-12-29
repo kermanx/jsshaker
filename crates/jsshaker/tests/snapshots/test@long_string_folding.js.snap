@@ -1,0 +1,13 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/long_string_folding.js
+---
+function visit(value) {
+	log(value);
+}
+log("quadrantChart", "flowchart-elk");
+visit("quadrantChart");
+visit("flowchart-elk");
+const shared = "three live uses";
+log(shared, shared, shared);

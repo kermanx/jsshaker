@@ -39,7 +39,7 @@ define_box_bump_idx! {
 pub struct ConstantFolder<'a> {
   bump: BoxBump<'a, FoldingDataId, FoldingData<'a>>,
   nodes: FxHashMap<DepAtom, FoldingDataId>,
-  long_strings: FxHashMap<LiteralValue<'a>, Option<FxHashSet<FoldingDataId>>>,
+  long_strings: FxHashMap<LiteralValue<'a>, FxHashSet<FoldingDataId>>,
 }
 
 impl<'a> ConstantFolder<'a> {
@@ -90,6 +90,24 @@ impl<'a> Analyzer<'a> {
     } else {
       self.factory.computed(value, NonFoldableDep { data })
     }
+  }
+
+  /// A site first seen with one string may later produce other values. Count
+  /// only sites still foldable when dependency propagation reaches a fixed point.
+  pub(crate) fn limit_long_string_folding(&mut self) -> bool {
+    let mut excess = Vec::new();
+    for sites in self.folder.long_strings.values_mut() {
+      if sites.len() > 2 {
+        sites.retain(|&id| matches!(self.folder.bump.get(id), FoldingData::Foldable { .. }));
+        if sites.len() > 2 {
+          excess.extend(sites.drain());
+        }
+      }
+    }
+    for &id in &excess {
+      self.mark_non_foldable(id);
+    }
+    !excess.is_empty()
   }
 
   pub fn mark_non_foldable(&mut self, id: FoldingDataId) {
