@@ -92,9 +92,14 @@ impl<'a> Analyzer<'a> {
       })),
       true,
     );
-    let mut round_counter = 0;
     let mut first_ret = None;
-    while self.next_analysis_round("Exhaustive analysis", &mut round_counter) {
+    #[cfg(feature = "flame")]
+    let mut round_counter = 0;
+    while self.analysis_step() {
+      #[cfg(feature = "flame")]
+      {
+        round_counter += 1;
+      }
       self.cf_scope_mut().exited = None;
       #[cfg(feature = "flame")]
       let _scope_guard = flame::start_guard(format!(
@@ -161,10 +166,7 @@ impl<'a> Analyzer<'a> {
     self.callback_base = Some(self.scoping.call.len());
     let old_callsite = self.scoping.current_callsite;
     let old_try_catch_depth = self.scoping.try_catch_depth.take();
-    let mut rounds = 0;
-    while !self.pending_deps.is_empty()
-      && self.next_analysis_round("Callback analysis", &mut rounds)
-    {
+    while !self.pending_deps.is_empty() && self.analysis_step() {
       for ExhaustiveCallback { drain, handler } in mem::take(&mut self.pending_deps) {
         self.scoping.current_callsite = AstKind2::ENVIRONMENT;
         self.exec_exhaustively("dep", drain, true, handler.clone());

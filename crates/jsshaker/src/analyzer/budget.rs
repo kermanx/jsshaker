@@ -3,17 +3,15 @@ use crate::{Analyzer, entity::Entity};
 // The recursion setting controls repeated calls to one function instance. These
 // limits also cover fresh closures, mutually recursive functions and callbacks.
 const MAX_DEPTH: usize = 128;
-const MAX_ROUNDS: usize = 1_000;
 
 pub(crate) struct AnalysisBudget {
-  aborted: bool,
   depth: usize,
   remaining: usize,
 }
 
 impl Default for AnalysisBudget {
   fn default() -> Self {
-    Self { aborted: false, depth: 0, remaining: 250_000 }
+    Self { depth: 0, remaining: 250_000 }
   }
 }
 
@@ -26,17 +24,6 @@ impl AnalysisBudget {
 }
 
 impl<'a> Analyzer<'a> {
-  pub(crate) fn abort_analysis(&mut self, message: impl Into<String>) {
-    if !self.budget.aborted {
-      self.budget.aborted = true;
-      self.diagnostics.insert(message.into());
-    }
-  }
-
-  pub(crate) fn analysis_aborted(&self) -> bool {
-    self.budget.aborted
-  }
-
   pub(crate) fn analysis_step(&mut self) -> bool {
     if self.analysis_aborted() {
       return false;
@@ -66,22 +53,11 @@ impl<'a> Analyzer<'a> {
     self.budget.depth -= 1;
     result
   }
-
-  pub(super) fn next_analysis_round(&mut self, phase: &str, rounds: &mut usize) -> bool {
-    if self.analysis_aborted() {
-      return false;
-    }
-    if *rounds >= MAX_ROUNDS {
-      self.abort_analysis(format!("{phase} did not converge after {MAX_ROUNDS} rounds"));
-      return false;
-    }
-    *rounds += 1;
-    true
-  }
 }
 
 #[cfg(test)]
 mod tests {
+  use insta::assert_snapshot;
   use std::rc::Rc;
 
   use oxc::allocator::Allocator;
@@ -111,7 +87,7 @@ mod tests {
     ] {
       let allocator = Allocator::default();
       let mut analyzer = analyzer(&allocator, source);
-      let module = analyzer.parse_module(SingleFileFs::ENTRY_PATH.into());
+      let module = analyzer.parse_module(SingleFileFs::ENTRY_PATH.into()).unwrap();
       analyzer.exec_module(module);
       analyzer.post_analysis();
 
@@ -133,13 +109,16 @@ mod tests {
     }
     let allocator = Allocator::default();
     let mut analyzer = analyzer(&allocator, "");
+    analyzer.budget.remaining = 3;
     analyzer.scoping.try_catch_depth = Some(1);
     requeue(&mut analyzer);
     analyzer.call_exhaustive_callbacks();
 
-    assert!(analyzer.diagnostics.first().unwrap().contains("Callback analysis did not converge"));
-    assert_eq!(analyzer.scoping.try_catch_depth, Some(1));
-    assert_eq!(analyzer.scoping.cf.current_depth(), 0);
+    assert_snapshot!(
+      format!("{}; try_catch={:?}; cf_depth={}", analyzer.diagnostics.first().unwrap(),
+        analyzer.scoping.try_catch_depth, analyzer.scoping.cf.current_depth()),
+      @"Analysis stopped because the total work limit was exceeded; try_catch=Some(1); cf_depth=0"
+    );
     assert!(!analyzer.call_exhaustive_callbacks());
   }
 
@@ -147,11 +126,15 @@ mod tests {
   fn exhaustive_loop_stops_even_if_always_dirty() {
     let allocator = Allocator::default();
     let mut analyzer = analyzer(&allocator, "");
+    analyzer.budget.remaining = 3;
     analyzer.exec_loop(|analyzer| {
       analyzer.cf_scope_mut().exhaustive_data_mut().unwrap().clean = false;
     });
-    assert!(analyzer.diagnostics.first().unwrap().contains("Exhaustive analysis did not converge"));
-    assert_eq!(analyzer.scoping.cf.current_depth(), 0);
+    assert_snapshot!(
+      format!("{}; cf_depth={}", analyzer.diagnostics.first().unwrap(),
+        analyzer.scoping.cf.current_depth()),
+      @"Analysis stopped because the total work limit was exceeded; cf_depth=0"
+    );
   }
 
   #[test]
@@ -167,11 +150,15 @@ mod tests {
 
     let allocator = Allocator::default();
     let mut analyzer = analyzer(&allocator, "");
-    let module = analyzer.parse_module(SingleFileFs::ENTRY_PATH.into());
+    analyzer.budget.remaining = 8;
+    let module = analyzer.parse_module(SingleFileFs::ENTRY_PATH.into()).unwrap();
     analyzer.exec_module(module);
     analyzer.include(Repeat);
     analyzer.post_analysis();
-    assert!(analyzer.diagnostics.first().unwrap().contains("Post-analysis did not converge"));
+    assert_snapshot!(
+      analyzer.diagnostics.first().unwrap(),
+      @"Analysis stopped because the total work limit was exceeded"
+    );
   }
 
   #[test]

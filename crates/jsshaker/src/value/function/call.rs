@@ -103,6 +103,7 @@ impl<'a> FunctionValue<'a> {
       }
     } else {
       ret_val
+    };
 
     if let Some(cache_key) = cache_key {
       let has_global_effects = analyzer.is_included(call_id);

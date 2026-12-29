@@ -109,8 +109,10 @@ impl<'a> Analyzer<'a> {
   }
 
   pub(crate) fn abort_analysis(&mut self, message: impl Into<String>) {
-    self.aborted = true;
-    self.diagnostics.insert(message.into());
+    if !self.aborted {
+      self.aborted = true;
+      self.diagnostics.insert(message.into());
+    }
   }
 
   pub(crate) fn analysis_aborted(&self) -> bool {
