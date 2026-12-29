@@ -16,6 +16,29 @@ pub struct PendingSetter<'a> {
 }
 
 impl<'a> ObjectValue<'a> {
+  pub(crate) fn may_have_setters(&self) -> bool {
+    let has_setter = |property: &ObjectProperty<'a>| {
+      property
+        .possible_values
+        .iter()
+        .any(|v| matches!(v, ObjectPropertyValue::Property(_, Some(_))))
+    };
+    let mut object = self;
+    loop {
+      if has_setter(&object.unknown.borrow())
+        || object.rest.as_ref().is_some_and(|rest| has_setter(&rest.borrow()))
+        || object.keyed.borrow().values().any(has_setter)
+      {
+        return true;
+      }
+      match object.prototype.get() {
+        ObjectPrototype::Custom(proto) => object = proto,
+        ObjectPrototype::Unknown(_) => return true,
+        _ => return false,
+      }
+    }
+  }
+
   // An assignment rejected by an own or inherited descriptor can throw in
   // strict mode. In sloppy mode it must not create a shadowing data property.
   fn may_reject_write(&self, key: PropertyKeyValue<'a>) -> bool {
