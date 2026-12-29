@@ -103,6 +103,7 @@ pub struct ModuleInfo<'a> {
   pub reexport_unknown: bool,
   pub exports_included: bool,
   async_observable: bool,
+  deferred: bool,
 
   pub import_meta: Entity<'a>,
   pub module_object: Entity<'a>,
@@ -286,6 +287,7 @@ impl<'a> Analyzer<'a> {
       reexport_unknown: false,
       exports_included: false,
       async_observable: false,
+      deferred: false,
       import_meta,
       module_object: self.factory.alloc(ModuleObjectValue::new(module_id)).into(),
       evaluation: Evaluation::Pending,
@@ -307,7 +309,9 @@ impl<'a> Analyzer<'a> {
       if !self.modules.opaque_candidates.is_empty() {
         self.mark_dynamic(id);
       }
-      let module = &self.modules.modules[id];
+      let module = &mut self.modules.modules[id];
+      // Only the initial link pass belongs to the synchronous entry graph.
+      module.deferred = first != 0;
       if has_top_level_await(&module.semantic) {
         suspending.push(id);
       }
