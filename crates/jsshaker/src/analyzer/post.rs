@@ -15,6 +15,12 @@ impl Analyzer<'_> {
         panic!("Possible infinite loop in post analysis");
       }
 
+      // A dynamic import runs after its caller, including when discovered by a callback.
+      // Promise resolution can observe namespace exports (including a callable `then`).
+      for id in std::mem::take(&mut self.modules.dynamic_imports) {
+        self.exec_module(id);
+        self.include_exports(id);
+      }
       let mut dirty = false;
       dirty |= self.call_exhaustive_callbacks();
 
@@ -23,7 +29,7 @@ impl Analyzer<'_> {
         dirty |= self.post_analyze_handle_assoc_deps();
       }
       // dirty |= self.post_analyze_handle_loops();
-      if !dirty {
+      if !dirty && self.modules.dynamic_imports.is_empty() {
         break;
       }
     }

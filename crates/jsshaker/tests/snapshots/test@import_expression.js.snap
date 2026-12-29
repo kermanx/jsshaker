@@ -1,9 +1,10 @@
 ---
-source: src/tests/mod.rs
-expression: tree_shake(input)
-input_file: src/tests/fixtures/import_expression.js
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/import_expression.js
 ---
 export function main() {
-	effect(1), effect(2);
+	import("a");
+	import(effect(1) + "b", { c: effect(2) });
 	effect(import("c", effect(3)));
 }

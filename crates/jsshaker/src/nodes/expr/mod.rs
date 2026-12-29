@@ -174,7 +174,7 @@ impl<'a> Transformer<'a> {
         self.transform_assignment_expression(node, need_val)
       }
       Expression::ChainExpression(node) => self.transform_chain_expression(node, need_val),
-      Expression::ImportExpression(node) => self.transform_import_expression(node, need_val),
+      Expression::ImportExpression(node) => Some(self.transform_import_expression(node)),
       Expression::MetaProperty(node) => self.transform_meta_property(node, need_val),
       Expression::NewExpression(node) => self.transform_new_expression(node, need_val),
       Expression::ClassExpression(node) => {
