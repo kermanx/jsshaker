@@ -206,6 +206,10 @@ impl<'a> ObjectProperty<'a> {
       if !is_private_identifier && !self.definite {
         self.key = Some(if self.possible_values.is_empty() {
           key
+        } else if let Some(dep) = mangling_dep {
+          // A replay can add another candidate for the same slot. Link
+          // their spellings without exposing the old key as a string.
+          analyzer.factory.computed(key, dep)
         } else {
           analyzer.factory.computed(key, self.key)
         });
