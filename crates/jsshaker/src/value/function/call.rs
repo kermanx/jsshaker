@@ -135,7 +135,13 @@ impl<'a> FunctionValue<'a> {
     {
       return false;
     }
-    let key = (self.callee.instance_id, analyzer.scoping.current_callsite.into());
+    // A missing argument remains undefined. A spread can supply more.
+    let key = (
+      self.callee.instance_id,
+      analyzer.scoping.current_callsite.into(),
+      args.elements.len(),
+      args.rest.is_some(),
+    );
     let site = analyzer.scoping.call[root].specializations.entry(key).or_default();
     if site.count < MAX_SPECIALIZATIONS {
       site.count += 1;

@@ -145,20 +145,20 @@ test("a cache hit keeps renamed property keys aligned with the receiver", () => 
 
 test("a branching call graph keeps the ordered effects of fresh arguments", () => {
   const layers = Array.from({ length: 14 }, (_, i) =>
-    `function f${i + 1}(x) { f${i}({path:x.path+"L"}); f${i}({path:x.path+"R"}) }`
+    `function f${i + 1}(x) { f${i}({n:x.n*2}); f${i}({n:x.n*2+1}) }`
   );
   const { output, diagnostics } = single(`
-    function f0(x) { visit(x.path) }
+    function f0(x, cache) { if (cache) unexpected(); visit(x.n) }
     ${layers.join("\n")}
-    f14({path:""});
+    f14({n:0});
   `, { advanced: true, minify: true });
-  const paths = [];
-  runInNewContext(output.code, { visit: path => paths.push(path) });
-  assert.deepEqual([diagnostics, paths.length, paths[0], paths.at(-1)],
-    [[], 16384, "L".repeat(14), "R".repeat(14)]);
+  let visits = 0;
+  runInNewContext(output.code, { visit: n => assert.equal(n, visits++) });
+  assert.deepEqual([diagnostics, visits, output.code.includes("unexpected")], [[], 16384, false]);
 });
 
 test("escaping callbacks cannot reset the recursion limit at every step", () => {
+  // Each escaping closure re-enters the same dispatch and invoke pair.
   const steps = Array.from({ length: 45 }, (_, i) =>
     `function step${i}() { dispatch(() => later(() => step${i + 1}())) }`
   );
@@ -169,7 +169,9 @@ test("escaping callbacks cannot reset the recursion limit at every step", () => 
     function step45() { done() }
     step0();
   `, { advanced: true, minify: true });
-  let calls = 0, finishes = 0;
-  runInNewContext(output.code, { later(fn) { calls++; fn(); }, done() { finishes++; } });
-  assert.deepEqual([diagnostics, calls, finishes], [[], 45, 1]);
+  const pending = [];
+  let finishes = 0;
+  runInNewContext(output.code, { later: fn => pending.push(fn), done: () => finishes++ });
+  for (const fn of pending) fn();
+  assert.deepEqual([diagnostics, pending.length, finishes], [[], 45, 1]);
 });

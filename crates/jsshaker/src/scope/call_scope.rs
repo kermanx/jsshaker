@@ -20,7 +20,8 @@ pub(crate) struct Specializations<'a> {
 }
 
 pub struct CallScope<'a> {
-  pub(crate) specializations: FxHashMap<(CalleeInstanceId, DepAtom), Specializations<'a>>,
+  pub(crate) specializations:
+    FxHashMap<(CalleeInstanceId, DepAtom, usize, bool), Specializations<'a>>,
   pub callsite: AstKind2<'a>,
   pub callee: CalleeInfo<'a>,
   pub old_module: ModuleId,

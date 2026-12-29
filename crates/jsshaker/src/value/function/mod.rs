@@ -284,6 +284,8 @@ impl<'a> FunctionValue<'a> {
       return;
     }
 
+    // An escaped body can be called with any number of arguments.
+    args.rest.get_or_insert(analyzer.factory.unknown);
     let track_deps =
       FnCacheTrackDeps::wrap::<true>(analyzer, DepAtom::placeholder(), &mut this, &mut args);
     self.body_included.set(Some(analyzer.allocator.alloc(track_deps)));
