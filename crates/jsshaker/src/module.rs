@@ -7,7 +7,7 @@ use oxc::{
   allocator::{Allocator, FromIn},
   ast::{
     AstKind,
-    ast::{Program, Statement, VariableDeclarationKind},
+    ast::{Expression, Program, Statement, VariableDeclarationKind},
   },
   parser::{Parser, ParserReturn},
   semantic::{Semantic, SemanticBuilder, SymbolId},
@@ -103,7 +103,7 @@ pub struct ModuleInfo<'a> {
   pub reexport_unknown: bool,
   pub exports_included: bool,
   async_observable: bool,
-  deferred: bool,
+  lazy_root: Option<ModuleId>,
 
   pub import_meta: Entity<'a>,
   pub module_object: Entity<'a>,
@@ -137,6 +137,57 @@ pub struct Modules<'a> {
   pub(crate) dynamic_imports: VecDeque<ModuleId>,
   pub(crate) dynamic_patterns: FxHashSet<DepAtom>,
   pub(crate) opaque_candidates: Vec<String>,
+}
+
+impl Modules<'_> {
+  // A private static dependency initializes with its importer, even inside
+  // a lazy graph. Only cross a new boundary at an independently reachable
+  // module. Keep separate boundaries for cycles and undiscovered imports.
+  pub(crate) fn group_lazy_dependencies(&mut self) {
+    let mut paths = IndexVec::from_vec(vec![(0usize, None); self.modules.len()]);
+    for module in &self.modules {
+      for node in module.semantic.nodes().iter() {
+        if let AstKind::ImportExpression(expr) = node.kind() {
+          let Expression::StringLiteral(name) = &expr.source else { return };
+          if !module.resolved(&name.value).is_some_and(|id| self.modules[id].dynamic) {
+            return;
+          }
+        }
+      }
+      if module.lazy_root.is_some() {
+        for &dep in &module.dependencies {
+          paths[dep].0 += 1;
+        }
+      }
+    }
+
+    let mut ready = self
+      .modules
+      .iter()
+      .filter_map(|m| (m.lazy_root.is_some() && paths[m.id].0 == 0).then_some(m.id))
+      .collect::<Vec<_>>();
+    while let Some(id) = ready.pop() {
+      let module = &mut self.modules[id];
+      let Some(mut root) = module.lazy_root else { continue };
+      if !module.dynamic
+        && let Some(parent) = paths[id].1
+      {
+        root = parent;
+        module.lazy_root = Some(root);
+      }
+      for &dep in &module.dependencies {
+        let (count, source) = &mut paths[dep];
+        *source = Some(match *source {
+          Some(previous) if previous != root => dep,
+          _ => root,
+        });
+        *count -= 1;
+        if *count == 0 {
+          ready.push(dep);
+        }
+      }
+    }
+  }
 }
 
 impl<'a> Analyzer<'a> {
@@ -287,7 +338,7 @@ impl<'a> Analyzer<'a> {
       reexport_unknown: false,
       exports_included: false,
       async_observable: false,
-      deferred: false,
+      lazy_root: None,
       import_meta,
       module_object: self.factory.alloc(ModuleObjectValue::new(module_id)).into(),
       evaluation: Evaluation::Pending,
@@ -311,7 +362,7 @@ impl<'a> Analyzer<'a> {
       }
       let module = &mut self.modules.modules[id];
       // Only the initial link pass belongs to the synchronous entry graph.
-      module.deferred = first != 0;
+      module.lazy_root = (first != 0).then_some(id);
       if has_top_level_await(&module.semantic) {
         suspending.push(id);
       }

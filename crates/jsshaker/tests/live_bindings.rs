@@ -307,8 +307,10 @@ fn lazy_siblings_can_read_before_or_without_the_writer() {
     &[
       (
         "state.mjs",
-        "export let v = 1; export function set(n) { v = n } export default { n: 1 }; export const k = 2",
+        "import { double } from './helper.mjs';
+         export let v = 1; export function set(n) { v = n } export default { n: 1 }; export const k = double(1)",
       ),
+      ("helper.mjs", "export const double = n => n * 2"),
       ("write.mjs", "import box, { set } from './state.mjs'; set(3); box.n = 6"),
       ("read.mjs", "import box, { v, k } from './state.mjs'; log(v, box.n, k + 1)"),
     ],
@@ -323,6 +325,25 @@ fn lazy_siblings_can_read_before_or_without_the_writer() {
     read:
     import box, { v } from "./state.mjs";
     log(v, box.n, 3);
+    "#);
+}
+
+#[test]
+fn lazy_imports_can_reach_already_initialized_static_dependencies() {
+  let result = shake(
+    "export { set } from './state.mjs'; export const load = () => import('./read.mjs')",
+    &[
+      (
+        "state.mjs",
+        "import { initial } from './init.mjs'; export let v = initial; export const set = x => v = x",
+      ),
+      ("init.mjs", "export const initial = 1"),
+      ("read.mjs", "import { v } from './state.mjs'; log(v)"),
+    ],
+  );
+  assert_snapshot!(result.codegen_return["read.mjs"].code, @r#"
+    import { v } from "./state.mjs";
+    log(v);
     "#);
 }
 
