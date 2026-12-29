@@ -49,7 +49,7 @@ pub struct FunctionValue<'a> {
 
 impl<'a> ValueTrait<'a> for FunctionValue<'a> {
   fn include(&'a self, analyzer: &mut Analyzer<'a>) {
-    if self.register_body(analyzer) {
+    if self.register_body(analyzer) || self.reopen_for(analyzer.factory.unknown_arguments) {
       if let Some(queue) = &mut analyzer.deferred_calls {
         queue.push(self);
       } else {
@@ -120,9 +120,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     this: Entity<'a>,
     args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
-    self.track_specialization(analyzer);
-    self.flush_body(analyzer);
-    if let Some(track_deps) = self.body_included.get() {
+    if let Some(track_deps) = self.shared_body(analyzer, args) {
       analyzer.global_effect();
       track_deps.assoc::<false>(analyzer, dep, this, &args);
       return self.widened_return(analyzer);
@@ -146,9 +144,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     dep: Dep<'a>,
     args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
-    self.track_specialization(analyzer);
-    self.flush_body(analyzer);
-    if let Some(track_deps) = self.body_included.get() {
+    if let Some(track_deps) = self.shared_body(analyzer, args) {
       analyzer.global_effect();
       track_deps.assoc::<false>(analyzer, dep, analyzer.factory.unknown, &args);
       return analyzer.factory.unknown;
@@ -323,6 +319,27 @@ impl<'a> FunctionValue<'a> {
     false
   }
 
+  // A recursion cutoff can prove trailing parameters absent. A different
+  // arity, spread or escape upgrades that summary once to the full signature.
+  fn reopen_for(&self, args: ArgumentsValue<'a>) -> bool {
+    if self.body_included.get().is_some_and(|deps| !deps.covers(args)) {
+      self.body_included.set(None);
+      return true;
+    }
+    false
+  }
+
+  fn shared_body(
+    &'a self,
+    analyzer: &mut Analyzer<'a>,
+    args: ArgumentsValue<'a>,
+  ) -> Option<&'a FnCacheTrackDeps<'a>> {
+    self.track_specialization(analyzer);
+    self.reopen_for(args);
+    self.flush_body(analyzer);
+    self.body_included.get()
+  }
+
   // A synchronous sibling call needs the callee's argument dependencies
   // before it can read locals written by a callback passed into that call.
   pub(crate) fn flush_body(&'a self, analyzer: &mut Analyzer<'a>) {
@@ -337,12 +354,11 @@ impl<'a> FunctionValue<'a> {
     mut this: Entity<'a>,
     mut args: ArgumentsValue<'a>,
   ) {
-    if self.body_included.get().is_some() {
+    if self.body_included.get().is_some_and(|deps| deps.covers(args)) {
       return;
     }
 
-    // A shared body must not inherit the number of arguments at the
-    // first call. Give each named parameter a slot and join the tail.
+    // An unrestricted call needs one slot per named parameter and a joined tail.
     let count = match self.callee.node {
       CalleeNode::Function(f) => f.params.items.len(),
       CalleeNode::ArrowFunctionExpression(f) => f.params.items.len(),
@@ -353,9 +369,12 @@ impl<'a> FunctionValue<'a> {
         .map_or(0, |ctor| ctor.value.params.items.len()),
       _ => 0,
     };
-    let (fixed, tail) = args.split_at(analyzer, count);
-    args.elements = oxc::allocator::Vec::from_iter_in(fixed, analyzer.allocator).into_bump_slice();
-    args.rest = Some(analyzer.factory.computed_unknown(tail));
+    if args.rest.is_some() || args.elements.len() >= count {
+      let (fixed, tail) = args.split_at(analyzer, count);
+      args.elements =
+        oxc::allocator::Vec::from_iter_in(fixed, analyzer.allocator).into_bump_slice();
+      args.rest = Some(analyzer.factory.computed_unknown(tail));
+    }
     let track_deps =
       FnCacheTrackDeps::wrap::<true>(analyzer, DepAtom::placeholder(), &mut this, &mut args);
     self.body_included.set(Some(analyzer.allocator.alloc(track_deps)));

@@ -1,0 +1,15 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/recursive_missing_arguments.js
+---
+function pump(n) {
+	if (n) pump(n - 1);
+}
+pump(3);
+function visit(n, callback) {
+	if (n) visit(n - 1);
+	else if (callback) callback();
+}
+visit(3);
+queue(visit);
