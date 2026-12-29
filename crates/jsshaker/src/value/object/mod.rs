@@ -91,7 +91,7 @@ impl<'a> ValueTrait<'a> for ObjectValue<'a> {
     self.unknown.replace_with(|_| ObjectProperty::new_in(analyzer.allocator));
 
     let target_depth = analyzer.find_first_different_cf_scope(self.cf_scope.0);
-    analyzer.track_write(target_depth, ReadWriteTarget::ObjectAll(self.object_id()), None);
+    analyzer.track_write(target_depth, ReadWriteTarget::ObjectAll(self.object_id()));
     analyzer.request_exhaustive_callbacks(ReadWriteTarget::ObjectAll(self.object_id()));
   }
 
@@ -108,7 +108,7 @@ impl<'a> ValueTrait<'a> for ObjectValue<'a> {
     self.add_extra_dep(analyzer.dep(dep));
 
     let should_include =
-      analyzer.track_write(target_depth, ReadWriteTarget::ObjectAll(self.object_id()), None);
+      analyzer.track_write(target_depth, ReadWriteTarget::ObjectAll(self.object_id()));
     analyzer.request_exhaustive_callbacks(ReadWriteTarget::ObjectAll(self.object_id()));
     if should_include.is_some() {
       self.include(analyzer);
@@ -304,10 +304,9 @@ impl<'a> ValueTrait<'a> for ObjectValue<'a> {
 
     let keyed = self.keyed.borrow();
     if let Some(property) = keyed.get(&key)
-      && property.definite
       && !property.possible_values.is_empty()
     {
-      return Some(true);
+      return property.definite.then_some(true);
     }
 
     let unknown = self.unknown.borrow();

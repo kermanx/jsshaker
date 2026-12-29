@@ -1,4 +1,4 @@
-use oxc::allocator;
+use oxc::{allocator, semantic::SymbolId};
 
 use crate::{
   entity::Entity,
@@ -27,10 +27,14 @@ pub enum Cacheable<'a> {
 }
 
 impl<'a> Cacheable<'a> {
-  pub fn is_copyable(&self) -> bool {
+  /// References allocated before the call can be shared across hits. New symbols
+  /// and closures (including those created in nested calls) have fresh identities.
+  pub fn is_copyable(&self, first_function: CalleeInstanceId, first_symbol: SymbolId) -> bool {
     match self {
       Self::Array(_) | Self::Object(_) => false,
-      Self::Union(u) => u.iter().all(|(c, _)| c.is_copyable()),
+      Self::Function(id) => *id < first_function,
+      Self::Literal(LiteralValue::Symbol(id)) => *id < first_symbol,
+      Self::Union(u) => u.iter().all(|(c, _)| c.is_copyable(first_function, first_symbol)),
       _ => true,
     }
   }

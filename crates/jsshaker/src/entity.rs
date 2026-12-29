@@ -184,9 +184,10 @@ impl<'a> Entity<'a> {
   /// Returns vec![(definite, key)]
   pub fn get_keys(
     &self,
-    analyzer: &Analyzer<'a>,
+    analyzer: &mut Analyzer<'a>,
     check_proto: bool,
   ) -> Option<Vec<(bool, Entity<'a>)>> {
+    self.value.track_shape_read(analyzer, None);
     self.value.get_keys(analyzer, check_proto)
   }
   pub fn get_constructor_prototype(
@@ -210,9 +211,11 @@ impl<'a> Entity<'a> {
   }
   pub fn test_has_own(
     &self,
+    analyzer: &mut Analyzer<'a>,
     key: crate::value::PropertyKeyValue<'a>,
     check_proto: bool,
   ) -> Option<bool> {
+    self.value.track_shape_read(analyzer, Some(key));
     self.value.test_has_own(key, check_proto)
   }
   pub fn test_is_undefined(&self) -> Option<bool> {

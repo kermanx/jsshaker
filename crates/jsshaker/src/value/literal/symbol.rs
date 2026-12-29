@@ -15,6 +15,10 @@ impl<'a> SymbolRegistry<'a> {
     Self { counter: Cell::new(128), global_symbols: RefCell::new(FxHashMap::default()) }
   }
 
+  pub fn next_symbol_id(&self) -> SymbolId {
+    SymbolId::from_usize(self.counter.get())
+  }
+
   pub fn alloc_symbol_id(&self) -> SymbolId {
     let id = self.counter.get();
     self.counter.set(id + 1);

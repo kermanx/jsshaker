@@ -290,6 +290,12 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
     Some(result)
   }
 
+  fn track_shape_read(&'a self, analyzer: &mut Analyzer<'a>, key: Option<PropertyKeyValue<'a>>) {
+    for entity in self.values.iter() {
+      entity.value.track_shape_read(analyzer, key);
+    }
+  }
+
   fn get_keys(
     &'a self,
     analyzer: &Analyzer<'a>,
@@ -297,7 +303,7 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
   ) -> Option<Vec<(bool, Entity<'a>)>> {
     let mut result = Vec::new();
     for entity in self.values.iter() {
-      let keys = entity.get_keys(analyzer, check_proto)?;
+      let keys = entity.value.get_keys(analyzer, check_proto)?;
       result.extend(keys.into_iter().map(|(_, key)| (false, key)));
     }
     Some(result)
@@ -348,9 +354,9 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
 
   fn test_has_own(&self, key: PropertyKeyValue<'a>, check_proto: bool) -> Option<bool> {
     let mut iter = self.values.iter();
-    let result = iter.next().unwrap().test_has_own(key, check_proto)?;
+    let result = iter.next().unwrap().value.test_has_own(key, check_proto)?;
     for entity in iter {
-      if entity.test_has_own(key, check_proto)? != result {
+      if entity.value.test_has_own(key, check_proto)? != result {
         return None;
       }
     }

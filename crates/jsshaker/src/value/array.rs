@@ -48,7 +48,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     self.rest.borrow().include(analyzer);
 
     let target_depth = analyzer.find_first_different_cf_scope(self.cf_scope.0);
-    analyzer.track_write(target_depth, ReadWriteTarget::Array(self.array_id()), None);
+    analyzer.track_write(target_depth, ReadWriteTarget::Array(self.array_id()));
     analyzer.request_exhaustive_callbacks(ReadWriteTarget::Array(self.array_id()));
   }
 
@@ -398,6 +398,12 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     Some(false)
   }
 
+  fn track_shape_read(&'a self, analyzer: &mut Analyzer<'a>, _key: Option<PropertyKeyValue<'a>>) {
+    if !self.included.get() {
+      analyzer.track_read(self.cf_scope.0, ReadWriteTarget::Array(self.array_id()), None);
+    }
+  }
+
   fn test_has_own(&self, key: PropertyKeyValue<'a>, check_proto: bool) -> Option<bool> {
     if self.included.get() || !self.version.trackable() {
       return None;
@@ -468,7 +474,7 @@ impl<'a> ArrayValue<'a> {
       }
     }
 
-    analyzer.track_write(target_depth, ReadWriteTarget::Array(self.array_id()), None);
+    analyzer.track_write(target_depth, ReadWriteTarget::Array(self.array_id()));
     analyzer.request_exhaustive_callbacks(ReadWriteTarget::Array(self.array_id()));
 
     (is_exhaustive, non_det, exec_deps)

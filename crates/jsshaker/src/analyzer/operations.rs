@@ -299,7 +299,7 @@ impl<'a> Analyzer<'a> {
   }
 
   pub fn op_binary(
-    &self,
+    &mut self,
     operator: BinaryOperator,
     lhs: Entity<'a>,
     rhs: Entity<'a>,
@@ -394,7 +394,7 @@ impl<'a> Analyzer<'a> {
         let lhs = lhs.coerce_property_key(self);
         let result = lhs.get_literal(self).and_then(|lkey| {
           let (pkey, _) = lkey.into();
-          rhs.test_has_own(pkey, true)
+          rhs.test_has_own(self, pkey, true)
         });
         self.factory.computed(self.factory.boolean_maybe_unknown(result), (lhs, rhs))
       }

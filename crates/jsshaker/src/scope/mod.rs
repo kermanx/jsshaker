@@ -91,7 +91,7 @@ impl<'a> Analyzer<'a> {
     let old_variable_scope = self.replace_variable_scope(info.func.lexical_scope);
     let body_variable_scope = self.push_variable_scope();
     let cf_scope_depth = self.push_cf_scope_with_deps(
-      CfScopeKind::Function(Box::new(FnCacheTrackingData::new_in(self.allocator, info))),
+      CfScopeKind::Function(Box::new(FnCacheTrackingData::new(self, info))),
       self.factory.vec1(info.call_dep),
       false,
     );

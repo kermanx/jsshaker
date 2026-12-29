@@ -124,12 +124,20 @@ impl<'a> ValueTrait<'a> for LogicalResultValue<'a> {
     self.value.coerce_jsx_child(analyzer)
   }
 
+  fn track_shape_read(
+    &'a self,
+    analyzer: &mut Analyzer<'a>,
+    key: Option<crate::value::PropertyKeyValue<'a>>,
+  ) {
+    self.value.value.track_shape_read(analyzer, key);
+  }
+
   fn get_keys(
     &'a self,
     analyzer: &Analyzer<'a>,
     check_proto: bool,
   ) -> Option<Vec<(bool, Entity<'a>)>> {
-    self.value.get_keys(analyzer, check_proto)
+    self.value.value.get_keys(analyzer, check_proto)
   }
 
   fn get_constructor_prototype(
@@ -175,7 +183,7 @@ impl<'a> ValueTrait<'a> for LogicalResultValue<'a> {
     key: crate::value::PropertyKeyValue<'a>,
     check_proto: bool,
   ) -> Option<bool> {
-    self.value.test_has_own(key, check_proto)
+    self.value.value.test_has_own(key, check_proto)
   }
 
   fn as_cacheable(&self, factory: &Factory<'a>) -> Option<Cacheable<'a>> {

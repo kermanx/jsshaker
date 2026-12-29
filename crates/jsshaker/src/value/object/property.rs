@@ -57,7 +57,8 @@ impl<'a> ObjectProperty<'a> {
     for possible_value in &self.possible_values {
       match possible_value {
         ObjectPropertyValue::Consumed(_, _) => return false,
-        ObjectPropertyValue::Field(_, false) => return true,
+        // Deleting an accessor changes the result even if the getter was pure.
+        ObjectPropertyValue::Field(_, false) | ObjectPropertyValue::Property(..) => return true,
         _ => {}
       }
     }
@@ -174,7 +175,9 @@ impl<'a> ObjectProperty<'a> {
       value = analyzer.factory.computed(value, MangleConstraint::Eq(prev_atom, key_atom));
     }
 
-    let mut writable = false;
+    // A missing own property can become a data field, including after
+    // deleting an accessor or conditionally deleting a property.
+    let mut writable = !self.definite;
     let mut was_included = None;
     let mut field_values = vec![value];
 
@@ -206,9 +209,9 @@ impl<'a> ObjectProperty<'a> {
       }
 
       if !non_det {
-        // This property must exist now
+        // Keep the deletion dependency. Recreating a field may rely on it
+        // to bypass the old setter, even if another write replaces this value.
         self.definite = true;
-        self.non_existent.force_clear();
 
         if !is_private_identifier {
           self.key = Some(key);

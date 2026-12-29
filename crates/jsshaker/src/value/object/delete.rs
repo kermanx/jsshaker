@@ -1,6 +1,6 @@
 use super::ObjectValue;
 use crate::{
-  analyzer::Analyzer,
+  analyzer::{Analyzer, rw_tracking::ReadWriteTarget},
   dep::{CustomDepTrait, Dep, DepCollector},
   entity::Entity,
   mangling::{MangleConstraint, ManglingDep},
@@ -13,7 +13,7 @@ impl<'a> ObjectValue<'a> {
       return escaped::delete_property(analyzer, dep, key);
     }
 
-    let (_target_depth, is_exhaustive, non_det, deps) = self.prepare_mutation(analyzer, dep);
+    let (target_depth, is_exhaustive, non_det, deps) = self.prepare_mutation(analyzer, dep);
 
     if is_exhaustive {
       self.include(analyzer);
@@ -36,6 +36,9 @@ impl<'a> ObjectValue<'a> {
       let mut keyed = self.keyed.borrow_mut();
       for &key_literal in &key_literals {
         let (key_str, key_atom) = key_literal.into();
+        let target = ReadWriteTarget::ObjectField(self.object_id(), key_str);
+        analyzer.track_write(target_depth, target);
+        analyzer.request_exhaustive_callbacks(target);
         if let Some(property) = keyed.get_mut(&key_str) {
           property.delete(
             non_det,
@@ -73,6 +76,9 @@ impl<'a> ObjectValue<'a> {
         }
       }
     } else {
+      let target = ReadWriteTarget::ObjectAll(self.object_id());
+      analyzer.track_write(target_depth, target);
+      analyzer.request_exhaustive_callbacks(target);
       self.disable_mangling(analyzer);
 
       let deps = analyzer.dep((deps, key));

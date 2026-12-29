@@ -24,7 +24,7 @@ use std::{cmp::Ordering, fmt::Debug};
 pub use typeof_result::TypeofResult;
 
 use crate::{
-  analyzer::{Analyzer, Factory},
+  analyzer::{Analyzer, Factory, rw_tracking::ReadWriteTarget},
   dep::{CustomDepTrait, Dep},
   entity::Entity,
   value::{array::ArrayId, literal::PossibleLiterals},
@@ -134,6 +134,21 @@ pub trait ValueTrait<'a>: Debug {
   fn get_literal(&'a self, _analyzer: &Analyzer<'a>) -> Option<LiteralValue<'a>> {
     None
   }
+  /// Existence and enumeration depend on properties without evaluating getters.
+  fn track_shape_read(&'a self, analyzer: &mut Analyzer<'a>, key: Option<PropertyKeyValue<'a>>) {
+    if let Some(object) = self.as_object()
+      && !object.immutable
+      && !object.included.get()
+    {
+      let id = object.object_id();
+      let target = match key {
+        Some(key) => ReadWriteTarget::ObjectField(id, key),
+        None => ReadWriteTarget::ObjectAll(id),
+      };
+      analyzer.track_read(object.cf_scope.0, target, None);
+    }
+  }
+
   /// Returns vec![(definite, key)]
   fn get_keys(
     &'a self,
