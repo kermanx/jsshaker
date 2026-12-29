@@ -1,0 +1,30 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/union_accessors.js
+---
+function read(x) {
+	return x + 1;
+}
+function write(x) {
+	return x * 2;
+}
+const external = {
+	get value() {
+		expose(read);
+	},
+	set value(__unused_82B4) {
+		expose(write);
+	}
+};
+const local = {
+	get value() {
+		return read(1);
+	},
+	set value(__unused_405C) {
+		log(write(3));
+	}
+};
+const target = flag ? local : external;
+log(target.value);
+target.value = 3;
