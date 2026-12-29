@@ -21,6 +21,10 @@ impl<'a> Analyzer<'a> {
       match element {
         ArrayExpressionElement::SpreadElement(node) => {
           let (els, r, d) = self.exec_spread_element(node);
+          // Unlike literal elements, a removed spread leaves no holes.
+          if !els.is_empty() || r.is_some() {
+            array.deps.borrow_mut().push(d);
+          }
           for el in els {
             push_element(self.factory.computed(el, d));
           }

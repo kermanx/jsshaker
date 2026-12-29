@@ -1,0 +1,16 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/rest_length.js
+---
+function draw(image, ...rect) {
+	if (rect.length <= 4) damage(9, 10, 40, 30);
+	else damage(5, 6, 3, 4);
+}
+draw(0, 0, 10);
+draw(frame, 0, 0, 0, 0, 0, 0, 0, 8);
+function copied(...items) {
+	log([...items].length);
+}
+copied(...[,], ...[,], 3);
+copied(4);
