@@ -192,6 +192,17 @@ impl<'a> Analyzer<'a> {
     let first = self.modules.modules.len();
     let Some(id) = self.resolve_import(self.current_module, name) else { return };
     self.link_modules(first);
+    self.mark_dynamic(id);
+  }
+
+  pub(crate) fn queue_dynamic_import_path(&mut self, path: String) {
+    let first = self.modules.modules.len();
+    let Some(id) = self.load_module(path) else { return };
+    self.link_modules(first);
+    self.mark_dynamic(id);
+  }
+
+  fn mark_dynamic(&mut self, id: ModuleId) {
     let module = &mut self.modules.modules[id];
     if !module.dynamic {
       module.dynamic = true;
@@ -409,5 +420,30 @@ mod tests {
       graph.modules.len(), graph.modules[entry].resolutions.len(),
       graph.modules[entry].dependencies.len(), graph.dynamic_imports.len()
     ), @"modules=2, specifiers=2, dependencies=1, queued=1");
+  }
+
+  #[test]
+  fn unknown_template_import_resolves_only_matching_virtual_modules() {
+    let files = MultiModuleFs(
+      [
+        ("entry.mjs".into(), "import(`./locale/${name}.mjs`)".into()),
+        ("locale/en.mjs".into(), "console.log('en')".into()),
+        ("locale/fr.mjs".into(), "console.log('fr')".into()),
+        ("locale/readme.txt".into(), "not javascript".into()),
+        ("locale-extra/unused.mjs".into(), "console.log('unrelated')".into()),
+      ]
+      .into(),
+    );
+    let allocator = Allocator::default();
+    let config = TreeShakeConfig::recommended();
+    let mut analyzer = Analyzer::new_in(Box::new(files), &config, &allocator);
+    let entry = analyzer.parse_module("entry.mjs".into()).unwrap();
+    analyzer.exec_module(entry);
+    assert_eq!(analyzer.modules.modules.len(), 3);
+    assert_eq!(analyzer.modules.dynamic_imports.len(), 2);
+    assert_eq!(
+      analyzer.modules.modules.iter().map(|module| module.path.as_str()).collect::<Vec<_>>(),
+      ["entry.mjs", "locale/en.mjs", "locale/fr.mjs"]
+    );
   }
 }

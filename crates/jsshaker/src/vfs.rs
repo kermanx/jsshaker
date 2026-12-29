@@ -11,6 +11,17 @@ pub trait Vfs {
 
   /// Reads a module from a path returned by this filesystem or provided as the entry point.
   fn read_file(&self, path: &str) -> io::Result<String>;
+
+  /// Optionally resolves a relative template with one unknown middle section.
+  /// Implementations without a finite module index leave this unsupported.
+  fn match_module_template(
+    &self,
+    _importer: &str,
+    _prefix: &str,
+    _suffix: &str,
+  ) -> Option<Vec<String>> {
+    None
+  }
 }
 
 pub struct StdFs;
@@ -130,6 +141,41 @@ impl Vfs for MultiModuleFs {
     self.source(path).cloned().ok_or_else(|| {
       io::Error::new(ErrorKind::NotFound, format!("Module path {path:?} was not found"))
     })
+  }
+
+  fn match_module_template(
+    &self,
+    importer: &str,
+    prefix: &str,
+    suffix: &str,
+  ) -> Option<Vec<String>> {
+    if !is_relative_specifier(prefix) {
+      return None;
+    }
+    let base = normalize_path::normalize(&relative_path(importer, prefix));
+    let mut base = path_as_str(&base).ok()?.to_owned();
+    if prefix.ends_with(std::path::MAIN_SEPARATOR)
+      || prefix.ends_with('/')
+      || prefix.ends_with('\\')
+    {
+      base.push(std::path::MAIN_SEPARATOR);
+    }
+    let mut paths: Vec<_> = self
+      .0
+      .keys()
+      .filter(|path| {
+        let path = path.replace('\\', "/");
+        path.starts_with(&base.replace('\\', "/"))
+          && path.ends_with(suffix)
+          && matches!(
+            Path::new(&path).extension().and_then(|ext| ext.to_str()),
+            Some("js" | "mjs" | "cjs")
+          )
+      })
+      .cloned()
+      .collect();
+    paths.sort();
+    Some(paths)
   }
 }
 

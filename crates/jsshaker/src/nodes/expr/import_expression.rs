@@ -11,10 +11,33 @@ impl<'a> Analyzer<'a> {
     // Loading and evaluating a module is observable even if its promise is dropped.
     self.global_effect();
     self.include((specifier, options));
-    if let Some(sources) = specifier.get_literals(self) {
+    let has_literal_candidates = if let Some(sources) = specifier.get_literals(self) {
       for source in &sources {
         if let LiteralValue::String(name, _) = source {
           self.queue_dynamic_import(**name);
+        }
+      }
+      true
+    } else {
+      false
+    };
+    // When a template has an unknown interpolation, a finite VFS can still
+    // resolve the candidates matching its fixed prefix and suffix. Keep the
+    // original expression in output; this only extends the analysis graph.
+    if !has_literal_candidates
+      && let Expression::TemplateLiteral(template) = &node.source
+      && template.expressions.len() == 1
+      && template.quasis.len() == 2
+      && !template.quasis[0].lone_surrogates
+      && !template.quasis[1].lone_surrogates
+    {
+      let prefix = template.quasis[0].value.cooked.unwrap();
+      let suffix = template.quasis[1].value.cooked.unwrap();
+      if let Some(paths) =
+        self.vfs.match_module_template(&self.module_info().path, prefix.as_str(), suffix.as_str())
+      {
+        for path in paths {
+          self.queue_dynamic_import_path(path);
         }
       }
     }
