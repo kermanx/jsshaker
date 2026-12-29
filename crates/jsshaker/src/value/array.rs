@@ -405,6 +405,10 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     Some(false)
   }
 
+  fn may_call_proxy_trap(&'a self, check_proto: bool) -> bool {
+    check_proto && !self.version.trackable()
+  }
+
   fn track_shape_read(&'a self, analyzer: &mut Analyzer<'a>, _key: Option<PropertyKeyValue<'a>>) {
     if !self.included.get() {
       analyzer.track_read(self.cf_scope.0, ReadWriteTarget::Array(self.id), None);

@@ -124,6 +124,10 @@ impl<'a> ValueTrait<'a> for LogicalResultValue<'a> {
     self.value.coerce_jsx_child(analyzer)
   }
 
+  fn may_call_proxy_trap(&'a self, check_proto: bool) -> bool {
+    self.value.value.may_call_proxy_trap(check_proto)
+  }
+
   fn track_shape_read(
     &'a self,
     analyzer: &mut Analyzer<'a>,

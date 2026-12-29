@@ -141,6 +141,14 @@ pub trait ValueTrait<'a>: Debug {
   fn get_literal(&'a self, _analyzer: &Analyzer<'a>) -> Option<LiteralValue<'a>> {
     None
   }
+  fn may_call_proxy_trap(&'a self, check_proto: bool) -> bool {
+    self.test_typeof() == TypeofResult::_Unknown
+      || (check_proto
+        && self.as_object().is_some_and(|obj| {
+          matches!(obj.prototype.get(), ObjectPrototype::Custom(_) | ObjectPrototype::Unknown(_))
+        }))
+  }
+
   /// Existence and enumeration depend on properties without evaluating getters.
   fn track_shape_read(&'a self, analyzer: &mut Analyzer<'a>, key: Option<PropertyKeyValue<'a>>) {
     if let Some(object) = self.as_object()

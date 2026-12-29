@@ -291,6 +291,10 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
     Some(result)
   }
 
+  fn may_call_proxy_trap(&'a self, check_proto: bool) -> bool {
+    self.values.iter().any(|v| v.value.may_call_proxy_trap(check_proto))
+  }
+
   fn track_shape_read(&'a self, analyzer: &mut Analyzer<'a>, key: Option<PropertyKeyValue<'a>>) {
     for entity in self.values.iter() {
       entity.value.track_shape_read(analyzer, key);
