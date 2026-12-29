@@ -30,8 +30,7 @@ impl Analyzer<'_> {
         dirty |= self.post_analyze_handle_conditional();
         dirty |= self.post_analyze_handle_assoc_deps();
       }
-      // dirty |= self.post_analyze_handle_loops();
-      if !dirty && self.modules.dynamic_imports.is_empty() {
+      if !dirty && self.modules.dynamic_imports.is_empty() && !self.limit_long_string_folding() {
         break;
       }
     }

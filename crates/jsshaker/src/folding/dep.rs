@@ -1,5 +1,3 @@
-use rustc_hash::FxHashSet;
-
 use super::FoldingData;
 use crate::{
   analyzer::Analyzer,
@@ -21,32 +19,14 @@ pub struct FoldableDep<'a> {
 impl<'a> CustomDepTrait<'a> for FoldableDep<'a> {
   fn include(&self, analyzer: &mut Analyzer<'a>) {
     let data = analyzer.folder.bump.get_mut(self.data);
+    if let LiteralValue::String(text, _) = self.literal
+      && text.len() > analyzer.config.max_folding_string_length
+      && !matches!(data, FoldingData::NonFoldable)
+    {
+      analyzer.folder.long_strings.entry(self.literal).or_default().insert(self.data);
+    }
     match data {
       FoldingData::Initial => {
-        if matches!(self.literal, LiteralValue::String(s,_) if s.len() > analyzer.config.max_folding_string_length)
-        {
-          let same_folding = analyzer
-            .folder
-            .long_strings
-            .entry(self.literal)
-            .or_insert_with(|| Some(FxHashSet::default()));
-          if let Some(set) = same_folding {
-            if set.len() > 1 {
-              for data_id in same_folding.take().unwrap() {
-                analyzer.mark_non_foldable(data_id);
-              }
-              analyzer.mark_non_foldable(self.data);
-              self.value.include_mangable(analyzer);
-              return;
-            }
-            set.insert(self.data);
-          } else {
-            analyzer.mark_non_foldable(self.data);
-            self.value.include_mangable(analyzer);
-            return;
-          }
-        }
-
         *data = FoldingData::Foldable {
           literal: self.literal,
           used_values: analyzer.factory.vec1(self.value),
