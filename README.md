@@ -189,7 +189,7 @@ export function Main() {
 
 ### React.js
 
-> We also have special handling for some React.js APIs. For example, React Context, `memo`, `forwardRef`, `useMemo`, etc.
+> We also have special handling for some React.js APIs. These include React Context, `createElement`, and `forwardRef`.
 
 <table><tbody><tr><td width="500px"> Input </td><td width="500px"> Output </td></tr><tr>
 <td valign="top">

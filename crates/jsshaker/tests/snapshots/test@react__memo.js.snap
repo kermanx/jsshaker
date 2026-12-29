@@ -1,0 +1,18 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/react/memo.js
+---
+// @react-jsx
+import { memo, useMemo } from "react";
+function Row({ a: active }) {
+	const initial = useMemo(() => active, []);
+	return initial ? "on" : "off";
+}
+export function List() {
+	return [<Row a={true} />, <Row a={false} />];
+}
+const Badge = memo(({ text }) => text, (a, b) => a.id === b.id);
+export function Panel({ id, text }) {
+	return [typeof Badge, <Badge id={id} text={text} />];
+}
