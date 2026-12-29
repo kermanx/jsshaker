@@ -1,0 +1,8 @@
+---
+source: crates/jsshaker/tests/function_cache.rs
+expression: "cached(\"const o={x:1}; if(flag) delete o.x; if(Object.hasOwn(o,'x')) log(o.x)\")"
+---
+hits: 0
+const o = { x: 1 };
+if (flag) delete o.x;
+if (Object.hasOwn(o, "x")) log(o.x);

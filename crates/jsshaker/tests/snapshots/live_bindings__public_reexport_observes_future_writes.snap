@@ -1,0 +1,10 @@
+---
+source: crates/jsshaker/tests/live_bindings.rs
+expression: "result.codegen_return[\"dep.mjs\"].code"
+---
+export var win, doc;
+export function init() {
+	if (win !== void 0) return;
+	win = window;
+	doc = document;
+}

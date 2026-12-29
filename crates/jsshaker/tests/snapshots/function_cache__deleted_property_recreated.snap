@@ -1,0 +1,16 @@
+---
+source: crates/jsshaker/tests/function_cache.rs
+expression: "format!(\"hits: {hits}\\n{code}\")"
+---
+hits: 0
+const o = {
+	x: 1,
+	y: 2
+};
+function keys() {
+	return Object.keys(o).join();
+}
+const before = keys();
+delete o.x;
+o.x = 3;
+if (before !== keys()) log();
