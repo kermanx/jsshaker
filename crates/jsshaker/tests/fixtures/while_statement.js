@@ -1,4 +1,8 @@
 export function main() {
+  const items = [1, 0];
+  while ((items.shift(), false)) {}
+  if (items.length === 1) effect();
+
   while(false) {
     0
   }

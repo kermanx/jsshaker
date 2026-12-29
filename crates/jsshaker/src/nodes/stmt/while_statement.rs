@@ -23,7 +23,6 @@ impl<'a> Analyzer<'a> {
       analyzer.push_cf_scope(CfScopeKind::LoopContinue, true);
 
       analyzer.exec_statement(&node.body);
-      analyzer.exec_expression(&node.test).include(analyzer);
 
       analyzer.pop_cf_scope();
 
@@ -42,20 +41,13 @@ impl<'a> Analyzer<'a> {
 impl<'a> Transformer<'a> {
   pub fn transform_while_statement(&self, node: &'a WhileStatement<'a>) -> Option<Statement<'a>> {
     let WhileStatement { span, test, body } = node;
-    let body_span = body.span();
-
-    let need_loop = self.is_included(AstKind2::WhileStatement(node));
-    let test = self.transform_expression(test, need_loop);
-    let body = if need_loop { self.transform_statement(body) } else { None };
-
-    match (test, body) {
-      (Some(test), body) => Some(self.ast.statement_while(
-        *span,
-        test,
-        body.unwrap_or_else(|| self.ast.statement_empty(body_span)),
-      )),
-      (None, Some(_)) => unreachable!(),
-      (None, None) => None,
+    if self.is_included(AstKind2::WhileStatement(node)) {
+      let test = self.transform_expression(test, true).unwrap();
+      let body =
+        self.transform_statement(body).unwrap_or_else(|| self.ast.statement_empty(body.span()));
+      Some(self.ast.statement_while(*span, test, body))
+    } else {
+      self.transform_expression(test, false).map(|test| self.ast.statement_expression(*span, test))
     }
   }
 }
