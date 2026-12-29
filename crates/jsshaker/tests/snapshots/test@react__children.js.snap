@@ -20,8 +20,8 @@ export function create() {
 	return [
 		React.createElement(Render, config, () => "single"),
 		React.createElement(Render, config),
-		React.createElement(Numeric),
-		React.createElement(Pair)
+		React.createElement(Numeric, null),
+		React.createElement(Pair, null)
 	];
 }
 export function jsx() {
@@ -42,7 +42,11 @@ function Second({ children }) {
 	return children[1];
 }
 export function partial(value) {
-	return [React.createElement(First, 0, value, 2), <Second>{0}{value}{sideEffect()}</Second>];
+	return [
+		React.createElement(First, null, value, 2),
+		React.createElement("b", void 0, value),
+		<Second>{0}{value}{sideEffect()}</Second>
+	];
 }
 export function keyed(id, ref) {
 	return [
