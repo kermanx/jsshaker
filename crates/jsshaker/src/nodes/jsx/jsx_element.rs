@@ -7,7 +7,8 @@ use oxc::{
 };
 
 use crate::{
-  analyzer::Analyzer, build_effect, entity::Entity, transformer::Transformer, value::TypeofResult,
+  analyzer::Analyzer, ast::AstKind2, build_effect, entity::Entity, transformer::Transformer,
+  value::TypeofResult,
 };
 
 impl<'a> Analyzer<'a> {
@@ -17,7 +18,8 @@ impl<'a> Analyzer<'a> {
     let children =
       self.exec_jsx_children(&node.children, tag.test_typeof() == TypeofResult::String);
     self.init_react_children(attributes, children);
-    self.factory.react_element(tag, attributes.into())
+    let dep = self.dep(AstKind2::JSXOpeningElement(&node.opening_element));
+    self.create_react_element(dep, tag, attributes.into())
   }
 }
 
@@ -27,7 +29,7 @@ impl<'a> Transformer<'a> {
     node: &'a JSXElement<'a>,
     need_val: bool,
   ) -> Option<Expression<'a>> {
-    if need_val {
+    if need_val || self.is_included(AstKind2::JSXOpeningElement(&node.opening_element)) {
       Some(Expression::JSXElement(self.transform_jsx_element_need_val(node)))
     } else {
       self.transform_jsx_element_effect_only(node)

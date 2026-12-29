@@ -150,6 +150,10 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
   }
 
   fn jsx(&'a self, analyzer: &mut Analyzer<'a>, props: Entity<'a>) -> Entity<'a> {
+    // React constructs class components and invokes their lifecycle methods.
+    if matches!(self.callee.node, CalleeNode::ClassConstructor(..)) {
+      return escaped::jsx(self, analyzer, props);
+    }
     let frame = (!self.finite_recursion)
       .then(|| ComponentFrame { id: self.statics.object_id(), callee: Some(&self.callee) });
     analyzer.render_component(self, frame, props)

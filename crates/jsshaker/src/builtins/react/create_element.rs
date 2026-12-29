@@ -25,10 +25,10 @@ pub fn create_react_create_element_impl<'a>(factory: &'a Factory<'a>) -> Entity<
     analyzer.init_react_children(props, children);
     let props = Entity::from(props);
 
-    let element = analyzer.factory.react_element(tag, analyzer.factory.computed(props, dep));
     // React inspects config before rendering. A numeric placeholder in front
     // of retained children is not a valid replacement for null or an object.
-    analyzer.factory.computed(element, (dep, config.get_shallow_dep(analyzer.factory)))
+    let dep = analyzer.dep((dep, config.get_shallow_dep(analyzer.factory)));
+    analyzer.create_react_element(dep, tag, props)
   })
 }
 
