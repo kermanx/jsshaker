@@ -1,55 +1,37 @@
 use oxc::ast::ast::{Expression, ImportExpression};
 
-use crate::{
-  analyzer::Analyzer, build_effect, entity::Entity, transformer::Transformer, utils::ast::AstKind2,
-  value::LiteralValue,
-};
+use crate::{analyzer::Analyzer, entity::Entity, transformer::Transformer, value::LiteralValue};
 
 impl<'a> Analyzer<'a> {
   pub fn exec_import_expression(&mut self, node: &'a ImportExpression<'a>) -> Entity<'a> {
-    let specifier = self.exec_expression(&node.source).coerce_string(self);
+    let specifier = self.exec_expression(&node.source);
     let options = node.options.as_ref().map(|option| self.exec_expression(option));
-    let dep = self.dep((AstKind2::ImportExpression(node), specifier, options));
+    let specifier = specifier.coerce_string(self);
 
-    if let Some(LiteralValue::String(specifier, _m)) = specifier.get_literal(self)
-      && let Some(module_id) = self.resolve_and_parse_module(specifier)
-    {
-      self.push_non_det_cf_scope();
-      self.exec_module(module_id);
-      self.pop_cf_scope();
-      return self.factory.computed_unknown((module_id, dep));
+    // Loading and evaluating a module is observable even if its promise is dropped.
+    self.global_effect();
+    self.include((specifier, options));
+    if let Some(sources) = specifier.get_literals(self) {
+      for source in &sources {
+        if let LiteralValue::String(name, _) = source
+          && let Some(id) = self.resolve_and_parse_module(name)
+        {
+          self.modules.dynamic_imports.push(id);
+        }
+      }
     }
-
-    self.factory.computed_unknown(dep)
+    self.factory.unknown
   }
 }
 
 impl<'a> Transformer<'a> {
-  pub fn transform_import_expression(
-    &self,
-    node: &'a ImportExpression<'a>,
-    need_val: bool,
-  ) -> Option<Expression<'a>> {
+  pub fn transform_import_expression(&self, node: &'a ImportExpression<'a>) -> Expression<'a> {
     let ImportExpression { span, source, options, phase } = node;
-
-    let need_import = need_val || self.is_included(AstKind2::ImportExpression(node));
-
-    let source = self.transform_expression(source, need_import);
-
-    if need_import {
-      Some(self.ast.expression_import(
-        *span,
-        source.unwrap(),
-        options.as_ref().map(|option| self.transform_expression(option, true).unwrap()),
-        *phase,
-      ))
-    } else {
-      build_effect!(
-        &self.ast,
-        *span,
-        source,
-        options.as_ref().map(|option| self.transform_expression(option, false)),
-      )
-    }
+    self.ast.expression_import(
+      *span,
+      self.transform_expression(source, true).unwrap(),
+      options.as_ref().map(|option| self.transform_expression(option, true).unwrap()),
+      *phase,
+    )
   }
 }

@@ -72,6 +72,7 @@ define_index_type! {
 pub struct Modules<'a> {
   pub modules: IndexVec<ModuleId, ModuleInfo<'a>>,
   paths: FxHashMap<String, ModuleId>,
+  pub(crate) dynamic_imports: Vec<ModuleId>,
 }
 
 impl<'a> Analyzer<'a> {

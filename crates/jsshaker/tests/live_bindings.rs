@@ -97,3 +97,18 @@ fn public_reexport_observes_future_writes() {
   let code = &result.codegen_return["dep.mjs"].code;
   assert!(code.contains("doc = document"), "{code}");
 }
+
+#[test]
+fn dynamic_imports_observe_the_initialized_caller_and_keep_their_targets() {
+  let result = shake(
+    "import(flag ? './a.mjs' : './b.mjs'); export const ready = true;",
+    &[
+      ("a.mjs", "import {ready} from './entry.mjs'; if (ready) console.log('ok');"),
+      ("b.mjs", "export function then(resolve) { console.log('loaded'); resolve() }"),
+    ],
+  );
+  assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+  assert!(result.codegen_return["entry.mjs"].code.contains("import("));
+  assert!(result.codegen_return["a.mjs"].code.contains("console.log"));
+  assert!(result.codegen_return["b.mjs"].code.contains("export function then"));
+}
