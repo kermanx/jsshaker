@@ -498,3 +498,16 @@ fn builtin_reentry_in_a_dependency_emits_no_partial_graph() {
     @r#"0 files, {"Analysis exceeded the maximum call depth of 256"}"#
   );
 }
+
+#[test]
+fn escaping_binding_invalidates_earlier_callback_reads() {
+  let result = shake(
+    "export let value = 0; register(() => value); export const adjust = () => value = 2",
+    &[],
+  );
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+    export let value = 0;
+    register(() => value);
+    export const adjust = () => value = 2;
+    "#);
+}
