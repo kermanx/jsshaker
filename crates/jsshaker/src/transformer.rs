@@ -18,7 +18,7 @@ use oxc::{
   semantic::{ScopeId, Semantic, SymbolId},
   span::{Atom, GetSpan, SPAN, Span},
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use crate::{
   TreeShakeConfig,
@@ -48,8 +48,7 @@ pub struct Transformer<'a> {
   pub declaration_only: Cell<bool>,
   unused_assignment_target_name: OnceCell<Atom<'a>>,
   non_nullish_helper_name: OnceCell<Atom<'a>>,
-  unused_identifier_names: RefCell<FxHashMap<u64, usize>>,
-  reserved_names: OnceCell<RefCell<FxHashSet<Atom<'a>>>>,
+  reserved_names: OnceCell<RefCell<FxHashMap<Atom<'a>, usize>>>,
   pub has_super_class: RefCell<Vec<bool>>,
 }
 
@@ -84,7 +83,6 @@ impl<'a> Transformer<'a> {
       declaration_only: Cell::new(false),
       unused_assignment_target_name: OnceCell::new(),
       non_nullish_helper_name: OnceCell::new(),
-      unused_identifier_names: Default::default(),
       reserved_names: OnceCell::new(),
       has_super_class: Default::default(),
     }
@@ -186,17 +184,19 @@ impl<'a> Transformer<'a> {
           scoping
             .symbol_names()
             .chain(scoping.root_unresolved_references().keys().copied())
-            .map(|name| self.ast.atom(name))
+            .map(|name| (self.ast.atom(name), 0))
             .collect(),
         )
       })
       .borrow_mut();
-    let mut name = self.ast.atom(preferred);
-    let mut suffix = 0;
-    while !reserved_names.insert(name) {
+    let preferred = self.ast.atom(preferred);
+    let mut name = preferred;
+    while reserved_names.contains_key(&name) {
+      let suffix = reserved_names.get_mut(&preferred).unwrap();
       name = self.ast.atom(&format!("{preferred}_{suffix}"));
-      suffix += 1;
+      *suffix += 1;
     }
+    reserved_names.insert(name, 0);
     name
   }
 
@@ -208,14 +208,8 @@ impl<'a> Transformer<'a> {
     let mut hasher = DefaultHasher::new();
     hasher.write(&text[start..end]);
     let hash = hasher.finish() % 0xFFFF;
-    let index =
-      *self.unused_identifier_names.borrow_mut().entry(hash).and_modify(|e| *e += 1).or_insert(0);
-    let name = if index == 0 {
-      format!("__unused_{:04X}", hash)
-    } else {
-      format!("__unused_{:04X}_{}", hash, index - 1)
-    };
-    self.ast.binding_identifier(span, self.reserve_generated_name(&name))
+    let name = self.reserve_generated_name(&format!("__unused_{hash:04X}"));
+    self.ast.binding_identifier(span, name)
   }
 
   pub fn build_unused_binding_pattern(&self, span: Span) -> BindingPattern<'a> {
