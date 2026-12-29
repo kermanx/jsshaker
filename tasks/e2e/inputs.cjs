@@ -70,6 +70,34 @@ test("minification preserves unused reads that can throw", () => {
   assert.equal(output.code, "function f(){Thing;class Thing{}}f();");
 });
 
+test("minified output shortens local bindings and preserves observable names", () => {
+  const source = `
+    var topLevelName = 7;
+    function namedFunction() {
+      const evalVisibleLocal = 19;
+      return [eval("evalVisibleLocal"), topLevelName, namedFunction.name];
+    }
+    const NamedClass = class ClassInnerName {};
+    function compactableLocal() {
+      const veryLongLocalBinding = 23;
+      return veryLongLocalBinding;
+    }
+    globalThis.result = [compactableLocal(), namedFunction(), NamedClass.name, globalThis.topLevelName];
+  `;
+  const { output } = single(source, { sourceType: "script", sourceMap: true, preset: "disabled", minify: true });
+  assert.match(output.code, /const e=23;return e/);
+  assert.match(output.code, /evalVisibleLocal=19/);
+  assert.match(output.code, /function namedFunction/);
+  assert.match(output.code, /class ClassInnerName/);
+  assert.deepEqual(
+    Function("globalThis", output.code + "return globalThis.result;")({}),
+    [23, [19, 7, "namedFunction"], "ClassInnerName", 7],
+  );
+  const map = JSON.parse(output.sourceMapJson);
+  assert.equal(map.sourcesContent[0], source);
+  assert.ok(map.names.includes("veryLongLocalBinding"));
+});
+
 test("a cache hit keeps renamed property keys aligned with the receiver", () => {
   const { output, stat } = single(`
     function read() { return { A: "alpha", B: "bravo" }[this] }

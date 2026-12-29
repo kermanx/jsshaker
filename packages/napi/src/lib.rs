@@ -8,7 +8,10 @@ use jsshaker::{
 };
 use napi::{Error, Result};
 use napi_derive::napi;
-use oxc::codegen::CodegenOptions;
+use oxc::{
+  codegen::CodegenOptions,
+  minifier::{MangleOptions, MangleOptionsKeepNames, MinifierOptions},
+};
 
 #[napi(object)]
 pub struct Options {
@@ -157,11 +160,22 @@ fn resolve_options<F: Vfs>(vfs: F, options: Options) -> Result<JsShakerOptions<F
 
   let minify = options.minify.unwrap_or(false);
 
+  let minify_options = minify.then(|| MinifierOptions {
+    mangle: Some(MangleOptions {
+      // Keep module bindings stable while shortening nested/local bindings.
+      top_level: false,
+      keep_names: MangleOptionsKeepNames::all_true(),
+      ..Default::default()
+    }),
+    // The tree shaker has already selected the statements to emit. A second
+    // compression/DCE pass can remove observable reads before initialization.
+    compress: None,
+  });
+
   Ok(JsShakerOptions {
     vfs,
     config,
-    // Compact the emitted code without running another dead-code pass.
-    minify_options: None,
+    minify_options,
     codegen_options: CodegenOptions { minify, ..Default::default() },
     source_map: options.source_map.unwrap_or(false),
   })
