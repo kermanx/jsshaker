@@ -1,3 +1,4 @@
+use insta::assert_snapshot;
 use jsshaker::{JsShakerOptions, TreeShakeConfig, tree_shake, vfs::SingleFileFs};
 use oxc::{allocator::Allocator, parser::Parser, semantic::SemanticBuilder, span::SourceType};
 
@@ -33,6 +34,7 @@ fn retained_destructuring_keys_keep_their_bindings() {
     ..recommended.clone()
   };
 
+  let mut outputs = Vec::new();
   for config in [recommended, without_mangling_or_folding] {
     let result = tree_shake(
       JsShakerOptions {
@@ -45,9 +47,6 @@ fn retained_destructuring_keys_keep_their_bindings() {
       SingleFileFs::ENTRY_PATH.to_string(),
     );
     let code = &result.codegen_return[SingleFileFs::ENTRY_PATH].code;
-    assert!(code.contains(r#"console.log("default")"#), "{code}");
-    assert!(code.contains(r#"console.log("assignment")"#), "{code}");
-
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, code, SourceType::mjs()).parse();
     assert!(parsed.errors.is_empty(), "{code}");
@@ -61,5 +60,42 @@ fn retained_destructuring_keys_keep_their_bindings() {
         .all(|name| *name == "console"),
       "{code}",
     );
+    outputs.push(code.replace('\t', "  "));
   }
+  assert_snapshot!(outputs[0], @r###"
+    function binding() {
+      console.log(void 0);
+    }
+    binding();
+    function inherited() {
+      console.log("function");
+    }
+    inherited();
+    function nested(__unused_89DA, { ["a"]: { a: __unused_B298 = console.log("default") } = {} } = {}) {}
+    nested();
+    function assignment() {
+      ({["a"]: __unused__ = console.log("assignment")} = {});
+    }
+    assignment();
+    var __unused__;
+    "###);
+  assert_snapshot!(outputs[1], @r###"
+  function binding(key) {
+    const { [key]: value } = {};
+    console.log(value);
+  }
+  binding("missing");
+  function inherited(key) {
+    const { [key]: value } = {};
+    console.log(typeof value);
+  }
+  inherited("toString");
+  function nested(key, { [key]: { value: __unused_B298 = console.log("default") } = {} } = {}) {}
+  nested("missing");
+  function assignment(key) {
+    ({[key]: __unused__ = console.log("assignment")} = {});
+  }
+  assignment("missing");
+  var __unused__;
+  "###);
 }
