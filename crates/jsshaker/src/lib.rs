@@ -23,8 +23,14 @@ use module::ModuleInfo;
 pub use oxc;
 use oxc::{
   allocator::Allocator,
+  ast::{
+    AstKind,
+    ast::{BindingPattern, Expression, Program},
+  },
   codegen::{Codegen, CodegenOptions, CodegenReturn},
+  mangler::Mangler,
   minifier::{Minifier, MinifierOptions},
+  semantic::{Scoping, SemanticBuilder},
 };
 use rustc_hash::FxHashMap;
 use transformer::Transformer;
@@ -59,16 +65,13 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
   let config = allocator.alloc(config);
   config.normalize();
   let generate = |path: &str, mut program| {
-    let minified =
-      minify_options.clone().map(|options| Minifier::new(options).dce(&allocator, &mut program));
+    let scoping =
+      minify_options.clone().and_then(|options| minify(&allocator, &mut program, options));
     let mut options = codegen_options.clone();
     if source_map {
       options.source_map_path = Some(path.into());
     }
-    Codegen::new()
-      .with_options(options)
-      .with_scoping(minified.and_then(|r| r.scoping))
-      .build(&program)
+    Codegen::new().with_options(options).with_scoping(scoping).build(&program)
   };
 
   if config.enabled {
@@ -152,4 +155,49 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
     codegen_return.insert(entry, output);
     JsShakerReturn { codegen_return, ..Default::default() }
   }
+}
+
+fn minify<'a>(
+  allocator: &'a Allocator,
+  program: &mut Program<'a>,
+  mut options: MinifierOptions,
+) -> Option<Scoping> {
+  let mangle =
+    options.mangle.take_if(|m| !m.top_level && (m.keep_names.function || m.keep_names.class));
+  let result = Minifier::new(options).dce(allocator, program);
+  let Some(mangle) = mangle else { return result.scoping };
+
+  // Oxc 0.107's keep_names misses parameter defaults. In the mangler's
+  // private scope table, reserve their names like top-level bindings so
+  // neither the parameter nor a colliding local can change the inferred name.
+  let mut semantic = SemanticBuilder::new().with_scope_tree_child_ids(true).build(program).semantic;
+  let (scoping, nodes) = semantic.scoping_mut_and_nodes();
+  let root = scoping.root_scope_id();
+  for node in nodes.iter() {
+    let (pattern, init) = match node.kind() {
+      AstKind::FormalParameter(p) => (&p.pattern, p.initializer.as_deref()),
+      AstKind::AssignmentPattern(p) => (&p.left, Some(&p.right)),
+      _ => continue,
+    };
+    let (BindingPattern::BindingIdentifier(id), Some(init)) = (pattern, init) else { continue };
+    let keep = match init.without_parentheses() {
+      Expression::ClassExpression(c) => mangle.keep_names.class && c.id.is_none(),
+      Expression::FunctionExpression(f) => mangle.keep_names.function && f.id.is_none(),
+      Expression::ArrowFunctionExpression(_) => mangle.keep_names.function,
+      _ => false,
+    };
+    if keep {
+      let symbol = id.symbol_id();
+      let scope = scoping.symbol_scope_id(symbol);
+      if scope != root {
+        scoping.remove_binding(scope, id.name.as_str());
+        if scoping.get_binding(root, id.name.as_str()).is_none() {
+          scoping.add_binding(root, id.name.as_str(), symbol);
+        }
+        scoping.set_symbol_scope_id(symbol, root);
+      }
+    }
+  }
+  Mangler::default().with_options(mangle).build_with_semantic(&mut semantic, program);
+  Some(semantic.into_scoping())
 }

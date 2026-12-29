@@ -30,7 +30,7 @@ dashmap = { workspace = true }
 flame = { workspace = true, optional = true }
 flamescope = { workspace = true, optional = true }
 flate2 = { workspace = true }
-oxc = { workspace = true, features = ["codegen", "semantic", "minifier"] }
+oxc = { workspace = true, features = ["codegen", "semantic", "minifier", "mangler"] }
 oxc_ast_visit = { workspace = true }
 oxc_ecmascript = { workspace = true }
 oxc_index = { workspace = true }

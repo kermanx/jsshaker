@@ -86,6 +86,18 @@ test("minification shortens locals while keeping script globals and callable nam
   assert.deepEqual(JSON.parse(output.sourceMapJson).names, ["veryLongLocalBinding"]);
 });
 
+test("minification keeps names inferred from parameter defaults", () => {
+  const { output } = single(`
+    function read(handler = () => 1, { e = class {} } = {}, veryLongParameter) {
+      return [handler.name, e.name, veryLongParameter, (() => handler.name)()].join("/");
+    }
+    read(void 0, {}, 7);
+  `, { minify: true });
+  assert.equal(output.code,
+    "function read(handler=()=>1,{e=class{}}={},r){return[handler.name,e.name,r,(()=>handler.name)()].join(`/`)}read(void 0,{},7);");
+  assert.equal(runInNewContext(output.code), "handler/e/7/handler");
+});
+
 test("a cache hit keeps renamed property keys aligned with the receiver", () => {
   const { output, stat } = single(`
     function read() { return { A: "alpha", B: "bravo" }[this] }
