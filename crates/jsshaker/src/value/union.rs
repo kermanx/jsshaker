@@ -1,11 +1,12 @@
-use std::{array, cell::Cell, collections::BTreeMap, fmt::Debug, iter::Copied, slice};
+use std::{array, cell::Cell, fmt::Debug, iter::Copied, slice};
 
 use oxc::allocator::{self, Allocator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
   AbstractIterator, ArgumentsValue, EnumeratedProperties, LiteralValue, ObjectPrototype,
-  PropertyKeyValue, TypeofResult, ValueTrait, cacheable::Cacheable,
+  PropertyKeyValue, TypeofResult, ValueTrait,
+  cacheable::{Cacheable, UnionKey},
 };
 use crate::{
   analyzer::{Analyzer, Factory},
@@ -387,7 +388,7 @@ impl<'a, V: UnionValues<'a> + Debug> UnionValue<'a, V> {
     for value in self.values.iter() {
       result.push((project(value)?, SkipHashEq(value)));
     }
-    Some(Cacheable::Union(result))
+    Some(Cacheable::Union(UnionKey(result.into_bump_slice())))
   }
 }
 
@@ -446,8 +447,7 @@ impl<'a> UnionValues<'a> for (Entity<'a>, Entity<'a>) {
 #[derive(Default)]
 pub struct UnionMerger<'a> {
   unknown: Option<Entity<'a>>,
-  // A join has the same cache key even when its references arrive in a different order.
-  objects: BTreeMap<ObjectId, Entity<'a>>,
+  objects: FxHashMap<ObjectId, Entity<'a>>,
   strings: Vec<Entity<'a>>,
   string_indices: FxHashMap<(&'a str, Option<MangleAtom>), usize>,
   others: FxHashMap<Cacheable<'a>, Entity<'a>>,
@@ -464,10 +464,10 @@ impl<'a> UnionMerger<'a> {
           value.get_actual_value(factory)
         });
       }
-      Cacheable::Union(values) => {
+      Cacheable::Union(UnionKey(values)) => {
         // TODO: This is bad: dep shared
         let dep = value.get_shallow_dep(factory);
-        for (c, v) in values {
+        for &(c, v) in values {
           self.add(c, factory.computed(v.0, dep), factory);
         }
       }
@@ -555,7 +555,10 @@ mod tests {
     dep::DepAtom,
     entity::Entity,
     mangling::AtomState,
-    value::{ObjectPrototype, cacheable::Cacheable},
+    value::{
+      ObjectPrototype,
+      cacheable::{Cacheable, UnionKey},
+    },
     vfs::SingleFileFs,
   };
 
@@ -582,12 +585,15 @@ mod tests {
       let left = f.union((f.union((x, y)), f.union((z, alias))));
       let right = f.union((z, f.union((alias, f.union((y, x))))));
       assert_eq!(left.as_cacheable(f), right.as_cacheable(f));
-      let Some(Cacheable::Union(entries)) = right.as_cacheable(f) else { unreachable!() };
-      for (key, _) in entries {
+      let Some(Cacheable::Union(UnionKey(entries))) = right.as_cacheable(f) else { unreachable!() };
+      let mut names = Vec::new();
+      for &(key, _) in entries {
         let index =
           [a, b, c, d].iter().position(|v| v.as_cacheable(f).as_ref() == Some(&key)).unwrap();
-        report.push(['a', 'b', 'c', 'd'][index]);
+        names.push(['a', 'b', 'c', 'd'][index]);
       }
+      names.sort_unstable();
+      report.extend(names);
       analyzer.include(right.get_shallow_dep(f));
       let included = sources.iter().filter(|s| analyzer.is_included(**s)).count();
       report.push_str(&format!(", {included} sources\n"));
@@ -618,9 +624,15 @@ bcd, 4 sources");
     let a = factory.mangable_string("property", analyzer.mangler.new_atom("property"));
     let b = factory.mangable_string("property", analyzer.mangler.new_atom("property"));
     let plain = factory.unmangable_string("property");
+    let other = factory.unmangable_string("other");
+    let other_atom = factory.mangable_string("other", analyzer.mangler.new_atom("other"));
+    let keys = |x, y, z| factory.union((factory.union((x, y)), z)).as_cacheable(factory);
+    assert_eq!(keys(a, b, other), keys(other, a, b));
+    assert_ne!(keys(a, b, other), keys(other, other_atom, a));
+
     let distinct_keys = factory.union((factory.union((a, b)), plain));
     let distinct_count = match distinct_keys.as_cacheable(factory) {
-      Some(Cacheable::Union(values)) => values.len(),
+      Some(Cacheable::Union(UnionKey(values))) => values.len(),
       _ => 1,
     };
 
@@ -648,7 +660,7 @@ distinct keys: 3"
       assert!(right.as_cacheable(factory).is_none());
       let key = right.value.as_union_key(factory);
       assert_eq!(key, left.value.as_union_key(factory));
-      let Some(Cacheable::Union(entries)) = key else { unreachable!() };
+      let Some(Cacheable::Union(UnionKey(entries))) = key else { unreachable!() };
       analyzer.include(right.get_shallow_dep(factory));
       let included = sources.into_iter().filter(|s| analyzer.is_included(*s)).count();
       report.push_str(&format!("{} identities, {included} sources\n", entries.len()));
