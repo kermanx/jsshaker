@@ -4,7 +4,10 @@ expression: tree_shake(input)
 input_file: src/tests/fixtures/while_statement.js
 ---
 export function main() {
-	while (effect);
+	const items = [1, 0];
+	items.shift();
+	if (items.length === 1) effect();
+	effect;
 	while (sth) {
 		effect1;
 		break;
