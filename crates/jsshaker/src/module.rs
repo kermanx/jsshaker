@@ -224,6 +224,7 @@ impl<'a> Analyzer<'a> {
       for node in &program.body {
         self.declare_statement(node);
       }
+      self.declare_module_hoisted_vars(program, variable_scope);
     }
     self.scoping.call.pop();
     self.pop_variable_scope();
