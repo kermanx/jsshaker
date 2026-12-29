@@ -20,7 +20,8 @@ class Pair {
   b = ++n;
   constructor() { this.a = ++n; }
 }
-console.log(JSON.stringify(new Pair()));
+const pair = new Pair();
+console.log(n, JSON.stringify(pair));
 
 const maybe = {};
 if (flag) maybe.a = 1;

@@ -30,7 +30,8 @@ class Pair {
 		this.a = 3;
 	}
 }
-console.log(JSON.stringify(new Pair()));
+const pair = new Pair();
+console.log(3, JSON.stringify(pair));
 const maybe = {};
 if (flag) maybe.a = 1;
 maybe.b = 2;
