@@ -13,7 +13,7 @@ function Comp() {
 }
 export function main() {
 	return <Comp>
-      <div />
+      {0}
       Hello
     </Comp>;
 }

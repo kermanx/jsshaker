@@ -7,8 +7,8 @@ use crate::{analyzer::Analyzer, build_effect, entity::Entity, transformer::Trans
 
 impl<'a> Analyzer<'a> {
   pub fn exec_jsx_fragment(&mut self, node: &'a JSXFragment<'a>) -> Entity<'a> {
-    // already computed unknown
-    self.exec_jsx_children(&node.children)
+    let children = self.exec_jsx_children(&node.children, true);
+    self.factory.computed_unknown(children)
   }
 }
 

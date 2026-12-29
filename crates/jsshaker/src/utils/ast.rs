@@ -147,6 +147,7 @@ ast_kind_2! {
   ExportDefaultDeclaration(&'a ExportDefaultDeclaration<'a>),
   ExportAllDeclaration(&'a ExportAllDeclaration<'a>),
   ExportSpecifier(&'a ExportSpecifier<'a>),
+  JSXChild(&'a JSXChild<'a>),
   JSXAttributeItem(&'a JSXAttributeItem<'a>),
   JSXMemberExpression(&'a JSXMemberExpression<'a>),
   JsxExpressionContainer(&'a JSXExpressionContainer<'a>),

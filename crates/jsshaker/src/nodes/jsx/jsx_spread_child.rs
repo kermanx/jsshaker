@@ -6,8 +6,9 @@ use oxc::{
 use crate::{analyzer::Analyzer, entity::Entity, transformer::Transformer};
 
 impl<'a> Analyzer<'a> {
-  pub fn exec_jsx_spread_child(&mut self, _node: &'a JSXSpreadChild<'a>) -> Entity<'a> {
-    self.factory.unknown
+  pub fn exec_jsx_spread_child(&mut self, node: &'a JSXSpreadChild<'a>) -> Entity<'a> {
+    let value = self.exec_expression(&node.expression);
+    self.factory.computed_unknown(value)
   }
 }
 
