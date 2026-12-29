@@ -176,7 +176,9 @@ impl<'a> Analyzer<'a> {
           node => self.exec_expression(node.to_expression()),
         };
         // `export default expr` evaluates once, unlike `export { x as default }`.
-        if self.module_info().exports_included {
+        if self.module_info().exports_included
+          || self.is_included(AstKind2::ExportDefaultDeclaration(node))
+        {
           self.include(value);
         }
         self.module_info_mut().named_exports.insert(

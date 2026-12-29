@@ -280,3 +280,61 @@ fn namespace_symbol_reads_and_readonly_mutations() {
     result.codegen_return["dep.mjs"].code,
   ));
 }
+
+#[test]
+fn suspended_siblings_observe_live_state() {
+  let result = shake(
+    "import './a.mjs'; import './b.mjs';",
+    &[
+      ("a.mjs", "import {set} from './state.mjs'; set(1); await 0; set(2)"),
+      ("b.mjs", "import {get, v} from './state.mjs'; log(v, get());"),
+      (
+        "state.mjs",
+        "export let v = 0; export function set(n) { v=n } export function get() { return v }",
+      ),
+    ],
+  );
+  assert_snapshot!(result.codegen_return["b.mjs"].code, @r#"
+    import { get, v } from "./state.mjs";
+    log(v, get());
+    "#);
+}
+
+#[test]
+fn dynamically_discovered_suspension_preserves_shared_bindings() {
+  let result = shake(
+    "await Promise.all([import('./a.mjs'), import('./b.mjs')])",
+    &[
+      ("a.mjs", "import {gate, v} from './state.mjs'; await gate; log(v)"),
+      ("b.mjs", "import {ready} from './state.mjs'; ready()"),
+      (
+        "state.mjs",
+        "export let v = 0, ready; export const gate = new Promise(r => ready = () => r(++v))",
+      ),
+    ],
+  );
+  assert_snapshot!(result.codegen_return["a.mjs"].code, @r#"
+    import { gate, v } from "./state.mjs";
+    await gate;
+    log(v);
+    "#);
+}
+
+#[test]
+fn async_default_keeps_its_value_and_sync_neighbors_still_fold() {
+  let result = shake(
+    "import f from './a.mjs'; import {n} from './b.mjs'; f(n);",
+    &[
+      ("a.mjs", "await 0; const show = v => log(v); export default show;"),
+      ("b.mjs", "async function later() { await 0 } export const n = 42;"),
+    ],
+  );
+  assert_snapshot!(format!("{}{}",result.codegen_return["entry.mjs"].code,result.codegen_return["a.mjs"].code), @r#"
+    import f from "./a.mjs";
+    import {} from "./b.mjs";
+    f(42);
+    await 0;
+    const show = (v) => log(v);
+    export default show;
+    "#);
+}

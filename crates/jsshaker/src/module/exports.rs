@@ -119,8 +119,9 @@ impl<'a> Analyzer<'a> {
       Binding::Local(id, symbol) => {
         let module = &self.modules.modules[id];
         let scope = module.variable_scope;
-        if escaping
-          && (module.evaluation != Evaluation::Evaluated || !self.is_readonly_symbol(id, symbol))
+        if module.async_observable
+          || (escaping
+            && (module.evaluation != Evaluation::Evaluated || !self.is_readonly_symbol(id, symbol)))
         {
           self.include_on_scope(scope, symbol);
           Some(self.factory.unknown)
@@ -133,10 +134,15 @@ impl<'a> Analyzer<'a> {
         else {
           unreachable!()
         };
-        if value.is_none() && !escaping {
-          self.handle_tdz();
+        if self.modules.modules[id].async_observable {
+          self.include((link.path, value));
+          Some(self.factory.unknown)
+        } else {
+          if value.is_none() && !escaping {
+            self.handle_tdz();
+          }
+          value
         }
-        value
       }
       Binding::Namespace(id) => Some(self.modules.modules[id].module_object),
       Binding::External => Some(self.factory.unknown),

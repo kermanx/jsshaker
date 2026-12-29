@@ -5,7 +5,10 @@ use std::{cell::RefCell, mem};
 use line_index::LineIndex;
 use oxc::{
   allocator::{Allocator, FromIn},
-  ast::ast::{Program, Statement},
+  ast::{
+    AstKind,
+    ast::{Program, Statement, VariableDeclarationKind},
+  },
   parser::{Parser, ParserReturn},
   semantic::{Semantic, SemanticBuilder, SymbolId},
   span::{Atom, SourceType},
@@ -99,6 +102,7 @@ pub struct ModuleInfo<'a> {
   pub reexport_all: FxHashSet<ModuleId>,
   pub reexport_unknown: bool,
   pub exports_included: bool,
+  async_observable: bool,
 
   pub import_meta: Entity<'a>,
   pub module_object: Entity<'a>,
@@ -238,6 +242,7 @@ impl<'a> Analyzer<'a> {
       reexport_all: Default::default(),
       reexport_unknown: false,
       exports_included: false,
+      async_observable: false,
       import_meta,
       module_object: self.factory.alloc(ModuleObjectValue::new(module_id)).into(),
       evaluation: Evaluation::Pending,
@@ -252,10 +257,15 @@ impl<'a> Analyzer<'a> {
   // including when a cyclic dependency reaches a module that is still being linked.
   fn link_modules(&mut self, mut next: usize) {
     let first = next;
+    let mut suspending = Vec::new();
     while next < self.modules.modules.len() && !self.analysis_aborted() {
       let id = ModuleId::from_usize(next);
       next += 1;
-      let program = self.modules.modules[id].program;
+      let module = &self.modules.modules[id];
+      if has_top_level_await(&module.semantic) {
+        suspending.push(id);
+      }
+      let program = module.program;
       let mut seen = FxHashSet::default();
       for node in &program.body {
         let source = match node {
@@ -282,6 +292,15 @@ impl<'a> Analyzer<'a> {
         }
         analyzer.declare_module_hoisted_vars(program, analyzer.module_info().variable_scope);
       });
+    }
+    // A sibling can run during suspension and observe writes to shared
+    // dependencies. This applies to both static graphs and import() targets.
+    while let Some(id) = suspending.pop() {
+      let module = &mut self.modules.modules[id];
+      if !module.async_observable {
+        module.async_observable = true;
+        suspending.extend(module.dependencies.iter().copied());
+      }
     }
     if !self.analysis_aborted() {
       self.check_links(first);
@@ -340,6 +359,20 @@ impl<'a> Analyzer<'a> {
       }
     }
   }
+}
+
+fn has_top_level_await(semantic: &Semantic<'_>) -> bool {
+  let scopes = semantic.scoping();
+  semantic.nodes().iter().any(|node| {
+    let suspends = match node.kind() {
+      AstKind::AwaitExpression(_) => true,
+      AstKind::ForOfStatement(stmt) => stmt.r#await,
+      AstKind::VariableDeclaration(decl) => decl.kind == VariableDeclarationKind::AwaitUsing,
+      _ => false,
+    };
+    suspends
+      && !scopes.scope_ancestors(node.scope_id()).any(|id| scopes.scope_flags(id).is_function())
+  })
 }
 
 impl CustomDepTrait<'_> for ModuleId {
