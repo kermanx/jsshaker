@@ -7,12 +7,6 @@ use crate::{
   analyzer::Analyzer, ast::AstKind2, build_effect, scope::CfScopeKind, transformer::Transformer,
 };
 
-#[derive(Debug, Default, Clone)]
-pub struct Data {
-  need_test: bool,
-  need_loop: bool,
-}
-
 impl<'a> Analyzer<'a> {
   pub fn exec_do_while_statement(&mut self, node: &'a DoWhileStatement<'a>) {
     self.push_cf_scope(CfScopeKind::LoopBreak, false);
@@ -27,18 +21,18 @@ impl<'a> Analyzer<'a> {
       return;
     }
 
-    let data = self.load_data::<Data>(AstKind2::DoWhileStatement(node));
-    data.need_test = true;
     let test = self.exec_expression(&node.test).coerce_primitive(self);
+    let need_loop = test.test_truthy() != Some(false);
+    let data = self.data.do_while.entry(AstKind2::DoWhileStatement(node).into()).or_default();
+    data.need_test = true;
+    data.need_loop |= need_loop;
 
     // The rest is the same as while statement.
-    if test.test_truthy() == Some(false) {
+    if !need_loop {
       self.pop_cf_scope();
       return;
     }
     test.include(self);
-
-    data.need_loop = true;
 
     self.exec_loop(move |analyzer| {
       analyzer.push_cf_scope(CfScopeKind::LoopContinue, true);
@@ -58,7 +52,8 @@ impl<'a> Transformer<'a> {
     &self,
     node: &'a DoWhileStatement<'a>,
   ) -> Option<Statement<'a>> {
-    let data = self.get_data::<Data>(AstKind2::DoWhileStatement(node));
+    let key = AstKind2::DoWhileStatement(node).into();
+    let data = self.data.do_while.get(&key).copied().unwrap_or_default();
 
     let DoWhileStatement { span, test, body } = node;
     let body_span = body.span();

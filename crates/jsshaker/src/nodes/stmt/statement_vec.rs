@@ -3,14 +3,10 @@ use oxc::{
   ast::{ast::Statement, match_declaration, match_module_declaration},
 };
 
-use crate::{analyzer::Analyzer, transformer::Transformer, utils::StatementVecData};
+use crate::{analyzer::Analyzer, ast::AstKind2, transformer::Transformer};
 
 impl<'a> Analyzer<'a> {
-  pub fn exec_statement_vec(
-    &mut self,
-    data: &mut StatementVecData,
-    statements: &'a Vec<'a, Statement<'a>>,
-  ) {
+  pub fn exec_statement_vec(&mut self, key: AstKind2<'a>, statements: &'a Vec<'a, Statement<'a>>) {
     for statement in statements {
       self.declare_statement(statement);
     }
@@ -23,26 +19,23 @@ impl<'a> Analyzer<'a> {
       self.init_statement(statement);
       last_stmt = Some(index);
     }
-    if let Some(last_stmt) = last_stmt {
-      data.last_stmt = match data.last_stmt {
-        Some(old_last_stmt) => Some(old_last_stmt.max(last_stmt)),
-        None => Some(last_stmt),
-      };
-    }
+    let data = self.data.statement_vecs.entry(key.into()).or_default();
+    data.last_stmt = data.last_stmt.max(last_stmt);
   }
 }
 
 impl<'a> Transformer<'a> {
   pub fn transform_statement_vec(
     &self,
-    data: &StatementVecData,
+    key: AstKind2<'a>,
     statements: &'a Vec<'a, Statement<'a>>,
   ) -> Vec<'a, Statement<'a>> {
     let mut result = self.ast.vec();
 
-    if data.last_stmt.is_none() {
+    let Some(last_stmt) = self.data.statement_vecs.get(&key.into()).and_then(|data| data.last_stmt)
+    else {
       return result;
-    }
+    };
 
     let mut exited = false;
     for (index, statement) in statements.iter().enumerate() {
@@ -58,7 +51,7 @@ impl<'a> Transformer<'a> {
         self.declaration_only.set(false);
       }
 
-      if data.last_stmt == Some(index) {
+      if last_stmt == index {
         exited = true;
       }
     }

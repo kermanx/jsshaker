@@ -46,7 +46,7 @@ pub struct Analyzer<'a> {
   pub span_stack: Vec<Span>,
   pub scoping: Scoping<'a>,
 
-  pub data: ExtraData<'a>,
+  pub data: ExtraData,
   pub exhausted_variables: Option<FxHashSet<(ModuleId, SymbolId)>>,
   pub exhaustive_callbacks: FxHashMap<ReadWriteTarget<'a>, FxHashSet<ExhaustiveCallback<'a>>>,
   pub included_atoms: IncludedAtoms,

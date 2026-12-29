@@ -54,3 +54,13 @@ export function closure_not_recused() {
   const f2 = __esm((x, a) => x + f1(2) + a, "a")
   return f2("b")
 }
+
+function visit(outer) {
+  do {
+    tick();
+  } while (outer ? visit(false) : again());
+  if (outer) return done();
+  effect();
+}
+
+consume(visit(true));

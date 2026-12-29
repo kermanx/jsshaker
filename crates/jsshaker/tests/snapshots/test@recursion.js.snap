@@ -41,3 +41,11 @@ export function complex2() {
 export function closure_not_recused() {
 	return "a3b";
 }
+function visit(outer) {
+	do {
+		tick();
+	} while (outer ? visit(false) : again());
+	if (outer) return done();
+	effect();
+}
+consume(visit(true));
