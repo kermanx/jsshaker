@@ -1,0 +1,14 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/nonreturning_path.js
+---
+function read(value) {
+	if (!value) throw report();
+	return;
+}
+function show(value) {
+	log((read(value), 3));
+}
+if (flag) show(0);
+else show(3);

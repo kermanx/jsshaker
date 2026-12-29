@@ -70,7 +70,10 @@ impl<'a> Analyzer<'a> {
   }
 
   pub fn try_fold_node(&mut self, node: AstKind2<'a>, value: Entity<'a>) -> Entity<'a> {
-    if !self.config.folding || self.config.mangling == Some(true) {
+    // A path that never returns has no value to join. Keep its dependencies
+    // without preventing other paths from agreeing on a constant.
+    if !self.config.folding || self.config.mangling == Some(true) || value.test_typeof().is_empty()
+    {
       return value;
     }
 
