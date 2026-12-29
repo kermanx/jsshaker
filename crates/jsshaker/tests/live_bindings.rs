@@ -142,3 +142,42 @@ fn graph_errors_do_not_emit_partial_output() {
     [bad.mjs:1:7] Unexpected token
     "#);
 }
+
+#[test]
+fn cyclic_import_reads_hoisted_var_from_block() {
+  let result = shake(
+    "import './dep.mjs'; if (true) { var v = 1 } export { v };",
+    &[("dep.mjs", "import {v} from './entry.mjs'; console.log(v)")],
+  );
+  assert_snapshot!(result.codegen_return["dep.mjs"].code, @r#"
+    import {} from "./entry.mjs";
+    console.log(void 0);
+  "#);
+}
+
+#[test]
+fn export_keeps_hoisted_var_from_unentered_loop() {
+  let result = shake(
+    "import {v} from './dep.mjs'; export {v};",
+    &[("dep.mjs", "for (; false;) { var { v } = { v: 1 } } export {v};")],
+  );
+  assert_snapshot!(result.codegen_return["dep.mjs"].code, @r#"
+    export { v };
+    var v;
+  "#);
+}
+
+#[test]
+fn assigning_to_an_import_retains_the_runtime_throw() {
+  let result = shake(
+    "import {alias} from './bridge.mjs';
+     try { alias = sideEffect() } catch (e) { console.log(e.name) }",
+    &[("bridge.mjs", "export {v as alias} from './dep.mjs'"), ("dep.mjs", "export let v = 1")],
+  );
+  assert_snapshot!(format!(
+    "entry:\n{}bridge:\n{}dep:\n{}",
+    result.codegen_return["entry.mjs"].code,
+    result.codegen_return["bridge.mjs"].code,
+    result.codegen_return["dep.mjs"].code,
+  ));
+}

@@ -2,7 +2,10 @@ use std::{cell::RefCell, fmt};
 
 use oxc::{
   allocator::{self, FromIn},
-  ast::ast::Class,
+  ast::{
+    AstKind,
+    ast::{Class, Program},
+  },
   semantic::SymbolId,
   span::Atom,
 };
@@ -87,6 +90,34 @@ impl<'a> Analyzer<'a> {
     symbol: SymbolId,
   ) -> Option<&'a RefCell<Variable<'a>>> {
     self.scoping.variable.get(scope).variables.get(&symbol).copied()
+  }
+
+  pub fn declare_module_hoisted_vars(&mut self, program: &'a Program<'a>, scope: VariableScopeId) {
+    // Module var bindings exist even when their declarations are inside unevaluated statements.
+    let scoping = self.semantic().scoping();
+    let program_scope = program.scope_id.get().unwrap();
+    let declarations = scoping
+      .iter_bindings_in(program_scope)
+      .filter(|&symbol| {
+        scoping.symbol_flags(symbol).is_function_scoped_declaration()
+          && self.variable(scope, symbol).is_none()
+      })
+      .map(|symbol| scoping.symbol_declaration(symbol))
+      .collect::<rustc_hash::FxHashSet<_>>();
+    for declaration in declarations {
+      if let AstKind::VariableDeclarator(declarator) =
+        self.semantic().nodes().get_node(declaration).kind()
+      {
+        for binding in declarator.id.get_binding_identifiers() {
+          let symbol = binding.symbol_id();
+          if self.semantic().scoping().symbol_scope_id(symbol) == program_scope
+            && self.variable(scope, symbol).is_none()
+          {
+            self.declare_binding_identifier(binding, None, DeclarationKind::Var);
+          }
+        }
+      }
+    }
   }
 
   fn declare_on_scope(
@@ -267,6 +298,18 @@ impl<'a> Analyzer<'a> {
     if kind.is_untracked() {
       drop(variable);
       self.include(new_val);
+    } else if kind == DeclarationKind::Import {
+      drop(variable);
+      self.throw_builtin_error("Cannot assign to import binding");
+      self.global_effect();
+      self.include(decl_node);
+      self.include(new_val);
+      let module = self.current_module;
+      if let Some(&import) = self.module_info().imports.get(&symbol) {
+        // Keep the imported export linked so the assignment can throw at runtime.
+        let value = self.read_export(module, import, true, &mut Default::default());
+        self.include(value);
+      }
     } else if kind.is_const() {
       drop(variable);
       self.throw_builtin_error("Cannot assign to const variable");

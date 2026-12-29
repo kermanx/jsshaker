@@ -294,6 +294,12 @@ impl<'a> Transformer<'a> {
           let mut transformed_specifiers = self.ast.vec();
           for specifier in specifiers {
             if self.is_included(AstKind2::ExportSpecifier(specifier)) {
+              if let ModuleExportName::IdentifierReference(local) = &specifier.local
+                && let Some(symbol) =
+                  self.semantic.scoping().get_reference(local.reference_id()).symbol_id()
+              {
+                self.update_var_decl_state(symbol, false);
+              }
               transformed_specifiers.push(self.clone_node(specifier));
             }
           }

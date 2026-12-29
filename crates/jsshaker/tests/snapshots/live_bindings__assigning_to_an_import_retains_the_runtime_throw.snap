@@ -1,0 +1,15 @@
+---
+source: crates/jsshaker/tests/live_bindings.rs
+expression: "format!(\"entry:\\n{}bridge:\\n{}dep:\\n{}\",\nresult.codegen_return[\"entry.mjs\"].code,\nresult.codegen_return[\"bridge.mjs\"].code,\nresult.codegen_return[\"dep.mjs\"].code,)"
+---
+entry:
+import { alias } from "./bridge.mjs";
+try {
+	alias = sideEffect();
+} catch (e) {
+	console.log(e.name);
+}
+bridge:
+export { v as alias } from "./dep.mjs";
+dep:
+export let v = 1;
