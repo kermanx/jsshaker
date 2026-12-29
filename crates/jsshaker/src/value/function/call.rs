@@ -64,7 +64,7 @@ impl<'a> FunctionValue<'a> {
     }
 
     if !include && self.widen_repeated_call(analyzer, dep, this, args) {
-      return analyzer.factory.unknown;
+      return if IS_CTOR { analyzer.factory.unknown } else { self.widened_return(analyzer) };
     }
     let track_deps =
       cache_key.map(|_| FnCacheTrackDeps::wrap::<false>(analyzer, call_id, &mut this, &mut args));

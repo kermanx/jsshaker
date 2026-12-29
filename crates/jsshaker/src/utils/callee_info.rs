@@ -4,12 +4,17 @@ use oxc::{
   allocator,
   ast::{
     AstKind,
-    ast::{ArrowFunctionExpression, Class, Function, MethodDefinition, PropertyKind},
+    ast::{
+      ArrowFunctionExpression, Class, Expression, Function, MethodDefinition, PropertyKind,
+      ReturnStatement,
+    },
   },
   semantic::ScopeId,
   span::{GetSpan, Span},
 };
+use oxc_ast_visit::Visit;
 use oxc_index::define_nonmax_u32_index_type;
+use oxc_syntax::scope::ScopeFlags;
 
 use super::ast::AstKind2;
 use crate::{analyzer::Analyzer, entity::Entity, module::ModuleId, value::bound::BoundFunction};
@@ -86,6 +91,29 @@ impl hash::Hash for CalleeNode<'_> {
 }
 
 impl<'a> CalleeNode<'a> {
+  pub(crate) fn returns_undefined(self) -> bool {
+    let body = match self {
+      CalleeNode::Function(f) if !f.r#async && !f.generator => f.body.as_deref(),
+      CalleeNode::ArrowFunctionExpression(f) if !f.r#async && !f.expression => Some(&*f.body),
+      _ => None,
+    };
+    let Some(body) = body else { return false };
+
+    // Only a return in this body can supply a value. Skip nested
+    // functions and all expressions, including arrows.
+    struct ReturnsValue(bool);
+    impl<'a> Visit<'a> for ReturnsValue {
+      fn visit_expression(&mut self, _: &Expression<'a>) {}
+      fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
+      fn visit_return_statement(&mut self, node: &ReturnStatement<'a>) {
+        self.0 |= node.argument.is_some();
+      }
+    }
+    let mut visitor = ReturnsValue(false);
+    visitor.visit_function_body(body);
+    !visitor.0
+  }
+
   pub fn is_generator(self) -> bool {
     match self {
       CalleeNode::Function(f) => f.generator,

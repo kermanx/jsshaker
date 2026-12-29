@@ -5,7 +5,7 @@ pub mod cache;
 pub mod call;
 pub mod stats;
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 
 use oxc::span::GetSpan;
 
@@ -41,6 +41,7 @@ pub struct FunctionValue<'a> {
   body_included: Cell<Option<&'a FnCacheTrackDeps<'a>>>,
 
   cache: FnCache<'a>,
+  returns_undefined: OnceCell<bool>,
 }
 
 impl<'a> ValueTrait<'a> for FunctionValue<'a> {
@@ -120,7 +121,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     if let Some(track_deps) = self.body_included.get() {
       analyzer.global_effect();
       track_deps.assoc::<false>(analyzer, dep, this, &args);
-      return analyzer.factory.unknown;
+      return self.widened_return(analyzer);
     }
 
     if self.check_recursion(analyzer) {
@@ -129,7 +130,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
       // Inclusion consumes return dependencies. The call at the limit can
       // still return, just like later calls to the already included body.
       self.include_body(analyzer, this, args);
-      return analyzer.factory.unknown;
+      return self.widened_return(analyzer);
     }
 
     self.call_impl::<false>(analyzer, dep, this, args, false)
@@ -263,6 +264,16 @@ impl<'a> FunctionValue<'a> {
     self.statics.get_property(analyzer, self, dep, builtin_string!("prototype"))
   }
 
+  // Entering a cycle through a different function can move the recursion
+  // cutoff. Keep facts that hold for every possible invocation.
+  fn widened_return(&self, analyzer: &Analyzer<'a>) -> Entity<'a> {
+    if *self.returns_undefined.get_or_init(|| self.callee.node.returns_undefined()) {
+      analyzer.factory.undefined
+    } else {
+      analyzer.factory.unknown
+    }
+  }
+
   fn check_recursion(&self, analyzer: &Analyzer<'a>) -> bool {
     if self.finite_recursion {
       return false;
@@ -384,6 +395,7 @@ impl<'a> Analyzer<'a> {
       body_pending: Cell::new(false),
       body_included: Cell::new(None),
       cache: FnCache::new_in(self.allocator),
+      returns_undefined: OnceCell::new(),
     });
 
     // A component can recursively create a fresh closure on every render.
