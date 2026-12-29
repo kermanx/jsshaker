@@ -3,57 +3,30 @@ source: crates/jsshaker/tests/mod.rs
 expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/delete_failures.js
 ---
+function attempt(fn) {
+	try {
+		effect(fn());
+	} catch (e) {
+		effect(e.name);
+	}
+}
 const frozen = { x: 1 };
 Object.freeze(frozen);
-try {
-	effect(delete frozen.x);
-} catch (error) {
-	effect("frozen", error.name);
-}
+attempt(() => delete frozen.x);
 const defined = {};
 Object.defineProperty(defined, "x", { value: 1 });
-try {
-	delete defined.x;
-} catch (error) {
-	effect("descriptor", error.name, defined.x);
-}
-try {
-	delete "😀"[1];
-} catch (error) {
-	effect("string index", error.name);
-}
+attempt(() => delete defined.x);
+attempt(() => delete "😀"[1]);
 effect(true);
-try {
-	delete [,].length;
-} catch (error) {
-	effect("array length", error.name);
-}
-try {
-	effect(delete [
-		,
-		,
-		,
-	].length);
-} catch (error) {
-	effect("array length result", error.name);
-}
+attempt(() => {
+	delete [].length;
+});
+attempt(() => delete [,].length);
 effect(true);
-try {
-	delete (void 0)._;
-} catch (error) {
-	effect("chain boundary", error.name);
-}
-try {
-	delete { a: null }.a[effect("key"), "_"];
-} catch (error) {
-	effect("null receiver", error.name);
-}
-const proxy = new Proxy({}, { deleteProperty(__unused_99AE, key) {
+attempt(() => delete (void 0)._);
+attempt(() => delete { a: null }.a[effect("key"), "_"]);
+const proxy = new Proxy({}, { deleteProperty(__unused_0086, key) {
 	effect("delete trap", key);
 	return false;
 } });
-try {
-	effect(delete proxy?.x);
-} catch (error) {
-	effect("proxy", error.name);
-}
+attempt(() => delete proxy?.x);

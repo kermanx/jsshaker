@@ -1,59 +1,26 @@
+function attempt(fn) {
+  try { effect(fn()); } catch (e) { effect(e.name); }
+}
+
 const frozen = { x: 1 };
 Object.freeze(frozen);
-try {
-  effect(delete frozen?.x);
-} catch (error) {
-  effect("frozen", error.name);
-}
+attempt(() => delete frozen?.x);
 
 const defined = {};
 Object.defineProperty(defined, "x", { value: 1 });
-try {
-  delete defined.x;
-} catch (error) {
-  effect("descriptor", error.name, defined.x);
-}
+attempt(() => delete defined.x);
 
-try {
-  delete "😀"?.[1];
-} catch (error) {
-  effect("string index", error.name);
-}
+attempt(() => delete "😀"?.[1]);
 effect(delete "😀"?.[2]);
-
-try {
-  delete [1]?.length;
-} catch (error) {
-  effect("array length", error.name);
-}
-try {
-  effect(delete ([1, 2, 3])?.length);
-} catch (error) {
-  effect("array length result", error.name);
-}
+attempt(() => { delete []?.length; });
+attempt(() => delete [1]?.length);
 
 const absent = null;
 effect(delete absent?.value.x);
-try {
-  delete (absent?.value).x;
-} catch (error) {
-  effect("chain boundary", error.name);
-}
-
-try {
-  delete ({ nested: null })?.nested[effect("key"), "x"];
-} catch (error) {
-  effect("null receiver", error.name);
-}
+attempt(() => delete (absent?.value).x);
+attempt(() => delete ({ nested: null })?.nested[effect("key"), "x"]);
 
 const proxy = new Proxy({}, {
-  deleteProperty(target, key) {
-    effect("delete trap", key);
-    return false;
-  },
+  deleteProperty(_, key) { effect("delete trap", key); return false; }
 });
-try {
-  effect(delete proxy?.x);
-} catch (error) {
-  effect("proxy", error.name);
-}
+attempt(() => delete proxy?.x);
