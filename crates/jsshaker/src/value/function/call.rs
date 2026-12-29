@@ -119,7 +119,7 @@ impl<'a> FunctionValue<'a> {
     mut args: ArgumentsValue<'a>,
   ) -> bool {
     const MAX_SPECIALIZATIONS: u8 = 8;
-    let start = analyzer.callback_base.unwrap_or(0);
+    let start = analyzer.callback_base.unwrap_or(0).max(analyzer.specialization_base);
     let calls = &analyzer.scoping.call[start..];
     let Some(first) = calls
       .iter()
