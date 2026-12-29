@@ -97,6 +97,24 @@ impl<'a> Analyzer<'a> {
     register: bool,
     runner: Runner<'a>,
   ) -> Entity<'a> {
+    #[cfg(feature = "flame")]
+    let _kind = &format!("{_kind}@{:06X}", (Rc::as_ptr(&runner) as *const () as usize) & 0xFFFFFF);
+    let (result, data) = self.run_to_stability(_kind, drain, register, |analyzer| runner(analyzer));
+    if !self.analysis_aborted()
+      && let Some(register_deps) = data.register_deps
+    {
+      self.register_exhaustive_callbacks(drain, runner, register_deps);
+    }
+    result
+  }
+
+  pub(crate) fn run_to_stability(
+    &mut self,
+    _kind: &str,
+    drain: bool,
+    register: bool,
+    mut run: impl FnMut(&mut Analyzer<'a>) -> Entity<'a>,
+  ) -> (Entity<'a>, Box<ExhaustiveData<'a>>) {
     self.push_cf_scope(
       CfScopeKind::Exhaustive(Box::new(ExhaustiveData {
         drain,
@@ -117,13 +135,9 @@ impl<'a> Analyzer<'a> {
       }
       self.cf_scope_mut().exited = None;
       #[cfg(feature = "flame")]
-      let _scope_guard = flame::start_guard(format!(
-        "!{_kind}@{:06X} x{}",
-        (Rc::as_ptr(&runner) as *const () as usize) & 0xFFFFFF,
-        round_counter
-      ));
+      let _scope_guard = flame::start_guard(format!("!{_kind} x{round_counter}"));
 
-      let ret = self.with_analysis_frame(|analyzer| runner(analyzer));
+      let ret = self.with_analysis_frame(&mut run);
       first_ret.get_or_insert(ret);
 
       if !self.cf_scope_mut().post_exhaustive_iterate() {
@@ -134,12 +148,7 @@ impl<'a> Analyzer<'a> {
     let CfScopeKind::Exhaustive(data) = scope.kind else {
       unreachable!();
     };
-    if !self.analysis_aborted()
-      && let Some(register_deps) = data.register_deps
-    {
-      self.register_exhaustive_callbacks(drain, runner, register_deps);
-    }
-    first_ret.unwrap_or(self.factory.unknown)
+    (first_ret.unwrap_or(self.factory.unknown), data)
   }
 
   fn register_exhaustive_callbacks(

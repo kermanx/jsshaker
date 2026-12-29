@@ -1,4 +1,5 @@
 use oxc::semantic::SymbolId;
+use rustc_hash::FxHashSet;
 
 use crate::{
   Analyzer,
@@ -18,6 +19,23 @@ pub enum ReadWriteTarget<'a> {
   ObjectField(ObjectId, PropertyKeyValue<'a>),
   __Object(ObjectId),
   Array(ObjectId),
+}
+
+#[derive(Debug, Default)]
+pub struct BranchAccesses<'a> {
+  reads: FxHashSet<ReadWriteTarget<'a>>,
+  writes: FxHashSet<ReadWriteTarget<'a>>,
+}
+
+impl BranchAccesses<'_> {
+  /// Check across alternatives only. A read and write inside one arm
+  /// follow JavaScript evaluation order.
+  pub fn merge(&mut self, arm: Self) -> bool {
+    let conflict = !self.reads.is_disjoint(&arm.writes) || !self.writes.is_disjoint(&arm.reads);
+    self.reads.extend(arm.reads);
+    self.writes.extend(arm.writes);
+    conflict
+  }
 }
 
 impl<'a> ReadWriteTarget<'a> {
@@ -56,12 +74,17 @@ impl<'a> Analyzer<'a> {
     let mut tracker_dep = None;
     // Share the outermost existing tracker with any new inner summaries.
     for scope in self.scoping.cf.iter_stack_mut().skip(target_depth) {
-      if let CfScopeKind::Dispatch { first_new, guards } = &mut scope.kind
-        && let ReadWriteTarget::FunctionBody(id) = target
-        && id < *first_new
-        && let Some(TrackReadCacheable::InvalidatedBy(guard)) = cacheable
+      if let CfScopeKind::Dispatch(accesses) = &mut scope.kind
+        && !matches!(cacheable, Some(TrackReadCacheable::Immutable))
       {
-        guards.push(guard);
+        accesses.reads.insert(target);
+        accesses.reads.extend(target.object_read_extra());
+      }
+      // A published function is already using the shared body. Its caller
+      // no longer depends on the earlier specialization.
+      if matches!((target, cacheable), (ReadWriteTarget::FunctionBody(_), Some(TrackReadCacheable::InvalidatedBy(flag))) if flag.get())
+      {
+        continue;
       }
       if let Some(data) = scope.fn_cache_tracking_data_mut() {
         data.track_read(&mut self.assoc_deps, target, cacheable, &mut tracker_dep);
@@ -101,6 +124,15 @@ impl<'a> Analyzer<'a> {
     let mut must_mark = true;
     for depth in scope_depth..self.scoping.cf.stack_len() {
       let scope = self.scoping.cf.data_at_mut(depth);
+      if let CfScopeKind::Dispatch(accesses) = &mut scope.kind {
+        accesses.writes.insert(target);
+        accesses.writes.extend(target.object_write_extra());
+      }
+      // Publication already invalidates cached calls via their registration
+      // flag and notifies callbacks when the shared body is installed.
+      if matches!(target, ReadWriteTarget::FunctionBody(_)) {
+        continue;
+      }
       // A replayable write would have to preserve both order and control
       // dependencies. A conditional write can leave an earlier write visible.
       if let Some(data) = scope.fn_cache_tracking_data_mut() {

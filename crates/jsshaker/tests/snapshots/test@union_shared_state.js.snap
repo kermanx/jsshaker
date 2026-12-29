@@ -1,0 +1,30 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/union_shared_state.js
+---
+let count = 0;
+function helper(value) {
+	return value + 1;
+}
+function send() {
+	expose(helper);
+}
+function use() {
+	log(++count, helper(1));
+}
+(flag ? use : send)();
+log(count);
+let active = false;
+const state = { a: 0 };
+function render() {
+	log(state.a, 4);
+}
+function transfer() {
+	if (active) state.a = 1;
+}
+function update() {
+	active = true;
+}
+(first ? render : second ? transfer : update)();
+log(active, state.a);

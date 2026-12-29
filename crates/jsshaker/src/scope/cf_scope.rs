@@ -28,7 +28,7 @@ pub enum CfScopeKind<'a> {
 
   Dependent,
   NonDet,
-  Dispatch { first_new: crate::utils::CalleeInstanceId, guards: Vec<&'a std::cell::Cell<bool>> },
+  Dispatch(crate::analyzer::rw_tracking::BranchAccesses<'a>),
   Exhaustive(Box<ExhaustiveData<'a>>),
   ExitBlocker(Option<usize>),
 }
