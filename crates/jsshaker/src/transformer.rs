@@ -53,35 +53,6 @@ pub struct Transformer<'a> {
 }
 
 impl<'a> Transformer<'a> {
-  /// Keep a folded wrapper from turning into a direct anonymous function initializer.
-  /// Parentheses retain function name inference, while sequences, logical expressions, and
-  /// conditionals do not. If folding erased one of those wrappers, preserve that distinction.
-  pub fn prevent_inferred_function_name(
-    &self,
-    original: &Expression<'a>,
-    transformed: Option<Expression<'a>>,
-  ) -> Option<Expression<'a>> {
-    if matches!(
-      original.without_parentheses(),
-      Expression::FunctionExpression(_)
-        | Expression::ArrowFunctionExpression(_)
-        | Expression::ClassExpression(_)
-    ) {
-      return transformed;
-    }
-
-    let transformed = transformed?;
-    if !transformed.is_anonymous_function_definition() {
-      return Some(transformed);
-    }
-
-    let span = transformed.span();
-    let mut expressions = self.ast.vec();
-    expressions.push(self.build_unused_expression(SPAN));
-    expressions.push(transformed);
-    Some(self.ast.expression_sequence(span, expressions))
-  }
-
   pub fn new(
     config: &'a TreeShakeConfig,
     allocator: &'a Allocator,
