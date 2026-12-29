@@ -13,7 +13,7 @@ use crate::{
   entity::Entity,
   transformer::Transformer,
   utils::CalleeNode,
-  value::{cache::FnCacheTrackingData, call::FnCallInfo},
+  value::{TypeofResult, cache::FnCacheTrackingData, call::FnCallInfo},
 };
 
 impl<'a> Analyzer<'a> {
@@ -68,8 +68,20 @@ impl<'a> Analyzer<'a> {
       analyzer.push_call_scope(info, node.r#async, node.generator);
 
       let factory = analyzer.factory;
+      let mut this = info.this;
+      // OrdinaryCallBindThis uses the callee's strictness. Non-strict
+      // functions substitute the global object or box primitive receivers.
+      if analyzer.config.script
+        && !analyzer.semantic().scoping().scope_flags(node.scope_id()).is_strict_mode()
+      {
+        this = match this.test_nullish() {
+          Some(true) => factory.computed(analyzer.builtins.globals["globalThis"], this),
+          Some(false) if !this.test_typeof().intersects(TypeofResult::_Primitive) => this,
+          _ => factory.computed_unknown(this),
+        };
+      }
       let variable_scope = analyzer.variable_scope_mut();
-      variable_scope.this = Some(info.this);
+      variable_scope.this = Some(this);
       variable_scope.super_class = info.include.then_some(factory.unknown);
       variable_scope.arguments =
         Some((info.args, factory.vec(/* later filled by formal parameters */)));

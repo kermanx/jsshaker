@@ -13,6 +13,7 @@ fn do_tree_shake(input: String) -> String {
   let branch_folding = !input.contains("@no-branch-folding");
   let smallest = input.contains("@smallest");
   let advanced = !input.contains("@no-advanced");
+  let script = input.contains("@script");
   let react_jsx = input.contains("@react-jsx");
   let mangle_only = input.contains("@mangle-only");
   let result = tree_shake(
@@ -31,6 +32,7 @@ fn do_tree_shake(input: String) -> String {
         config.folding = folding;
         config.branch_folding = branch_folding;
         config.advanced = advanced;
+        config.script = script;
         config
       },
       minify_options: do_minify.then(|| MinifierOptions { mangle: None, ..Default::default() }),
