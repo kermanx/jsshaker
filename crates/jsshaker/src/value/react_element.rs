@@ -6,12 +6,12 @@ use super::{
 };
 use crate::{
   analyzer::{Analyzer, Factory},
-  builtin_string,
+  builtin_atom, builtin_string,
   dep::{CustomDepTrait, Dep, DepVec},
   entity::Entity,
   use_included_flag,
   utils::CalleeInfo,
-  value::{ObjectId, ObjectPrototype},
+  value::{ObjectId, ObjectPrototype, PropertyKeyValue},
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -37,6 +37,27 @@ impl<'a> CustomDepTrait<'a> for ComponentResult<'a> {
 }
 
 impl<'a> Analyzer<'a> {
+  pub(crate) fn create_react_element(
+    &mut self,
+    dep: Dep<'a>,
+    tag: Entity<'a>,
+    props: Entity<'a>,
+  ) -> Entity<'a> {
+    // React can read defaultProps at element creation, before any later
+    // assignment or deletion. Whether it supplies them depends on the runtime.
+    let defaults = PropertyKeyValue::String(builtin_atom!("defaultProps"));
+    if tag.test_typeof().intersects(TypeofResult::Function)
+      && tag.test_has_own(self, defaults, false) != Some(false)
+    {
+      // Even an unused element can invoke a static accessor.
+      self.include((dep, tag, props));
+      self.global_effect();
+      return self.factory.unknown;
+    }
+    let props = self.factory.computed(props, dep);
+    self.factory.computed(self.factory.react_element(tag, props), dep)
+  }
+
   pub(super) fn render_component(
     &mut self,
     component: Value<'a>,
