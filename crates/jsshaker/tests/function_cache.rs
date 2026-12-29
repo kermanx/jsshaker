@@ -22,6 +22,46 @@ fn shake(source: &str, advanced: bool, enable_fn_cache: bool) -> (String, usize)
   (code.clone(), result.fn_stats.unwrap().overall.cache_hits)
 }
 
+#[test]
+fn function_declaration_spans_survive_tree_shake() {
+  let result = tree_shake(
+    JsShakerOptions {
+      vfs: SingleFileFs(
+        "function plain() {}\nconst arrow = () => 1;\nconst object = { method() {}, get value() { return 2; } };\nclass Box { method() {} }"
+          .into(),
+      ),
+      config: TreeShakeConfig {
+        enable_fn_stats: true,
+        ..TreeShakeConfig::recommended()
+      },
+      minify_options: None,
+      codegen_options: Default::default(),
+      source_map: false,
+    },
+    SingleFileFs::ENTRY_PATH.into(),
+  );
+  assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+
+  // The public call has returned, so function declaration metadata outlives the AST arena.
+  let mut declarations: Vec<_> = result
+    .fn_stats
+    .unwrap()
+    .overall
+    .function_declarations
+    .into_iter()
+    .map(|declaration| format!("{declaration:?}"))
+    .collect();
+  declarations.sort();
+  assert_snapshot!(declarations.join("\n"), @r#"
+    ArrowFunctionExpression(34-41)
+    ClassConstructor(102-127)
+    Function(0-19)
+    Function(120-125)
+    Function(66-71)
+    Function(82-98)
+    "#);
+}
+
 fn cached(source: &str) -> String {
   assert_eq!(shake(source, false, true).0, shake(source, false, false).0, "{source}");
   let (code, hits) = shake(source, true, true);
