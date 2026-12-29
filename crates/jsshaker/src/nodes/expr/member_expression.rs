@@ -29,7 +29,11 @@ impl<'a> MemberExpressionReference<'a> {
         && self.key.test_typeof().intersects(TypeofResult::Object | TypeofResult::Function)
       {
         // Keep the access when converting the key can call user code.
-        analyzer.include((AstKind2::MemberExpression(self.node), self.key));
+        analyzer.include((
+          AstKind2::MemberExpression(self.node),
+          self.object.get_shallow_dep(analyzer.factory),
+          self.key,
+        ));
         analyzer.global_effect();
       }
       let key = self.key.coerce_property_key(analyzer);
