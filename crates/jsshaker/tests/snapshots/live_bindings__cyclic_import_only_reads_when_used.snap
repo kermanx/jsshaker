@@ -1,0 +1,13 @@
+---
+source: crates/jsshaker/tests/live_bindings.rs
+expression: "format!(\"diagnostics: {:?}\\nentry:\\n{}\\ndep:\\n{}\", result.diagnostics,\nresult.codegen_return[\"entry.mjs\"].code,\nresult.codegen_return[\"dep.mjs\"].code)"
+---
+diagnostics: {}
+entry:
+import {} from "./dep.mjs";
+export let v = 0;
+v++;
+console.log(1);
+
+dep:
+import {} from "./entry.mjs";

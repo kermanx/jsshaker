@@ -1,0 +1,8 @@
+---
+source: crates/jsshaker/tests/live_bindings.rs
+expression: "format!(\"diagnostics: {:?}\\ndep:\\n{}\", result.diagnostics,\nresult.codegen_return[\"dep.mjs\"].code)"
+---
+diagnostics: {"Cannot access variable before initialization at dep.mjs:1:32-1:33"}
+dep:
+import { v } from "./entry.mjs";
+v;

@@ -1,0 +1,20 @@
+---
+source: crates/jsshaker/tests/live_bindings.rs
+expression: "format!(\"diagnostics: {:?}\\nentry:\\n{}\\na:\\n{}\\nb:\\n{}\", result.diagnostics,\nresult.codegen_return[\"entry.mjs\"].code, result.codegen_return[\"a.mjs\"].code,\nresult.codegen_return[\"b.mjs\"].code)"
+---
+diagnostics: {}
+entry:
+import(flag ? "./a.mjs" : "./b.mjs");
+export const ready = true;
+
+a:
+import {} from "./entry.mjs";
+{
+	console.log("ok");
+}
+
+b:
+export function then(resolve) {
+	console.log("loaded");
+	resolve();
+}

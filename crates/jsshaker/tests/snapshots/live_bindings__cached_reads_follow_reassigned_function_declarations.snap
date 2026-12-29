@@ -1,0 +1,7 @@
+---
+source: crates/jsshaker/tests/live_bindings.rs
+expression: "result.codegen_return[\"entry.mjs\"].code"
+---
+import {} from "./dep.mjs";
+console.log(1);
+console.log(7);
