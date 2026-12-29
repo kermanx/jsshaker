@@ -41,7 +41,12 @@ impl<'a> Analyzer<'a> {
       if same_chain {
         let (scope_count, callee, undefined, object) =
           self.exec_member_expression_read_in_chain(member_expr)?;
-        Ok((scope_count, callee, undefined, self.factory.computed(this_for_member(self, object), dep)))
+        Ok((
+          scope_count,
+          callee,
+          undefined,
+          self.factory.computed(this_for_member(self, object), dep),
+        ))
       } else {
         let result = self.exec_member_expression_read_in_chain(member_expr);
         Ok(match result {
