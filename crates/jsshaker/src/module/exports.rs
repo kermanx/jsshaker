@@ -155,16 +155,17 @@ impl<'a> Analyzer<'a> {
   }
 
   fn read_link(&mut self, link: Link<'a>, escaping: bool) -> EntityOrTDZ<'a> {
-    // A lazy root can run before, after, or without any of its siblings.
-    // Its imports may already have been mutated, even if we discover the
-    // sibling later. Only immutable primitive values cross this boundary.
+    // Lazy roots and importers waiting for top-level await can observe
+    // sibling writes in a different order. Only immutable primitives
+    // retain their known values across this boundary.
     let deferred = !escaping
-      && self.module_info().lazy_root.is_some_and(|root| match link.binding {
-        Binding::Local(id, _) | Binding::Default(id) | Binding::Namespace(id) => {
-          self.modules.modules[id].lazy_root != Some(root)
-        }
-        _ => false,
-      });
+      && (self.module_info().async_evaluation
+        || self.module_info().lazy_root.is_some_and(|root| match link.binding {
+          Binding::Local(id, _) | Binding::Default(id) | Binding::Namespace(id) => {
+            self.modules.modules[id].lazy_root != Some(root)
+          }
+          _ => false,
+        }));
     let value = match link.binding {
       Binding::Local(id, symbol) => {
         let module = &self.modules.modules[id];
