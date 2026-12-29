@@ -127,7 +127,10 @@ impl<'a> Transformer<'a> {
       None => None,
     };
 
-    transformed_items.truncate(used_length);
+    // A retained rest parameter starts after every original positional slot.
+    if transformed_rest.is_none() {
+      transformed_items.truncate(used_length);
+    }
 
     self.ast.formal_parameters(*span, *kind, transformed_items, transformed_rest)
   }
