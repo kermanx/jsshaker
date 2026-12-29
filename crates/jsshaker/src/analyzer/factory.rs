@@ -182,6 +182,10 @@ impl<'a> Factory<'a> {
     vec
   }
 
+  pub fn next_instance_id(&self) -> CalleeInstanceId {
+    CalleeInstanceId::from_usize(self.instance_id_counter.get())
+  }
+
   pub fn alloc_instance_id(&self) -> CalleeInstanceId {
     let id = self.instance_id_counter.get();
     self.instance_id_counter.set(id + 1);

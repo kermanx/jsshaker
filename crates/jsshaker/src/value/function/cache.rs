@@ -1,13 +1,14 @@
 use std::cell::RefCell;
 
-use oxc::allocator;
+use oxc::{allocator, semantic::SymbolId};
 
 use crate::{
   Analyzer,
   analyzer::rw_tracking::{ReadWriteTarget, TrackReadCacheable},
   dep::{AssocDepMap, Dep, DepAtom, EntityTrackerDep},
   entity::Entity,
-  scope::variable_scope::EntityOrTDZ,
+  scope::VariableScopeId,
+  utils::CalleeInstanceId,
   value::{ArgumentsValue, cacheable::Cacheable, call::FnCallInfo},
 };
 
@@ -19,28 +20,18 @@ pub struct FnCachedInput<'a> {
   pub rest: Option<&'a Cacheable<'a>>,
 }
 
-#[derive(Debug)]
-pub struct FnCachedEffects<'a> {
-  pub reads: allocator::HashMap<'a, ReadWriteTarget<'a>, (EntityOrTDZ<'a>, EntityTrackerDep)>,
-  pub writes: allocator::HashMap<'a, ReadWriteTarget<'a>, (bool, Entity<'a>)>,
-}
+type FnReads<'a> =
+  allocator::HashMap<'a, (VariableScopeId, SymbolId), (Entity<'a>, EntityTrackerDep)>;
 
 #[derive(Debug, Default)]
 pub enum FnCacheTrackingData<'a> {
   #[default]
   UnTrackable,
   Tracked {
-    effects: FnCachedEffects<'a>,
+    reads: FnReads<'a>,
+    first_function: CalleeInstanceId,
+    first_symbol: SymbolId,
   },
-}
-
-impl<'a> FnCachedEffects<'a> {
-  pub fn new_in(allocator: &'a allocator::Allocator) -> Self {
-    Self {
-      reads: allocator::HashMap::new_in(allocator),
-      writes: allocator::HashMap::new_in(allocator),
-    }
-  }
 }
 
 impl<'a> FnCacheTrackingData<'a> {
@@ -48,11 +39,15 @@ impl<'a> FnCacheTrackingData<'a> {
     Self::default()
   }
 
-  pub fn new_in(allocator: &'a allocator::Allocator, info: FnCallInfo<'a>) -> Self {
-    if let Some(_cache_key) = info.cache_key {
-      Self::Tracked { effects: FnCachedEffects::new_in(allocator) }
+  pub fn new(analyzer: &Analyzer<'a>, info: FnCallInfo<'a>) -> Self {
+    if info.cache_key.is_some() {
+      Self::Tracked {
+        reads: allocator::HashMap::new_in(analyzer.allocator),
+        first_function: analyzer.factory.next_instance_id(),
+        first_symbol: analyzer.symbol_registry.next_symbol_id(),
+      }
     } else {
-      FnCacheTrackingData::UnTrackable
+      Self::UnTrackable
     }
   }
 
@@ -63,47 +58,23 @@ impl<'a> FnCacheTrackingData<'a> {
     cacheable: Option<TrackReadCacheable<'a>>,
     tracker_dep: &mut Option<EntityTrackerDep>,
   ) {
-    let Self::Tracked { effects, .. } = self else {
+    let Self::Tracked { reads, .. } = self else {
       return;
     };
-    let Some(cacheable) = cacheable else {
-      *self = Self::UnTrackable;
-      return;
-    };
-    let TrackReadCacheable::Mutable(current_value) = cacheable else {
-      return;
-    };
-    match effects.reads.entry(target) {
-      allocator::hash_map::Entry::Occupied(v) => {
-        // TODO: Remove these?
-        if match (v.get().0, current_value) {
-          (Some(e1), Some(e2)) => !e1.exactly_same(e2),
-          (None, None) => false,
-          _ => true,
-        } {
-          *self = Self::UnTrackable;
-        }
+    match (target, cacheable) {
+      (_, Some(TrackReadCacheable::Immutable)) => {}
+      (
+        ReadWriteTarget::Variable(scope, symbol),
+        Some(TrackReadCacheable::Mutable(Some(value))),
+      ) => {
+        // Every use must carry the tracker, even if earlier reads were discarded.
+        let (_, tracker) = reads.entry((scope, symbol)).or_insert_with(|| {
+          (value, tracker_dep.unwrap_or_else(|| assoc_deps.alloc_entity_tracker()))
+        });
+        *tracker_dep = Some(*tracker);
       }
-      allocator::hash_map::Entry::Vacant(v) => {
-        let atom = *tracker_dep.get_or_insert_with(|| assoc_deps.alloc_entity_tracker());
-        v.insert((current_value, atom));
-      }
+      _ => *self = Self::UnTrackable,
     }
-  }
-
-  pub fn track_write(
-    &mut self,
-    target: ReadWriteTarget<'a>,
-    cacheable: Option<(bool, Entity<'a>)>,
-  ) {
-    let Self::Tracked { effects, .. } = self else {
-      return;
-    };
-    let Some(cacheable) = cacheable else {
-      *self = Self::UnTrackable;
-      return;
-    };
-    effects.writes.insert(target, cacheable);
   }
 }
 
@@ -181,7 +152,7 @@ impl<'a> FnCacheTrackDeps<'a> {
 #[derive(Debug)]
 pub struct FnCachedInfo<'a> {
   track_deps: FnCacheTrackDeps<'a>,
-  effects: FnCachedEffects<'a>,
+  reads: FnReads<'a>,
   has_global_effects: bool,
   ret: Entity<'a>,
 }
@@ -278,34 +249,39 @@ impl<'a> FnCache<'a> {
       return None;
     };
 
-    for (&target, &(last_value, tracking_dep)) in &cached.effects.reads {
-      let current_value = analyzer.get_rw_target_current_value(target);
-      match (last_value, current_value) {
-        (Some(e1), Some(e2)) => {
-          if !e1.exactly_same(e2) {
-            let c1 = e1.as_cacheable(analyzer.factory)?;
-            let c2 = e2.as_cacheable(analyzer.factory)?;
-            if c1.is_compatible(&c2) {
-              analyzer.add_assoc_entity_dep(tracking_dep, e2);
-            } else {
-              if let Some(stats) = &analyzer.fn_stats {
-                let mut stats = stats.borrow_mut();
-                stats.overall.miss_read_dep_incompatible += 1;
-                stats.get_or_create_fn_stats(fn_name).miss_read_dep_incompatible += 1;
-              }
-              return None;
-            }
-          }
+    for (&(scope, symbol), &(last_value, _)) in &cached.reads {
+      let variable = analyzer.scoping.variable.get(scope).variables[&symbol].borrow();
+      let compatible = variable.exhausted.is_none()
+        && variable.value.is_some_and(|now| {
+          last_value.exactly_same(now)
+            || last_value
+              .as_cacheable(analyzer.factory)
+              .zip(now.as_cacheable(analyzer.factory))
+              .is_some_and(|(before, after)| before.is_compatible(&after))
+        });
+      if !compatible {
+        if let Some(stats) = &analyzer.fn_stats {
+          let mut stats = stats.borrow_mut();
+          stats.overall.miss_read_dep_incompatible += 1;
+          stats.get_or_create_fn_stats(fn_name).miss_read_dep_incompatible += 1;
         }
-        (None, None) => {}
-        _ => {
-          if let Some(stats) = &analyzer.fn_stats {
-            let mut stats = stats.borrow_mut();
-            stats.overall.miss_read_dep_incompatible += 1;
-            stats.get_or_create_fn_stats(fn_name).miss_read_dep_incompatible += 1;
-          }
-          return None;
-        }
+        return None;
+      }
+    }
+
+    // Register reads only after validating the entire entry. A hit is still a
+    // read for enclosing summaries and loops, even if its value is unchanged.
+    for (&(scope, symbol), &(last_value, tracker)) in &cached.reads {
+      let variable = *analyzer.scoping.variable.get(scope).variables[&symbol].borrow();
+      let outer = analyzer.track_read(
+        variable.cf_scope,
+        ReadWriteTarget::Variable(scope, symbol),
+        Some(TrackReadCacheable::Mutable(variable.value)),
+      );
+      if let Some(value) = variable.value
+        && (outer.is_some() || !last_value.exactly_same(value))
+      {
+        analyzer.add_assoc_entity_dep(tracker, analyzer.factory.optional_computed(value, outer));
       }
     }
 
@@ -313,14 +289,6 @@ impl<'a> FnCache<'a> {
       let mut stats = stats.borrow_mut();
       stats.overall.cache_hits += 1;
       stats.get_or_create_fn_stats(fn_name).cache_hits += 1;
-    }
-
-    for (&target, &(non_det, cacheable)) in &cached.effects.writes {
-      analyzer.set_rw_target_current_value(
-        target,
-        analyzer.factory.computed(cacheable, call_dep),
-        non_det,
-      );
     }
 
     let track_deps = cached.track_deps;
@@ -345,7 +313,7 @@ impl<'a> FnCache<'a> {
     has_global_effects: bool,
     fn_name: &str,
   ) {
-    let FnCacheTrackingData::Tracked { effects } = tracking_data else {
+    let FnCacheTrackingData::Tracked { reads, first_function, first_symbol } = tracking_data else {
       if let Some(stats) = &analyzer.fn_stats {
         let mut stats = stats.borrow_mut();
         stats.overall.miss_state_untrackable += 1;
@@ -354,7 +322,10 @@ impl<'a> FnCache<'a> {
       return;
     };
 
-    if !ret.as_cacheable(analyzer.factory).is_some_and(|c| c.is_copyable()) {
+    if !ret
+      .as_cacheable(analyzer.factory)
+      .is_some_and(|c| c.is_copyable(first_function, first_symbol))
+    {
       if let Some(stats) = &analyzer.fn_stats {
         let mut stats = stats.borrow_mut();
         stats.overall.miss_non_copyable_return += 1;
@@ -371,7 +342,7 @@ impl<'a> FnCache<'a> {
     }
 
     if let Ok(mut table) = self.table.try_borrow_mut() {
-      table.insert(key, FnCachedInfo { track_deps, effects, has_global_effects, ret });
+      table.insert(key, FnCachedInfo { track_deps, reads, has_global_effects, ret });
     }
   }
 }

@@ -48,7 +48,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     self.rest.borrow().include(analyzer);
 
     let target_depth = analyzer.find_first_different_cf_scope(self.cf_scope.0);
-    analyzer.track_write(target_depth, ReadWriteTarget::Array(self.array_id()), None);
+    analyzer.track_write(target_depth, ReadWriteTarget::Array(self.array_id()));
     analyzer.request_exhaustive_callbacks(ReadWriteTarget::Array(self.array_id()));
   }
 
@@ -468,7 +468,7 @@ impl<'a> ArrayValue<'a> {
       }
     }
 
-    analyzer.track_write(target_depth, ReadWriteTarget::Array(self.array_id()), None);
+    analyzer.track_write(target_depth, ReadWriteTarget::Array(self.array_id()));
     analyzer.request_exhaustive_callbacks(ReadWriteTarget::Array(self.array_id()));
 
     (is_exhaustive, non_det, exec_deps)

@@ -105,7 +105,7 @@ impl<'a> Analyzer<'a> {
         variable.decl_node = decl_node;
         drop(variable);
         if let Some(new_val) = fn_value {
-          self.write_on_scope(scope, symbol, new_val, false);
+          self.write_on_scope(scope, symbol, new_val);
         }
       } else {
         // Re-declaration
@@ -151,7 +151,7 @@ impl<'a> Analyzer<'a> {
     if variable.kind.is_redeclarable() {
       if let Some(value) = value {
         drop(variable);
-        self.write_on_scope(scope, symbol, self.factory.computed(value, init_node), false);
+        self.write_on_scope(scope, symbol, self.factory.computed(value, init_node));
       } else {
         // Do nothing
       }
@@ -189,6 +189,11 @@ impl<'a> Analyzer<'a> {
     });
 
     let value = if let Some(dep) = variable.exhausted {
+      // A definite assignment may replace this lazy dependency even though
+      // the variable's abstract value stays unknown.
+      if !variable.exhausted_forever && !dep.is_included() {
+        self.invalidate_fn_cache_since(self.find_first_different_cf_scope(variable.cf_scope));
+      }
       drop(variable);
       if let Some(value) = value {
         Some(self.factory.computed(value, dep))
@@ -238,7 +243,6 @@ impl<'a> Analyzer<'a> {
     scope: VariableScopeId,
     symbol: SymbolId,
     new_val: Entity<'a>,
-    force_non_det: bool,
   ) -> bool {
     let Some(variable_cell) = self.variable(scope, symbol) else {
       return false;
@@ -256,10 +260,12 @@ impl<'a> Analyzer<'a> {
       new_val.include(self);
     } else {
       let target_cf_scope = self.find_first_different_cf_scope(variable.cf_scope);
-      let (exec_dep, cf_non_det) = self.get_exec_dep(target_cf_scope);
-      let non_det = force_non_det || cf_non_det;
+      let (exec_dep, non_det) = self.get_exec_dep(target_cf_scope);
 
       if let Some(deps) = &variable.exhausted {
+        if !variable.exhausted_forever && !deps.is_included() {
+          self.invalidate_fn_cache_since(target_cf_scope);
+        }
         let dep = (exec_dep, decl_node, new_val);
         if deps.is_included() {
           drop(variable);
@@ -274,12 +280,8 @@ impl<'a> Analyzer<'a> {
         }
       } else {
         let old_val = variable.value;
-        let mut exhaustive = if old_val.is_some() {
-          // Normal write
-          self.track_write(target_cf_scope, ReadWriteTarget::Variable(scope, symbol), Some(new_val))
-        } else if variable.kind.is_redeclarable() {
-          // Write uninitialized `var`
-          self.track_write(target_cf_scope, ReadWriteTarget::Variable(scope, symbol), Some(new_val))
+        let mut exhaustive = if old_val.is_some() || variable.kind.is_redeclarable() {
+          self.track_write(target_cf_scope, ReadWriteTarget::Variable(scope, symbol))
         } else {
           // TDZ write
           self.handle_tdz();
@@ -433,7 +435,7 @@ impl<'a> Analyzer<'a> {
   pub fn write_symbol(&mut self, symbol: SymbolId, new_val: Entity<'a>) {
     let mut scope = self.scoping.variable.top();
     while let Some(s) = scope {
-      if self.write_on_scope(s, symbol, new_val, false) {
+      if self.write_on_scope(s, symbol, new_val) {
         return;
       }
       scope = self.scoping.variable.get_parent(s);

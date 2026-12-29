@@ -66,6 +66,7 @@ impl<'a> ObjectValue<'a> {
           return self.set_prototype_from_value(analyzer, non_det, dep, key, value);
         }
 
+        let target = ReadWriteTarget::ObjectField(self.object_id(), key_str);
         let exists = if let Some(property) = keyed.get_mut(&key_str) {
           if property.set(
             analyzer,
@@ -78,28 +79,19 @@ impl<'a> ObjectValue<'a> {
             &mut setters,
             &mut deferred_deps,
           ) {
-            analyzer.track_write(
-              target_depth,
-              ReadWriteTarget::ObjectField(self.object_id(), key_literal.into()),
-              None,
-            );
-            analyzer.request_exhaustive_callbacks(ReadWriteTarget::ObjectField(
-              self.object_id(),
-              key_str,
-            ));
+            analyzer.track_write(target_depth, target);
+            analyzer.request_exhaustive_callbacks(target);
           }
           if property.definite {
             continue;
           }
           true
         } else {
-          analyzer
-            .request_exhaustive_callbacks(ReadWriteTarget::ObjectField(self.object_id(), key_str));
           false
         };
 
         if let Some(rest) = &self.rest {
-          rest.borrow_mut().set(
+          if rest.borrow_mut().set(
             analyzer,
             false,
             false,
@@ -109,7 +101,10 @@ impl<'a> ObjectValue<'a> {
             value,
             &mut setters,
             &mut deferred_deps,
-          );
+          ) {
+            analyzer.track_write(target_depth, target);
+            analyzer.request_exhaustive_callbacks(target);
+          }
           continue;
         }
 
@@ -119,6 +114,8 @@ impl<'a> ObjectValue<'a> {
           continue;
         }
 
+        analyzer.track_write(target_depth, target);
+        analyzer.request_exhaustive_callbacks(target);
         if mangable && let Some(key_atom) = key_atom {
           self.add_to_mangling_group(analyzer, key_atom);
         }
@@ -139,10 +136,9 @@ impl<'a> ObjectValue<'a> {
         );
       }
     } else {
-      if is_exhaustive {
-        analyzer.track_write(target_depth, ReadWriteTarget::ObjectAll(self.object_id()), None);
-      }
-      analyzer.request_exhaustive_callbacks(ReadWriteTarget::ObjectAll(self.object_id()));
+      let target = ReadWriteTarget::ObjectAll(self.object_id());
+      analyzer.track_write(target_depth, target);
+      analyzer.request_exhaustive_callbacks(target);
 
       self.disable_mangling(analyzer);
 
@@ -164,6 +160,8 @@ impl<'a> ObjectValue<'a> {
     }
 
     if !setters.is_empty() {
+      // Calling a setter depends on its lookup, but need not change the receiver.
+      analyzer.track_read(self.cf_scope.0, ReadWriteTarget::ObjectAll(self.object_id()), None);
       let non_det = non_det || setters.len() > 1 || setters[0].non_det;
       analyzer.push_cf_scope_with_deps(
         CfScopeKind::Dependent,
@@ -306,6 +304,10 @@ impl<'a> ObjectValue<'a> {
     key: Entity<'a>,
     value: Entity<'a>,
   ) {
+    let target = ReadWriteTarget::ObjectAll(self.object_id());
+    let depth = analyzer.find_first_different_cf_scope_for_object(self.cf_scope);
+    analyzer.track_write(depth, target);
+    analyzer.request_exhaustive_callbacks(target);
     if analyzer.config.precise_dynamic_prototype {
       self.set_prototype(ObjectPrototype::Unknown(analyzer.factory.no_dep));
       return escaped::set_property(analyzer, dep, key, value);
