@@ -13,10 +13,8 @@ impl<'a> Analyzer<'a> {
     self.include((specifier, options));
     if let Some(sources) = specifier.get_literals(self) {
       for source in &sources {
-        if let LiteralValue::String(name, _) = source
-          && let Some(id) = self.resolve_and_parse_module(name)
-        {
-          self.modules.dynamic_imports.push(id);
+        if let LiteralValue::String(name, _) = source {
+          self.queue_dynamic_import(**name);
         }
       }
     }

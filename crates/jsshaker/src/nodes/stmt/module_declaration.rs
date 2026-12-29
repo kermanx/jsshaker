@@ -22,17 +22,16 @@ impl<'a> Analyzer<'a> {
         if let Some(exported) = &node.exported {
           // export * as exported from 'module'
           let dep = AstKind2::ExportAllDeclaration(node);
-          let value =
-            if let Some(module_id) = module.resolved_imports.get(&node.source.value).copied() {
-              ExportedValue::Value(Some(self.modules.modules[module_id].module_object), dep.into())
-            } else {
-              ExportedValue::Unknown(dep.into())
-            };
+          let value = if let Some(module_id) = module.resolved(&node.source.value) {
+            ExportedValue::Value(Some(self.modules.modules[module_id].module_object), dep.into())
+          } else {
+            ExportedValue::Unknown(dep.into())
+          };
           self.module_info_mut().named_exports.insert(exported.name(), value);
         } else {
           // export * from 'module'
-          if let Some(module_id) = module.resolved_imports.get(&node.source.value) {
-            module.reexport_all.insert(*module_id);
+          if let Some(module_id) = module.resolved(&node.source.value) {
+            module.reexport_all.insert(module_id);
           } else {
             module.reexport_unknown = true;
           }
@@ -60,14 +59,14 @@ impl<'a> Analyzer<'a> {
       ModuleDeclaration::ExportNamedDeclaration(node) => {
         if let Some(source) = &node.source {
           // export { ... } from 'module'
-          if let Some(module_id) = module.resolved_imports.get(&source.value) {
+          if let Some(module_id) = module.resolved(&source.value) {
             for specifier in &node.specifiers {
               let exported = specifier.exported.name();
               let local = specifier.local.name();
               module.named_exports.insert(
                 exported,
                 ExportedValue::ReExport(
-                  *module_id,
+                  module_id,
                   local,
                   AstKind2::ExportSpecifier(specifier).into(),
                 ),
@@ -114,7 +113,7 @@ impl<'a> Analyzer<'a> {
   fn declare_import_declaration(&mut self, node: &'a ImportDeclaration<'a>) {
     let Some(specifiers) = &node.specifiers else { return };
     let known = self.builtins.get_known_module(node.source.value.as_str());
-    let resolved = self.module_info().resolved_imports.get(&node.source.value).copied();
+    let resolved = self.module_info().resolved(&node.source.value);
     for specifier in specifiers {
       let local = specifier.local();
       self.declare_binding_identifier(local, None, DeclarationKind::Import);
@@ -357,9 +356,21 @@ impl<'a> Transformer<'a> {
         Some(self.ast.module_declaration_export_default_declaration(*span, declaration).into())
       }
       ModuleDeclaration::ExportAllDeclaration(node) => {
-        if node.exported.is_some() {
-          let need_export = self.is_included(AstKind2::ExportAllDeclaration(node));
-          need_export.then(|| ModuleDeclaration::ExportAllDeclaration(self.clone_node(node)).into())
+        if node.exported.is_some() && !self.is_included(AstKind2::ExportAllDeclaration(node)) {
+          // The dependency still evaluates when its namespace is unused.
+          Some(
+            self
+              .ast
+              .module_declaration_import_declaration(
+                node.span,
+                None,
+                node.source.clone(),
+                None,
+                self.clone_node(&node.with_clause),
+                ImportOrExportKind::Value,
+              )
+              .into(),
+          )
         } else {
           Some(ModuleDeclaration::ExportAllDeclaration(self.clone_node(node)).into())
         }
