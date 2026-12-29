@@ -13,7 +13,8 @@ env:
 
 jobs:
   build:
-    if: startsWith(github.event.head_commit.message, 'chore: release')
+    if: >-
+      startsWith(github.event.head_commit.message, 'chore: release')
     strategy:
       fail-fast: false
       matrix:
