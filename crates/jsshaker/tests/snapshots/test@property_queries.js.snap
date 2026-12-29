@@ -22,6 +22,7 @@ Object.hasOwn(proxy, "x");
 Object.getOwnPropertyDescriptor(proxy, "x");
 "x" in proxy;
 "x" in Object.create(proxy);
+for (__unused__ in proxy);
 ({ ...proxy });
 Object.freeze(new Proxy({}, { preventExtensions(t) {
 	console.log("freeze");
@@ -42,3 +43,4 @@ for (const key in source) {
 	delete source.b;
 	console.log(key);
 }
+var __unused__;

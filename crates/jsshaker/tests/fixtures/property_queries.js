@@ -8,6 +8,7 @@ Object.hasOwn(proxy, "x");
 Object.getOwnPropertyDescriptor(proxy, "x");
 "x" in proxy;
 "x" in Object.create(proxy);
+for (const key in proxy) {}
 ({ ...proxy });
 Object.freeze(new Proxy({}, {
   preventExtensions(t) { console.log("freeze"); return Reflect.preventExtensions(t); },
