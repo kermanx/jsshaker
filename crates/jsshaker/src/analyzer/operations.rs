@@ -314,7 +314,15 @@ impl<'a> Analyzer<'a> {
         if let Some(mangle_constraint) = mangle_constraint {
           factory.mangable(factory.boolean_maybe_unknown(equality), (lhs, rhs), mangle_constraint)
         } else {
-          bool_result(equality)
+          // An identity comparison does not expose a function's properties.
+          let identity = |operand: Entity<'a>| {
+            if operand.test_typeof() == TypeofResult::Function {
+              operand.get_shallow_dep(factory)
+            } else {
+              factory.dep(operand)
+            }
+          };
+          factory.computed(factory.boolean_maybe_unknown(equality), (identity(lhs), identity(rhs)))
         }
       };
 

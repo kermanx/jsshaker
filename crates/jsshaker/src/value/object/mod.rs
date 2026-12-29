@@ -82,6 +82,8 @@ pub struct ObjectValue<'a> {
 impl<'a> ValueTrait<'a> for ObjectValue<'a> {
   fn include(&'a self, analyzer: &mut Analyzer<'a>) {
     if self.immutable {
+      // A fixed set of fields can still expose mutable values through aliases.
+      self.include_as_prototype(analyzer);
       return;
     }
 
