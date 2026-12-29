@@ -1,0 +1,32 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/callback_publication.js
+---
+function make() {
+	return () => 1;
+}
+const shared = make();
+function wrap() {
+	return shared();
+}
+function read() {
+	return [wrap(), 2];
+}
+function publish() {
+	expose(shared);
+}
+subscribe(read, publish);
+function call(cb, n) {
+	if (n) return call(cb, n - 1);
+	return cb();
+}
+function direct() {
+	return call(function(unused) {
+		return 1;
+	}, 0);
+}
+function recurse() {
+	return call(handler, 4);
+}
+subscribe(direct, recurse);

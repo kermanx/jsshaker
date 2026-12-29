@@ -111,7 +111,8 @@ impl<'a> ObjectValue<'a> {
         );
       }
     } else if !self.immutable {
-      let cacheable = self.global_namespace.then_some(TrackReadCacheable::Builtin(&self.included));
+      let cacheable =
+        self.global_namespace.then_some(TrackReadCacheable::InvalidatedBy(&self.included));
       analyzer.track_read(self.cf_scope.0, ReadWriteTarget::ObjectAll(self.object_id()), cacheable);
     }
 
