@@ -13,7 +13,7 @@ use crate::{
   scope::CfScopeId,
   utils::CalleeInstanceId,
   value::{
-    ArgumentsValue, LiteralValue, PureBuiltinFnValue,
+    ArgumentsValue, LiteralValue, ObjectId, PureBuiltinFnValue,
     logical_result::LogicalResultValue,
     never::NeverValue,
     primitive::PrimitiveValue,
@@ -26,6 +26,7 @@ pub struct Factory<'a> {
   pub allocator: &'a Allocator,
   pub root_cf_scope: Option<CfScopeId>,
   instance_id_counter: Cell<usize>,
+  object_id_counter: Cell<usize>,
 
   pub r#true: Entity<'a>,
   pub r#false: Entity<'a>,
@@ -127,6 +128,7 @@ impl<'a> Factory<'a> {
       allocator,
       root_cf_scope: None,
       instance_id_counter: Cell::new(0),
+      object_id_counter: Cell::new(0),
 
       r#true,
       r#false,
@@ -180,6 +182,12 @@ impl<'a> Factory<'a> {
     let mut vec = allocator::Vec::with_capacity_in(1, self.allocator);
     vec.push(v);
     vec
+  }
+
+  pub fn alloc_object_id(&self) -> ObjectId {
+    let id = self.object_id_counter.get();
+    self.object_id_counter.set(id + 1);
+    ObjectId(id)
   }
 
   pub fn next_instance_id(&self) -> CalleeInstanceId {

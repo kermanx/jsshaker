@@ -5,7 +5,7 @@ use crate::{
   dep::EntityTrackerDep,
   module::ModuleId,
   scope::{CfScopeId, VariableScopeId, variable_scope::EntityOrTDZ},
-  value::{ObjectId, PropertyKeyValue, array::ArrayId},
+  value::{ObjectId, PropertyKeyValue},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -15,7 +15,7 @@ pub enum ReadWriteTarget<'a> {
   ObjectAll(ObjectId),
   ObjectField(ObjectId, PropertyKeyValue<'a>),
   __Object(ObjectId),
-  Array(ArrayId),
+  Array(ObjectId),
 }
 
 impl<'a> ReadWriteTarget<'a> {
