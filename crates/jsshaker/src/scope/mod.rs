@@ -109,6 +109,11 @@ impl<'a> Analyzer<'a> {
   }
 
   pub fn pop_call_scope(&mut self) -> (Entity<'a>, FnCacheTrackingData<'a>) {
+    // Keep the creator on the stack so factories returning fresh closures
+    // still hit the recursion limit while widening their results.
+    for closure in std::mem::take(&mut self.call_scope_mut().recursive_closures) {
+      closure.include_body(self, self.factory.unknown, self.factory.unknown_arguments);
+    }
     let scope = self.scoping.call.pop().unwrap();
     let ret_val = scope.ret_val(self);
     let cf_scope = self.pop_cf_scope();

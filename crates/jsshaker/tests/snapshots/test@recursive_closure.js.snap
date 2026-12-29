@@ -1,0 +1,28 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/recursive_closure.js
+---
+function paint() {
+	log(4);
+}
+function palette(again) {
+	var color = paint;
+	function draw() {
+		if (again) palette(false)();
+		color();
+	}
+	return draw;
+}
+palette(true)();
+function counter(again) {
+	var n = 1;
+	function read() {
+		if (again) counter(false)();
+		log(n);
+	}
+	read();
+	n = 2;
+	return read;
+}
+counter(true)();
