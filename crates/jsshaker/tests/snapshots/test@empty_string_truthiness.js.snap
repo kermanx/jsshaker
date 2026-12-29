@@ -1,0 +1,14 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/empty_string_truthiness.js
+---
+function label(base, modifier) {
+	if (modifier) base += "--" + modifier;
+	return base;
+}
+log(label(input, ""), label(input, size));
+function fallback(key) {
+	return key || defaultKey;
+}
+log(fallback(""), fallback(key));
