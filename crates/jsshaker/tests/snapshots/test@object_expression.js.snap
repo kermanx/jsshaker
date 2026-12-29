@@ -12,10 +12,13 @@ export function main() {
 	effect(2);
 	obj3.a;
 	effect(void 0, 3);
-	let __unused_6286 = { ...{ get a() {
-		effect();
-	} } };
-	effect(1);
+	let obj5 = {
+		a: 1,
+		...{ get x() {
+			effect();
+		} }
+	};
+	effect(obj5.a);
 }
 export function modify_self_in_getter() {
 	const { a: __unused_3616, b: changed } = {

@@ -47,21 +47,13 @@ impl<'a> Builtins<'a> {
   }
 
   fn create_object_assign_impl(&self) -> Entity<'a> {
-    self.factory.implemented_builtin_fn("Object.assign", |analyzer, dep, _, args| {
+    self.factory.implemented_builtin_fn("Object.assign", |analyzer, dep, this, args| {
       let target = args.get(analyzer, 0);
 
-      if target.test_typeof().intersects(TypeofResult::_Primitive) {
-        analyzer.push_non_det_cf_scope();
-        let mut deps = analyzer.factory.vec();
-        for source in args.elements.iter().skip(1) {
-          deps.push(source.enumerate_properties(analyzer, dep).into_dep(analyzer));
-        }
-        if let Some(rest) = args.rest {
-          deps.push(rest.enumerate_properties(analyzer, dep).into_dep(analyzer));
-        }
-        target.unknown_mutate(analyzer, (dep, deps));
-        analyzer.pop_cf_scope();
-        return analyzer.factory.computed_unknown((dep, target));
+      // Assign interleaves each source read with a write. A setter could
+      // observe the order or change the next source property.
+      if target.as_object().is_none_or(|object| object.may_have_setters()) {
+        return escaped::builtin_call(analyzer, dep, this, args);
       }
 
       let mut deps = analyzer.factory.vec();
