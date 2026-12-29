@@ -1,0 +1,24 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/union_dispatch.js
+---
+// @react-jsx
+function run(fn) {
+	return [fn(1), 3];
+}
+function send(fn) {
+	expose(fn);
+}
+const use = flag ? run : send;
+log(use((x) => x));
+function Box(fn) {
+	this.value = fn(4);
+}
+const Type = other ? send : Box;
+log(new Type((x) => x + 1));
+const View = visible ? ({ a: show }) => <b>{show(1)}{"3"}</b> : ({ a: show }) => {
+	expose(show);
+	return null;
+};
+mount(<View a={(x) => x} />);
