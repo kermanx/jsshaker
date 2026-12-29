@@ -49,3 +49,13 @@ test("script grammar and source maps apply with optimization disabled", () => {
     "var await = 1;\nf(await);\n", [source], true,
   ]);
 });
+
+test("module output keys are stable across calls and source registration order", () => {
+  const entry = ["entry.mjs", 'import "./b.mjs"; import "./a.mjs";'];
+  const a = ["a.mjs", "first()"];
+  const b = ["b.mjs", "second()"];
+  for (const files of [[entry, a, b], [entry, a, b], [b, a, entry]]) {
+    const { output } = graph(Object.fromEntries(files), "entry.mjs", { advanced: true });
+    assert.deepEqual(Object.keys(output), ["a.mjs", "b.mjs", "entry.mjs"]);
+  }
+});
