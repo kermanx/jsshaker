@@ -188,6 +188,7 @@ impl<'a> Analyzer<'a> {
       return false;
     }
     self.callback_base = Some(self.scoping.call.len());
+    self.callback_cf_base = self.scoping.cf.stack_len();
     let old_callsite = self.scoping.current_callsite;
     let old_try_catch_depth = self.scoping.try_catch_depth.take();
     while !self.pending_deps.is_empty() && !self.analysis_aborted() {
@@ -200,6 +201,7 @@ impl<'a> Analyzer<'a> {
       }
     }
     self.callback_base = None;
+    self.callback_cf_base = 0;
     self.scoping.current_callsite = old_callsite;
     self.scoping.try_catch_depth = old_try_catch_depth;
     !self.analysis_aborted()

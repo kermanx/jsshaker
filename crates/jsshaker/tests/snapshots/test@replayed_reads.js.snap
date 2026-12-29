@@ -1,0 +1,25 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/replayed_reads.js
+---
+export function stream() {
+	let active, last;
+	function draw(from, point) {
+		if (from == null) clear();
+		else log(point);
+	}
+	return [
+		() => {
+			if (active) log(last);
+		},
+		() => {
+			active = true;
+		},
+		() => {
+			draw(null);
+			expose(draw);
+			last = 1;
+		}
+	];
+}

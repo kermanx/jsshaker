@@ -69,7 +69,9 @@ impl<'a> Analyzer<'a> {
     target: ReadWriteTarget<'a>,
     cacheable: Option<TrackReadCacheable<'a>>,
   ) -> Option<EntityTrackerDep> {
-    let target_depth = self.find_first_different_cf_scope(scope);
+    // A replay has its own readers. The frame draining the queue must
+    // still see writes, but it did not perform the replayed reads.
+    let target_depth = self.find_first_different_cf_scope(scope).max(self.callback_cf_base);
     let mut nearest_register = None;
     let mut tracker_dep = None;
     // Share the outermost existing tracker with any new inner summaries.
