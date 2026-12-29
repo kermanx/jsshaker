@@ -143,13 +143,7 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
     this: Entity<'a>,
     args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
-    let values = analyzer.exec_non_det(|analyzer| {
-      self.values.map(analyzer.allocator, |v| {
-        analyzer.cf_scope_mut().reset_non_det();
-        v.call(analyzer, dep, this, args)
-      })
-    });
-    analyzer.factory.union(values)
+    self.dispatch(analyzer, |analyzer, v| v.call(analyzer, dep, this, args))
   }
 
   fn construct(
@@ -158,23 +152,11 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
     dep: Dep<'a>,
     args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
-    let values = analyzer.exec_non_det(|analyzer| {
-      self.values.map(analyzer.allocator, |v| {
-        analyzer.cf_scope_mut().reset_non_det();
-        v.construct(analyzer, dep, args)
-      })
-    });
-    analyzer.factory.union(values)
+    self.dispatch(analyzer, |analyzer, v| v.construct(analyzer, dep, args))
   }
 
   fn jsx(&'a self, analyzer: &mut Analyzer<'a>, props: Entity<'a>) -> Entity<'a> {
-    let values = analyzer.exec_non_det(|analyzer| {
-      self.values.map(analyzer.allocator, |v| {
-        analyzer.cf_scope_mut().reset_non_det();
-        v.jsx(analyzer, props)
-      })
-    });
-    analyzer.factory.union(values)
+    self.dispatch(analyzer, |analyzer, v| v.jsx(analyzer, props))
   }
 
   fn r#await(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) -> Entity<'a> {
@@ -372,6 +354,41 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
 }
 
 impl<'a, V: UnionValues<'a> + Debug> UnionValue<'a, V> {
+  // One alternative can publish a helper that a sibling already specialized.
+  // Only functions that predate this dispatch can invalidate another arm.
+  fn dispatch(
+    &self,
+    analyzer: &mut Analyzer<'a>,
+    run: impl Fn(&mut Analyzer<'a>, Entity<'a>) -> Entity<'a>,
+  ) -> Entity<'a> {
+    use crate::scope::CfScopeKind;
+
+    let first_new = analyzer.factory.next_instance_id();
+    let mut pending: Vec<(Entity<'a>, Vec<&Cell<bool>>)> = Vec::new();
+    let mut choices = self.values.iter();
+    let mut results = analyzer.factory.vec();
+    while let Some(value) = choices.next().or_else(|| {
+      let index = pending.iter().position(|(_, guards)| guards.iter().any(|flag| flag.get()))?;
+      Some(pending.swap_remove(index).0)
+    }) {
+      if !analyzer.analysis_step() {
+        return analyzer.factory.unknown;
+      }
+      analyzer.push_cf_scope(CfScopeKind::Dispatch { first_new, guards: Vec::new() }, true);
+      results.push(run(analyzer, value));
+      let CfScopeKind::Dispatch { mut guards, .. } = analyzer.pop_cf_scope().kind else {
+        unreachable!()
+      };
+      // A change within this arm followed program order. Only a later arm
+      // can invalidate a guard that is still live here. Each flips once.
+      guards.retain(|guard| !guard.get());
+      if !guards.is_empty() {
+        pending.push((value, guards));
+      }
+    }
+    analyzer.factory.union(results)
+  }
+
   fn key(
     &self,
     factory: &Factory<'a>,

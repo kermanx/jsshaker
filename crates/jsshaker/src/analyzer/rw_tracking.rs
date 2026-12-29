@@ -4,7 +4,7 @@ use crate::{
   Analyzer,
   dep::EntityTrackerDep,
   module::ModuleId,
-  scope::{CfScopeId, VariableScopeId, variable_scope::EntityOrTDZ},
+  scope::{CfScopeId, CfScopeKind, VariableScopeId, variable_scope::EntityOrTDZ},
   value::{ObjectId, PropertyKeyValue},
 };
 
@@ -56,6 +56,13 @@ impl<'a> Analyzer<'a> {
     let mut tracker_dep = None;
     // Share the outermost existing tracker with any new inner summaries.
     for scope in self.scoping.cf.iter_stack_mut().skip(target_depth) {
+      if let CfScopeKind::Dispatch { first_new, guards } = &mut scope.kind
+        && let ReadWriteTarget::FunctionBody(id) = target
+        && id < *first_new
+        && let Some(TrackReadCacheable::InvalidatedBy(guard)) = cacheable
+      {
+        guards.push(guard);
+      }
       if let Some(data) = scope.fn_cache_tracking_data_mut() {
         data.track_read(&mut self.assoc_deps, target, cacheable, &mut tracker_dep);
       }
