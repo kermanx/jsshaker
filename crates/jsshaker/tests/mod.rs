@@ -10,6 +10,7 @@ use oxc::{
 fn do_tree_shake(input: String) -> String {
   let do_minify = input.contains("@minify");
   let react_jsx = input.contains("@react-jsx");
+  let mangle_only = input.contains("@mangle-only");
   let result = tree_shake(
     JsShakerOptions {
       vfs: SingleFileFs(input),
@@ -17,6 +18,9 @@ fn do_tree_shake(input: String) -> String {
         let mut config = TreeShakeConfig::recommended();
         if react_jsx {
           config.jsx = jsshaker::TreeShakeJsxPreset::React;
+        }
+        if mangle_only {
+          config.mangling = Some(true);
         }
         config.unknown_global_side_effects = true;
         config.advanced = true;

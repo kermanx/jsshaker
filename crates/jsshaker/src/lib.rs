@@ -13,7 +13,7 @@ mod utils;
 mod value;
 pub mod vfs;
 
-use std::{cell::RefCell, collections::BTreeSet, mem, rc::Rc};
+use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
 pub use analyzer::Analyzer;
 pub use config::{TreeShakeConfig, TreeShakeJsxPreset};
@@ -28,7 +28,6 @@ use oxc::{
   parser::Parser,
   span::SourceType,
 };
-use oxc_ast_visit::VisitMut;
 use rustc_hash::FxHashMap;
 use transformer::Transformer;
 use utils::ast;
@@ -61,25 +60,27 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
     config.normalize();
 
     // Step 1: Analyze
-    let mut analyzer = Analyzer::new_in(Box::new(vfs), config, &allocator);
-    let module_id = analyzer.parse_module(normalize_path::normalize_str(&entry));
-    analyzer.exec_module(module_id);
-    analyzer.post_analysis();
-
     let Analyzer {
       modules,
       diagnostics,
       folder,
-      mangler,
+      mut mangler,
       data,
       included_atoms,
       conditional_data,
+      fn_stats,
       ..
-    } = unsafe { &mut *(&mut analyzer as *mut _) };
-    let mangler = Rc::new(RefCell::new(mangler));
+    } = {
+      let mut analyzer = Analyzer::new_in(Box::new(vfs), config, &allocator);
+      let module_id = analyzer.parse_module(normalize_path::normalize_str(&entry));
+      analyzer.exec_module(module_id);
+      analyzer.post_analysis();
+      analyzer
+    };
+    let mangler = Rc::new(RefCell::new(&mut mangler));
     let mut codegen_return = FxHashMap::default();
     let mangling_stats = config.enable_mangling_stats.then(Default::default);
-    for module_info in mem::take(&mut modules.modules) {
+    for module_info in modules.modules {
       let ModuleInfo { path, program, semantic, .. } = module_info;
 
       // Step 2: Transform
@@ -87,27 +88,24 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
         config,
         &allocator,
         path,
-        data,
-        included_atoms,
-        conditional_data,
-        folder,
+        &data,
+        &included_atoms,
+        &conditional_data,
+        &folder,
         mangler.clone(),
         semantic,
         mangling_stats.clone(),
       );
-      let program = unsafe { &mut *program.get() };
-      let program = if config.mangling == Some(true) {
-        // Mangling only
-        ManglerTransformer(transformer).visit_program(program);
-        program
+      let mut program = if config.mangling == Some(true) {
+        ManglerTransformer::transform(transformer, program)
       } else {
-        allocator.alloc(transformer.transform_program(program))
+        transformer.transform_program(program)
       };
 
       // Step 3: Minify
       let minifier_return = minify_options.clone().map(|options| {
         let minifier = Minifier::new(options);
-        minifier.dce(&allocator, program)
+        minifier.dce(&allocator, &mut program)
       });
 
       // Step 4: Generate output
@@ -117,12 +115,12 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
           ..codegen_options.clone()
         })
         .with_scoping(minifier_return.and_then(|r| r.scoping));
-      codegen_return.insert(path.to_string(), codegen.build(program));
+      codegen_return.insert(path.to_string(), codegen.build(&program));
     }
     JsShakerReturn {
       codegen_return,
-      diagnostics: mem::take(diagnostics),
-      fn_stats: analyzer.fn_stats.map(|stats| stats.into_inner()),
+      diagnostics,
+      fn_stats: fn_stats.map(|stats| stats.into_inner()),
       mangling_stats: mangling_stats.as_ref().map(|s| s.borrow().clone()),
     }
   } else {

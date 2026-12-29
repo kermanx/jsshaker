@@ -1,0 +1,15 @@
+---
+source: crates/jsshaker/tests/mod.rs
+assertion_line: 45
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/mangling/only.js
+---
+// @mangle-only
+const unused = 1;
+class Box {
+	constructor(value) {
+		this.a = value;
+	}
+}
+const box = new Box(input);
+consume(box.a, box["a"]);

@@ -1,4 +1,4 @@
-use std::{cell::UnsafeCell, mem};
+use std::mem;
 
 use line_index::LineIndex;
 use oxc::{
@@ -46,7 +46,7 @@ pub struct ModuleInfo<'a> {
   pub id: ModuleId,
   pub path: Atom<'a>,
   pub line_index: LineIndex,
-  pub program: UnsafeCell<&'a mut Program<'a>>,
+  pub program: &'a Program<'a>,
   pub semantic: Semantic<'a>,
   pub callee: CalleeInfo<'a>,
   pub call_id: DepAtom,
@@ -125,8 +125,7 @@ impl<'a> Analyzer<'a> {
       SourceType::mjs().with_jsx(self.config.jsx.is_enabled()),
     );
     let parsed = parser.parse();
-    let program_cell = UnsafeCell::new(self.allocator.alloc(parsed.program));
-    let program = unsafe { &mut *program_cell.get() };
+    let program = self.allocator.alloc(parsed.program);
     for error in parsed.errors {
       self.add_diagnostic(format!("[{}] {}", path, error));
     }
@@ -147,7 +146,7 @@ impl<'a> Analyzer<'a> {
       id: module_id,
       path: Atom::from_in(path.clone(), self.allocator),
       line_index,
-      program: program_cell,
+      program,
       semantic,
       callee,
       call_id: DepAtom::from_counter(),
@@ -203,6 +202,7 @@ impl<'a> Analyzer<'a> {
     module.initializing = true;
     let variable_scope = module.variable_scope;
     let callee = module.callee;
+    let program = module.program;
 
     let old_module = self.set_current_module(module_id);
     let old_variable_scope = self.replace_variable_scope(Some(variable_scope));
@@ -219,18 +219,7 @@ impl<'a> Analyzer<'a> {
     ));
 
     // First pass: handle imports and exports
-    // Use index-based iteration because recursive calls to exec_module can cause
-    // self.modules to reallocate, invalidating any borrowed references to program.
-    let body_len = {
-      let module = &self.modules.modules[module_id];
-      let program = unsafe { &*module.program.get() };
-      program.body.len()
-    };
-
-    for i in 0..body_len {
-      let module = &self.modules.modules[module_id];
-      let program = unsafe { &*module.program.get() };
-      let node = &program.body[i];
+    for node in &program.body {
       match node {
         Statement::ImportDeclaration(node) => {
           self.init_import_declaration(node);
@@ -252,17 +241,7 @@ impl<'a> Analyzer<'a> {
     }
 
     // Second pass: initialize statements
-    // Re-access body length and iterate by index
-    let body_len = {
-      let module = &self.modules.modules[module_id];
-      let program = unsafe { &*module.program.get() };
-      program.body.len()
-    };
-
-    for i in 0..body_len {
-      let module = &self.modules.modules[module_id];
-      let program = unsafe { &*module.program.get() };
-      let node = &program.body[i];
+    for node in &program.body {
       self.init_statement(node);
     }
 
