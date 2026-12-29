@@ -1,0 +1,11 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/optional_union_property.js
+---
+const maybe = {};
+if (ready) maybe[1] = 10;
+const full = { 1: 20 };
+const source = pick ? maybe : full;
+log({ ...source }[1] ?? 0);
+log(Object.assign({ 1: 5 }, source)[1]);
