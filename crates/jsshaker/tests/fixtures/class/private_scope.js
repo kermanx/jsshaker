@@ -1,27 +1,26 @@
-class Base {
-  #value = 'base';
-  read() { return this.#value; }
+function layer(Base, value) {
+  return class extends Base {
+    #x = value;
+    read() { return super.read() + this.#x; }
+  };
 }
-class Derived extends Base {
-  #value = 'derived';
-  readDerived() { return this.#value; }
-}
-class Leaf extends Derived {
-  #value = 'leaf';
-  readLeaf() { return this.#value; }
-}
-
-const leaf = new Leaf();
-console.log(leaf.read(), leaf.readDerived(), leaf.readLeaf());
+class Root { read() { return ""; } }
+const First = layer(Root, "A");
+const Second = layer(First, "B");
+console.log(new Second().read());
 
 class Outer {
-  #secret = 'outer';
-  makeReader() {
-    return class Reader {
-      #own = 'inner';
-      read(outer) { return [outer.#secret, this.#own]; }
+  #secret = "outer";
+  make() {
+    return class {
+      #own = "inner";
+      read(outer) { return outer.#secret + this.#own; }
     };
   }
 }
-const reader = new (new Outer().makeReader())();
-console.log(reader.read(new Outer()).join(','));
+const Inner = new Outer().make();
+console.log(new Inner().read(new Outer()));
+
+class Hidden { #x = 1; }
+const obj = new Hidden();
+console.log(obj["__#private__x"], { ...obj });

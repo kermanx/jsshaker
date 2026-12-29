@@ -71,7 +71,7 @@ impl<'a> ObjectValue<'a> {
           if property.set(
             analyzer,
             is_exhaustive,
-            key_str.is_private_identifier(),
+            analyzer.symbol_registry.is_private_name(key_str),
             non_det,
             key,
             if mangable { key_atom } else { None },
@@ -123,7 +123,7 @@ impl<'a> ObjectValue<'a> {
           key_str,
           ObjectProperty {
             definite: !non_det && found.must_not_found(),
-            enumerable: true, /* TODO: Object.defineProperty */
+            enumerable: !analyzer.symbol_registry.is_private_name(key_str),
             possible_values: analyzer.factory.vec1(if is_exhaustive {
               ObjectPropertyValue::new_included(analyzer, analyzer.factory.vec1(value))
             } else {

@@ -5,7 +5,8 @@ use crate::{analyzer::Analyzer, entity::Entity, transformer::Transformer};
 impl<'a> Analyzer<'a> {
   pub fn exec_private_in_expression(&mut self, node: &'a PrivateInExpression<'a>) -> Entity<'a> {
     let right = self.exec_expression(&node.right);
-    self.factory.computed_unknown_boolean(right)
+    let key = self.exec_private_identifier(&node.left);
+    self.factory.computed_unknown_boolean((key, right))
   }
 }
 

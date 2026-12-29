@@ -17,7 +17,7 @@ use crate::{
   ast::{AstKind2, DeclarationKind},
   dep::DepAtom,
   entity::Entity,
-  scope::variable_scope::{DerivedConstructor, PrivateEnvironment},
+  scope::variable_scope::DerivedConstructor,
   transformer::Transformer,
   utils::{CalleeNode, ClassData},
   value::{
@@ -36,21 +36,6 @@ impl<'a> Analyzer<'a> {
     }));
 
     let class_scope = self.push_variable_scope();
-    let mut private_names = allocator::HashSet::new_in(self.allocator);
-    private_names.extend(node.body.body.iter().filter_map(
-      |element| match element.property_key() {
-        Some(PropertyKey::PrivateIdentifier(identifier)) => Some(identifier.name.as_str()),
-        _ => None,
-      },
-    ));
-    let private_environment: Option<&'a PrivateEnvironment<'a>> = if private_names.is_empty() {
-      None
-    } else {
-      Some(self.allocator.alloc(PrivateEnvironment {
-        id: (self.current_module.index(), node.span.start),
-        names: private_names,
-      }))
-    };
     if let Some(id) = &node.id {
       self.declare_binding_identifier(id, None, DeclarationKind::NamedFunctionInBody);
     }
@@ -65,7 +50,21 @@ impl<'a> Analyzer<'a> {
       .super_class
       .as_ref()
       .map(|node| self.factory.computed(self.exec_expression(node), AstKind2::SuperExpr(node)));
-    self.variable_scope_mut().private_environment = private_environment;
+    // Heritage expressions see the outer private environment. Each evaluation
+    // of the class body introduces fresh names, even for the same AST node.
+    let mut names = allocator::HashMap::new_in(self.allocator);
+    for element in &node.body.body {
+      if let Some(PropertyKey::PrivateIdentifier(key)) = element.property_key() {
+        names.entry(key.name.as_str()).or_insert_with(|| {
+          let name = self.factory.symbol(self.symbol_registry.alloc_private_name());
+          self.factory.computed(name, AstKind2::PrivateIdentifier(key))
+        });
+      }
+    }
+    if !names.is_empty() {
+      self.variable_scope_mut().private_names = Some(self.allocator.alloc(names));
+    }
+
     if let Some(super_class) = &data.super_class {
       // Because we can't re-define the "prototype" property, this should be side-effect free
       if let Some((prototype_dep, super_statics, super_prototype)) =

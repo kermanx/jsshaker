@@ -3,15 +3,8 @@ source: crates/jsshaker/tests/mod.rs
 expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/class/private_scope.js
 ---
-console.log("base", "derived", "leaf");
-class Outer {
-	a() {
-		return class {
-			a() {
-				return ["outer", "inner"];
-			}
-		};
-	}
-}
-const reader = new (new Outer().a())();
-console.log(reader.a().join(","));
+console.log("AB");
+console.log("outerinner");
+class Hidden {}
+const obj = new Hidden();
+console.log(void 0, { ...obj });

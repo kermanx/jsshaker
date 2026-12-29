@@ -1,20 +1,26 @@
 use std::cell::{Cell, RefCell};
 
 use oxc::{allocator::Allocator, semantic::SymbolId};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::LiteralValue;
+use crate::value::PropertyKeyValue;
 
 pub(crate) const TO_STRING_TAG: usize = 11;
 
 pub struct SymbolRegistry<'a> {
   counter: Cell<usize>,
+  private_names: FxHashSet<SymbolId>,
   global_symbols: RefCell<FxHashMap<&'a str, &'a LiteralValue<'a>>>,
 }
 
 impl<'a> SymbolRegistry<'a> {
   pub fn default() -> Self {
-    Self { counter: Cell::new(128), global_symbols: RefCell::new(FxHashMap::default()) }
+    Self {
+      counter: Cell::new(128),
+      private_names: FxHashSet::default(),
+      global_symbols: RefCell::new(FxHashMap::default()),
+    }
   }
 
   pub fn next_symbol_id(&self) -> SymbolId {
@@ -25,6 +31,16 @@ impl<'a> SymbolRegistry<'a> {
     let id = self.counter.get();
     self.counter.set(id + 1);
     SymbolId::from_usize(id)
+  }
+
+  pub fn alloc_private_name(&mut self) -> SymbolId {
+    let name = self.alloc_symbol_id();
+    self.private_names.insert(name);
+    name
+  }
+
+  pub fn is_private_name(&self, key: PropertyKeyValue<'a>) -> bool {
+    matches!(key, PropertyKeyValue::Symbol(id) if self.private_names.contains(&id))
   }
 
   pub fn get_or_create_global_symbol(

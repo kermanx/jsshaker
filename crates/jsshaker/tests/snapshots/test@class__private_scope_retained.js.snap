@@ -3,26 +3,15 @@ source: crates/jsshaker/tests/mod.rs
 expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/class/private_scope_retained.js
 ---
-export class Base {
-	#value = "base";
-	read() {
-		return this.#value;
+class Pair {
+	get #value() {}
+	set #value(__unused_6668) {
+		log(8);
+	}
+	check(other) {
+		this.#value = 8;
+		return #value in other;
 	}
 }
-export class Derived extends Base {
-	#value = "derived";
-	readDerived() {
-		return this.#value;
-	}
-}
-export class Outer {
-	#value = "outer";
-	make() {
-		return class extends (this.#value, class {}) {
-			#value = "inner";
-			read() {
-				return this.#value;
-			}
-		};
-	}
-}
+const pair = new Pair();
+log(pair.check({ ...pair }));

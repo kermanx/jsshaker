@@ -77,7 +77,7 @@ impl<'a> ObjectValue<'a> {
         if definite || existing.is_none() {
           let property = ObjectProperty {
             definite,
-            enumerable: true,
+            enumerable: !analyzer.symbol_registry.is_private_name(key_str),
             possible_values: analyzer.factory.vec1(property_val),
             non_existent: DepCollector::new(analyzer.factory.vec()),
             key: Some(key),
