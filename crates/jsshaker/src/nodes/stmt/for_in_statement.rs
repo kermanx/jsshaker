@@ -5,7 +5,7 @@ use oxc::{
 
 use crate::{
   analyzer::Analyzer, ast::AstKind2, entity::PropertyQuery, scope::CfScopeKind,
-  transformer::Transformer,
+  transformer::Transformer, value::TypeofResult,
 };
 
 impl<'a> Analyzer<'a> {
@@ -13,41 +13,40 @@ impl<'a> Analyzer<'a> {
     let loop_node = AstKind2::ForInStatement(node);
     let right = self.exec_for_statement_right(&node.left, &node.right, loop_node);
     right.observe_property_query(self, loop_node, PropertyQuery::ForIn);
-    if let Some(keys) = right.get_keys(self, true) {
-      // A live iteration observes mutations, including deleting a not-yet-visited key.
-      let dep = self.factory.dep((right, right.get_shallow_dep(self.factory), loop_node));
-      self.push_cf_scope_with_deps(CfScopeKind::LoopBreak, self.factory.vec1(dep), false);
+    // get_keys describes possible keys, not the order a loop observes.
+    // Any string key could be seen before or after a loop-carried write.
+    let (key, single) = if let Some(keys) = right.get_keys(self, true) {
+      let mut strings = self.factory.vec();
       for (_, key) in keys {
-        self.push_cf_scope_with_deps(
-          CfScopeKind::LoopContinue,
-          self.factory.vec1(self.factory.always_mangable_dep(key)),
-          true,
-        );
-
-        self.exec_for_statement_iteration(&node.left, &node.body, key);
-        self.pop_cf_scope();
-
-        if self.cf_scope().must_exited() {
-          break;
+        if key.test_typeof().intersects(TypeofResult::String) {
+          strings.push(key);
         }
       }
-      self.pop_cf_scope();
+      let single = strings.len() == 1;
+      let Some(key) = self.factory.try_union(strings) else { return };
+      (key, single)
     } else {
-      let dep = self.dep((loop_node, right));
-      self.push_cf_scope_with_deps(CfScopeKind::LoopBreak, self.factory.vec1(dep), false);
-      self.exec_loop(move |analyzer| {
-        analyzer.push_cf_scope_with_deps(CfScopeKind::LoopContinue, analyzer.factory.vec(), true);
+      (self.factory.unknown_string, false)
+    };
 
-        analyzer.exec_for_statement_iteration(
-          &node.left,
-          &node.body,
-          analyzer.factory.unknown_string,
-        );
-
-        analyzer.pop_cf_scope();
-      });
-      self.pop_cf_scope();
+    // A live loop can observe mutations, including deletion of a later key.
+    let dep = self.dep((right, right.get_shallow_dep(self.factory), loop_node));
+    self.push_cf_scope_with_deps(CfScopeKind::LoopBreak, self.factory.vec1(dep), false);
+    let iteration = move |analyzer: &mut Analyzer<'a>| {
+      analyzer.push_cf_scope_with_deps(
+        CfScopeKind::LoopContinue,
+        analyzer.factory.vec1(analyzer.factory.always_mangable_dep(key)),
+        true,
+      );
+      analyzer.exec_for_statement_iteration(&node.left, &node.body, key);
+      analyzer.pop_cf_scope();
+    };
+    if single {
+      iteration(self);
+    } else {
+      self.exec_loop(iteration);
     }
+    self.pop_cf_scope();
   }
 }
 

@@ -22,4 +22,15 @@ export function main(a) {
 		effect(k);
 	}
 }
+let first = true;
+for (const key in {
+	b: 1,
+	a: 2
+}) {
+	if (first) {
+		first = false;
+		continue;
+	}
+	if (key === "a") effect(key);
+}
 var __unused__;
