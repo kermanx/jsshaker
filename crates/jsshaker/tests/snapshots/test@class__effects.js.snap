@@ -4,17 +4,14 @@ expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/class/effects.js
 ---
 class __unused_3F5F {
+	static a = effect(1);
+	[effect(2)];
+	static [effect(4)] = effect(5);
 	static {
-		effect(2);
-		effect(4);
-		effect(7);
-		effect(1);
-		effect(5);
-		{
-			effect(6);
-		}
-		{
-			effect(9);
-		}
+		effect(6);
+	}
+	[effect(7)];
+	static {
+		effect(9);
 	}
 }

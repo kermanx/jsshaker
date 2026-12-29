@@ -25,6 +25,15 @@ impl<'a> Analyzer<'a> {
     &mut self,
     node: &'a CallExpression,
   ) -> Result<(usize, Entity<'a>, Option<Entity<'a>>), Entity<'a>> {
+    if node.callee.is_super() {
+      let args = self.exec_arguments(&node.arguments);
+      let callsite = AstKind2::CallExpression(node);
+      self.scoping.current_callsite = callsite;
+      let this = self.call_super_constructor(callsite, args);
+      self.scoping.current_callsite = AstKind2::ENVIRONMENT;
+      return Ok((0, this, None));
+    }
+
     let (mut scope_count, callee, mut undefined, this) = self.exec_callee(&node.callee)?;
     let callee_prim = callee.coerce_primitive(self);
 

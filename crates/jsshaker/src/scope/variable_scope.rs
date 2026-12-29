@@ -2,6 +2,7 @@ use std::{cell::RefCell, fmt};
 
 use oxc::{
   allocator::{self, FromIn},
+  ast::ast::Class,
   semantic::SymbolId,
   span::Atom,
 };
@@ -17,7 +18,7 @@ use crate::{
   dep::{Dep, DepAtom, LazyDep},
   entity::Entity,
   module::{ExportedValue, ModuleId},
-  utils::ast::AstKind2,
+  utils::{ClassData, ast::AstKind2},
   value::ArgumentsValue,
 };
 
@@ -37,11 +38,22 @@ pub struct Variable<'a> {
   pub decl_node: AstKind2<'a>,
 }
 
+// The allocated target may differ from the receiver eventually bound by super().
+pub struct DerivedConstructor<'a> {
+  pub scope: VariableScopeId,
+  pub cf_depth: usize,
+  pub target: Entity<'a>,
+  pub node: &'a Class<'a>,
+  pub data: &'a RefCell<ClassData<'a>>,
+}
+
 pub struct VariableScope<'a> {
   pub variables: allocator::HashMap<'a, SymbolId, &'a RefCell<Variable<'a>>>,
   pub this: Option<Entity<'a>>,
   pub arguments: Option<(ArgumentsValue<'a>, allocator::Vec<'a, SymbolId>)>,
   pub super_class: Option<Entity<'a>>,
+  pub static_super: bool,
+  pub derived: Option<&'a DerivedConstructor<'a>>,
 }
 
 impl fmt::Debug for VariableScope<'_> {
@@ -62,6 +74,8 @@ impl<'a> VariableScope<'a> {
       this: None,
       arguments: None,
       super_class: None,
+      static_super: false,
+      derived: None,
     }
   }
 }
@@ -462,14 +476,28 @@ impl<'a> Analyzer<'a> {
       if let Some(this) = scope.this {
         return this;
       }
+      if scope.derived.is_some() {
+        return self.factory.unknown;
+      }
     }
     unreachable!()
   }
 
-  pub fn get_super(&mut self) -> Entity<'a> {
+  pub fn get_super_property_base(&mut self) -> Entity<'a> {
     for scope in self.scoping.variable.iter_rev() {
       if let Some(super_class) = scope.super_class {
-        return super_class;
+        if scope.static_super {
+          return if super_class.test_nullish() == Some(true) {
+            self.factory.unknown
+          } else {
+            super_class
+          };
+        }
+        return super_class.get_property(
+          self,
+          self.factory.no_dep,
+          crate::builtin_string!("prototype"),
+        );
       }
     }
     self.factory.unknown

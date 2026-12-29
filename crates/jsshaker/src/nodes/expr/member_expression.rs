@@ -42,7 +42,20 @@ impl<'a> MemberExpressionReference<'a> {
 
   pub fn read(self, analyzer: &mut Analyzer<'a>) -> Entity<'a> {
     let key = self.property_key(analyzer);
-    self.object.get_property(analyzer, AstKind2::MemberExpression(self.node), key)
+    let dep = AstKind2::MemberExpression(self.node);
+    if self.node.object().is_super()
+      && let Some(base) = self.object.as_object()
+    {
+      let this = analyzer.get_this();
+      let dep = analyzer.dep((
+        dep,
+        self.object.get_shallow_dep(analyzer.factory),
+        this.get_shallow_dep(analyzer.factory),
+      ));
+      base.get_property(analyzer, this.value, dep, key)
+    } else {
+      self.object.get_property(analyzer, dep, key)
+    }
   }
 
   pub fn write(self, analyzer: &mut Analyzer<'a>, value: Entity<'a>) {

@@ -1,0 +1,49 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/class/derived_fields.js
+---
+class Base {
+	constructor() {
+		console.log("base", 1);
+	}
+}
+class Explicit extends Base {
+	constructor() {
+		console.log("before");
+		super();
+		console.log("after", 2);
+	}
+}
+class Implicit extends Base {}
+console.log((new Explicit(), 2), (new Implicit(), 3));
+class Replacement {
+	constructor(x) {
+		return { a: x };
+	}
+}
+class Child extends Replacement {
+	constructor() {
+		const init = () => super();
+		console.log("receiver", (init(), 11));
+	}
+}
+class Grandchild extends Child {}
+console.log((new Grandchild(), 33));
+class Optional extends class {} {
+	a = console.log("field");
+	constructor(skip) {
+		if (skip) return {};
+		console.log("before field");
+		super();
+	}
+}
+new Optional(process.argv.length > 2);
+class Conditional extends Replacement {
+	b = this.a * 2;
+	constructor(flag) {
+		if (flag) super(3);
+		else super(4);
+	}
+}
+console.log(new Conditional(process.argv.length > 2).b);

@@ -5,8 +5,8 @@ use oxc::{
   ast::{
     NONE,
     ast::{
-      Class, ClassBody, ClassElement, ClassType, MethodDefinitionKind, PropertyDefinitionType,
-      PropertyKind, StaticBlock,
+      Class, ClassElement, ClassType, MethodDefinitionKind, PropertyDefinitionType, PropertyKey,
+      PropertyKind,
     },
   },
   span::GetSpan,
@@ -17,9 +17,12 @@ use crate::{
   ast::{AstKind2, DeclarationKind},
   dep::DepAtom,
   entity::Entity,
+  scope::variable_scope::DerivedConstructor,
   transformer::Transformer,
   utils::{CalleeNode, ClassData},
-  value::{ObjectPrototype, cache::FnCacheTrackingData, call::FnCallInfo},
+  value::{
+    ArgumentsValue, ObjectPrototype, TypeofResult, cache::FnCacheTrackingData, call::FnCallInfo,
+  },
 };
 
 impl<'a> Analyzer<'a> {
@@ -31,6 +34,11 @@ impl<'a> Analyzer<'a> {
       keys: self.factory.vec(),
       super_class: None,
     }));
+
+    let class_scope = self.push_variable_scope();
+    if let Some(id) = &node.id {
+      self.declare_binding_identifier(id, None, DeclarationKind::NamedFunctionInBody);
+    }
 
     let (class, prototype) = self.new_function(CalleeNode::ClassConstructor(node, data_cell), true);
     let prototype = prototype.unwrap();
@@ -59,11 +67,6 @@ impl<'a> Analyzer<'a> {
       prototype.set_prototype(ObjectPrototype::ImplicitOrNull);
     };
 
-    // Enter class statics scope
-    self.variable_scope_mut().super_class =
-      Some(data.super_class.unwrap_or(self.factory.undefined));
-    self.variable_scope_mut().this = Some(class.into());
-
     // 2. Execute keys and find constructor
     for element in &node.body.body {
       let key = element.property_key().map(|key| self.exec_property_key(key, None));
@@ -81,6 +84,20 @@ impl<'a> Analyzer<'a> {
     drop(data);
     let data = data_cell.borrow();
 
+    // Methods capture the class's super binding. Computed keys were evaluated
+    // in the class name scope, where this and super resolve in the outer scope.
+    let super_class = data.super_class.unwrap_or(self.factory.unknown);
+    let instance_scope = self.push_variable_scope();
+    self.variable_scope_mut().super_class = Some(super_class);
+    self.pop_variable_scope();
+
+    let static_scope = self.push_variable_scope();
+    let scope = self.variable_scope_mut();
+    scope.super_class = Some(super_class);
+    scope.static_super = true;
+    scope.this = Some(class.into());
+    self.pop_variable_scope();
+
     // 3. Register methods
     for (key, element) in data.keys.iter().zip(node.body.body.iter()) {
       if let ClassElement::MethodDefinition(node) = element {
@@ -90,7 +107,13 @@ impl<'a> Analyzer<'a> {
           MethodDefinitionKind::Get => PropertyKind::Get,
           MethodDefinitionKind::Set => PropertyKind::Set,
         };
+        self.replace_variable_scope(Some(if node.r#static {
+          static_scope
+        } else {
+          instance_scope
+        }));
         let value = self.exec_function(&node.value);
+        self.replace_variable_scope(Some(class_scope));
         if node.r#static {
           class.statics.init_property(self, kind, key.unwrap(), value, true);
         } else {
@@ -136,10 +159,10 @@ impl<'a> Analyzer<'a> {
 
     // 4. Execute static blocks
     if let Some(id) = &node.id {
-      self.declare_binding_identifier(id, None, DeclarationKind::NamedFunctionInBody);
       self.init_binding_identifier(id, DeclarationKind::NamedFunctionInBody, Some(class.into()));
     }
 
+    self.replace_variable_scope(Some(static_scope));
     for (index, element) in node.body.body.iter().enumerate() {
       match element {
         ClassElement::StaticBlock(node) => self.exec_static_block(node),
@@ -152,6 +175,9 @@ impl<'a> Analyzer<'a> {
         _ => {}
       }
     }
+
+    self.pop_variable_scope();
+    self.pop_variable_scope();
 
     // 5. Execute class decorators (ES2025 Stage 3)
     let class = class.into();
@@ -183,7 +209,7 @@ impl<'a> Analyzer<'a> {
   pub fn call_class_constructor(
     &mut self,
     node: &'a Class<'a>,
-    data_cell: &RefCell<ClassData<'a>>,
+    data_cell: &'a RefCell<ClassData<'a>>,
     info: FnCallInfo<'a>,
   ) -> (Entity<'a>, FnCacheTrackingData<'a>) {
     let Ok(data) = data_cell.try_borrow() else {
@@ -200,8 +226,19 @@ impl<'a> Analyzer<'a> {
 
     self.push_call_scope(info, false, false);
     let super_class = data.super_class.unwrap_or(self.factory.undefined);
+    if data.super_class.is_some() {
+      let derived = self.allocator.alloc(DerivedConstructor {
+        scope: self.call_scope().body_variable_scope,
+        cf_depth: self.call_scope().cf_scope_depth,
+        target: info.this,
+        node,
+        data: data_cell,
+      });
+      self.variable_scope_mut().derived = Some(derived);
+    } else {
+      self.variable_scope_mut().this = Some(info.this);
+    }
     let variable_scope = self.variable_scope_mut();
-    variable_scope.this = Some(info.this);
     variable_scope.arguments =
       Some((info.args, factory.vec(/* later filled by formal parameters */)));
     variable_scope.super_class = Some(super_class);
@@ -215,17 +252,10 @@ impl<'a> Analyzer<'a> {
       );
     }
 
-    // 1. Init properties
-    for (key, element) in data.keys.iter().zip(node.body.body.iter()) {
-      if let ClassElement::PropertyDefinition(node) = element
-        && !node.r#static
-      {
-        let value = self.exec_property_definition(node);
-        info.this.set_property(self, self.factory.no_dep, key.unwrap(), value);
-      }
+    if data.super_class.is_none() {
+      self.init_instance_fields(node, &data, info.this);
     }
 
-    // 2. Call constructor
     if let Some(constructor) = data.constructor {
       let function = constructor.value.as_ref();
       let dep = self.factory.dep(AstKind2::Function(function));
@@ -235,16 +265,72 @@ impl<'a> Analyzer<'a> {
       if info.include {
         self.include_return_values();
       }
-      let (ret_val, _) = self.pop_call_scope();
+      let this = self.variable_scope().this;
+      let (mut ret_val, _) = self.pop_call_scope();
+      if data.super_class.is_some() {
+        // A path skipping super() must return an object even for an unused new.
+        if ret_val.test_typeof().intersects(TypeofResult::Object | TypeofResult::Function) {
+          self.add_assoc_dep(AstKind2::Function(function), ret_val.get_shallow_dep(factory));
+        }
+        if let Some(this) = this {
+          ret_val = self.constructor_result(ret_val, this);
+        }
+      }
       let ret_val = self.factory.computed(ret_val, dep);
       (ret_val, FnCacheTrackingData::worst_case())
-    } else if let Some(super_class) = &data.super_class {
+    } else if data.super_class.is_some() {
+      let ret_val = self.call_super_constructor(AstKind2::ClassConstructor(node), info.args);
       self.pop_call_scope();
-      let ret_val = super_class.call(self, self.factory.no_dep, info.this, info.args);
       (ret_val, FnCacheTrackingData::worst_case())
     } else {
       let (_, cache_tracking) = self.pop_call_scope();
       (self.factory.undefined, cache_tracking)
+    }
+  }
+
+  pub fn call_super_constructor(
+    &mut self,
+    dep: AstKind2<'a>,
+    args: ArgumentsValue<'a>,
+  ) -> Entity<'a> {
+    // Arrow functions inherit the enclosing constructor's super binding.
+    let Some(derived) = self.scoping.variable.iter_rev().find_map(|scope| scope.derived) else {
+      return self.factory.unknown;
+    };
+    let scope = derived.scope;
+    let data = derived.data.borrow();
+    let result = data.super_class.unwrap().call(self, dep, derived.target, args);
+    if result.test_typeof().is_empty() {
+      return result;
+    }
+    let this = self.constructor_result(result, derived.target);
+    let binding = &mut self.scoping.variable.get_mut(scope).this;
+    // Different branches can call super() with different receivers.
+    *binding = Some(self.factory.optional_union(this, *binding));
+
+    // A retained constructor needs the path to super(), even if the base is
+    // pure. Dropping extends would move field effects before the body.
+    if let Some(constructor) = data.constructor {
+      let path = self.get_exec_dep(derived.cf_depth + 1).0;
+      self.add_assoc_dep(AstKind2::Function(&constructor.value), self.factory.dep((path, dep)));
+    }
+    let previous = self.replace_variable_scope(Some(scope));
+    self.push_variable_scope();
+    self.variable_scope_mut().this = Some(this);
+    self.init_instance_fields(derived.node, &data, this);
+    self.pop_variable_scope();
+    self.replace_variable_scope(previous);
+    this
+  }
+
+  fn init_instance_fields(&mut self, node: &'a Class<'a>, data: &ClassData<'a>, this: Entity<'a>) {
+    for (key, element) in data.keys.iter().zip(node.body.body.iter()) {
+      if let ClassElement::PropertyDefinition(node) = element
+        && !node.r#static
+      {
+        let value = self.exec_property_definition(node);
+        this.set_property(self, self.factory.no_dep, key.unwrap(), value);
+      }
     }
   }
 }
@@ -256,150 +342,92 @@ impl<'a> Transformer<'a> {
     need_val: bool,
   ) -> Option<allocator::Box<'a, Class<'a>>> {
     let Class { r#type, span, id, super_class, body, .. } = node;
-
     let transformed_id = id.as_ref().and_then(|node| self.transform_binding_identifier(node));
+    let mut transformed_body = self.ast.vec();
 
-    if need_val || transformed_id.is_some() {
-      let id = if self.config.preserve_function_name {
-        self.clone_node(id)
-      } else if node.r#type == ClassType::ClassDeclaration && id.is_some() {
-        // `id` cannot be omitted for class declaration
-        // However, we still check `id.is_some()` to handle `export default class {}`
-        Some(
-          transformed_id
-            .unwrap_or_else(|| self.build_unused_binding_identifier(id.as_ref().unwrap().span)),
-        )
+    let super_class = super_class.as_ref().and_then(|node| {
+      if self.is_included(AstKind2::SuperExpr(node)) {
+        self.transform_expression(node, true)
       } else {
-        transformed_id
-      };
-
-      let super_class = super_class.as_ref().and_then(|node| {
-        self.transform_expression(node, self.is_included(AstKind2::SuperExpr(node)))
-      });
-
-      self.has_super_class.borrow_mut().push(super_class.is_some());
-      let body = {
-        let ClassBody { span, body } = body.as_ref();
-
-        let mut transformed_body = self.ast.vec();
-
-        for element in body {
-          if let Some(element) = match element {
-            ClassElement::StaticBlock(node) => {
-              self.transform_static_block(node).map(ClassElement::StaticBlock)
-            }
-            ClassElement::MethodDefinition(node) => self.transform_method_definition(node),
-            ClassElement::PropertyDefinition(node) => self.transform_property_definition(node),
-            node => Some(self.clone_node(node)),
-          } {
-            transformed_body.push(element);
-          } else if let Some(key) =
-            element.property_key().and_then(|key| self.transform_property_key(key, false))
-          {
-            transformed_body.push(self.ast.class_element_property_definition(
-              element.span(),
-              PropertyDefinitionType::PropertyDefinition,
-              self.ast.vec(),
-              key,
-              NONE,
-              None,
-              false,
-              false,
-              false,
-              false,
-              false,
-              false,
-              false,
-              None,
-            ));
-          }
+        if let Some(effect) = self.transform_expression(node, false) {
+          // The extends expression uses the same outer context as computed keys.
+          let span = effect.span();
+          let mut expressions = self.ast.vec1(effect);
+          expressions.push(self.build_unused_expression(span));
+          let key = self.ast.expression_sequence(span, expressions);
+          transformed_body.push(self.build_class_key_effect(PropertyKey::from(key)));
         }
-
-        self.ast.class_body(*span, transformed_body)
-      };
-      self.has_super_class.borrow_mut().pop();
-
-      let decorators = self.transform_decorators(&node.decorators);
-
-      Some(self.ast.alloc_class(
-        *span,
-        *r#type,
-        decorators,
-        id,
-        NONE,
-        super_class,
-        NONE,
-        self.ast.vec(),
-        body,
-        false,
-        false,
-      ))
-    } else {
-      // Side-effect only
-
-      let mut statements = self.ast.vec();
-
-      if let Some(super_class) = super_class {
-        let span = super_class.span();
-        if let Some(super_class) = self.transform_expression(super_class, false) {
-          statements.push(self.ast.statement_expression(span, super_class));
-        }
-      }
-
-      for element in &body.body {
-        if let Some(key) = element.property_key()
-          && key.is_expression()
-          && let Some(element) = self.transform_expression(key.to_expression(), false)
-        {
-          statements.push(self.ast.statement_expression(element.span(), element));
-        }
-      }
-
-      self.has_super_class.borrow_mut().push(false);
-      for element in &body.body {
-        match element {
-          ClassElement::StaticBlock(node) => {
-            if let Some(node) = self.transform_static_block(node) {
-              let StaticBlock { span, body, .. } = node.unbox();
-              statements.push(self.ast.statement_block(span, body));
-            }
-          }
-          ClassElement::PropertyDefinition(node) if node.r#static => {
-            if let Some(value) = &node.value {
-              let span = value.span();
-              if let Some(value) = self.transform_expression(value, false) {
-                statements.push(self.ast.statement_expression(span, value));
-              }
-            }
-          }
-          _ => {}
-        }
-      }
-      self.has_super_class.borrow_mut().pop();
-
-      if statements.is_empty() {
         None
-      } else {
-        Some(
-          self.ast.alloc_class(
-            *span,
-            *r#type,
-            self.ast.vec(),
-            (node.r#type == ClassType::ClassDeclaration)
-              .then(|| self.build_unused_binding_identifier(id.as_ref().unwrap().span)),
-            NONE,
-            None,
-            NONE,
-            self.ast.vec(),
-            self.ast.class_body(
-              body.span(),
-              self.ast.vec1(self.ast.class_element_static_block(body.span(), statements)),
-            ),
-            false,
-            false,
-          ),
-        )
+      }
+    });
+
+    for element in &body.body {
+      if let Some(element) = match element {
+        ClassElement::StaticBlock(node) => {
+          self.has_super_class.borrow_mut().push(false);
+          let block = self.transform_static_block(node).map(ClassElement::StaticBlock);
+          self.has_super_class.borrow_mut().pop();
+          block
+        }
+        ClassElement::MethodDefinition(node) => {
+          self.transform_method_definition(node, super_class.is_some())
+        }
+        ClassElement::PropertyDefinition(node) => self.transform_property_definition(node),
+        node => Some(self.clone_node(node)),
+      } {
+        transformed_body.push(element);
       }
     }
+
+    let decorators = self.transform_decorators(&node.decorators);
+    if !need_val
+      && transformed_id.is_none()
+      && super_class.is_none()
+      && transformed_body.is_empty()
+      && decorators.is_empty()
+    {
+      return None;
+    }
+
+    let id = if self.config.preserve_function_name {
+      self.clone_node(id)
+    } else if *r#type == ClassType::ClassDeclaration {
+      transformed_id.or_else(|| id.as_ref().map(|id| self.build_unused_binding_identifier(id.span)))
+    } else {
+      transformed_id
+    };
+
+    Some(self.ast.alloc_class(
+      *span,
+      *r#type,
+      decorators,
+      id,
+      NONE,
+      super_class,
+      NONE,
+      self.ast.vec(),
+      self.ast.class_body(body.span, transformed_body),
+      false,
+      false,
+    ))
+  }
+
+  fn build_class_key_effect(&self, key: PropertyKey<'a>) -> ClassElement<'a> {
+    self.ast.class_element_property_definition(
+      key.span(),
+      PropertyDefinitionType::PropertyDefinition,
+      self.ast.vec(),
+      key,
+      NONE,
+      None,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      None,
+    )
   }
 }

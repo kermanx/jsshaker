@@ -33,16 +33,20 @@ impl<'a> Analyzer<'a> {
     &mut self,
     node: &'a Expression<'a>,
   ) -> Result<(usize, Entity<'a>, Option<Entity<'a>>, Entity<'a>), Entity<'a>> {
-    if matches!(node, Expression::Super(_)) {
-      return Ok((0, self.get_super(), None, self.get_this()));
-    }
-
     let dep = AstKind2::Callee(node);
     if let Some((member_expr, same_chain)) = unwrap_to_member_expression(node) {
+      let this_for_member = |analyzer: &Self, object| {
+        if member_expr.object().is_super() { analyzer.get_this() } else { object }
+      };
       if same_chain {
         let (scope_count, callee, undefined, object) =
           self.exec_member_expression_read_in_chain(member_expr)?;
-        Ok((scope_count, callee, undefined, self.factory.computed(object, dep)))
+        Ok((
+          scope_count,
+          callee,
+          undefined,
+          self.factory.computed(this_for_member(self, object), dep),
+        ))
       } else {
         let result = self.exec_member_expression_read_in_chain(member_expr);
         Ok(match result {
@@ -52,7 +56,7 @@ impl<'a> Analyzer<'a> {
               0,
               self.factory.optional_union(value, undefined),
               None,
-              self.factory.computed(object, dep),
+              self.factory.computed(this_for_member(self, object), dep),
             )
           }
           Err(value) => (0, value, None, self.factory.unknown),

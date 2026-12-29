@@ -26,8 +26,12 @@ impl<'a> Transformer<'a> {
     let PropertyDefinition { r#type, span, decorators, key, value, computed, r#static, .. } = node;
 
     let need_prop = self.is_included(AstKind2::PropertyDefinition(node));
-    let value =
-      if let Some(value) = value { self.transform_expression(value, need_prop) } else { None };
+    let value = value.as_ref().and_then(|value| {
+      self.has_super_class.borrow_mut().push(false);
+      let value = self.transform_expression(value, need_prop);
+      self.has_super_class.borrow_mut().pop();
+      value
+    });
     let key = self.transform_property_key(key, need_prop || value.is_some())?;
 
     Some(self.ast.class_element_property_definition(
