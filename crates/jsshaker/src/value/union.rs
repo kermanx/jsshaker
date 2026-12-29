@@ -185,7 +185,7 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
 
   fn iterate(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) -> AbstractIterator<'a> {
     let mut elements = Vec::new();
-    let mut max_elements = usize::MAX;
+    let mut prefix_len = usize::MAX;
     let mut rest = analyzer.factory.vec();
     let mut deps = analyzer.factory.vec();
     let mut arrays = Vec::new();
@@ -194,39 +194,28 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
     for entity in self.values.iter() {
       analyzer.cf_scope_mut().reset_non_det();
       let (e, r, d, arr) = entity.iterate(analyzer, dep);
-      let n = max_elements.min(e.len());
-      if r.is_some() {
-        max_elements = n;
+      // Only positions present in every alternative are guaranteed steps.
+      // Padding a shorter iterator would move later spreads and arguments.
+      prefix_len = prefix_len.min(e.len());
+      if elements.len() < prefix_len {
+        elements.resize_with(prefix_len, || analyzer.factory.vec());
       }
-      if elements.len() < n {
-        elements.resize_with(n, || analyzer.factory.vec());
-      }
-      for (i, el) in e[..n].iter().copied().enumerate() {
+      for (i, el) in e[..prefix_len].iter().copied().enumerate() {
         elements[i].push(el);
       }
-      for el in e.iter().copied().skip(max_elements).chain(r) {
-        rest.push(el);
-      }
+      rest.extend(e.into_iter().skip(prefix_len).chain(r));
       deps.push(d);
       arrays.extend(arr);
     }
-    if elements.len() > max_elements {
-      for e in elements.drain(max_elements..) {
+    if elements.len() > prefix_len {
+      for e in elements.drain(prefix_len..) {
         rest.extend(e);
       }
     }
     analyzer.pop_cf_scope();
 
     (
-      elements
-        .into_iter()
-        .map(|mut e| {
-          if e.len() < self.values.len() {
-            e.push(analyzer.factory.undefined);
-          }
-          analyzer.factory.union(e)
-        })
-        .collect(),
+      elements.into_iter().map(|e| analyzer.factory.union(e)).collect(),
       analyzer.factory.try_union(rest),
       analyzer.factory.dep(deps),
       arrays,
