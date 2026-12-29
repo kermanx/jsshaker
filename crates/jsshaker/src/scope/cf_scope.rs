@@ -137,7 +137,9 @@ impl<'a> CfScope<'a> {
   pub fn post_exhaustive_iterate(&mut self) -> bool {
     let exited = self.must_exited();
     let data = self.exhaustive_data_mut().unwrap();
-    if !data.clean && !exited {
+    // A loop that always exits cannot iterate again. An escaped callback
+    // can be invoked again even if its previous invocation threw.
+    if !data.clean && (data.register || !exited) {
       if let Some(temp_deps) = &mut data.temp_deps {
         temp_deps.clear();
         data.clean = true;
