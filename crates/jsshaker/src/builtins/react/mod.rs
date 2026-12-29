@@ -1,14 +1,12 @@
 mod class_names;
 mod context;
 mod create_element;
-mod forward_ref;
 mod jsx;
 mod jsxs;
 
 pub use class_names::create_class_names_namespace;
 use context::{ReactContexts, create_react_create_context_impl, create_react_use_context_impl};
 use create_element::create_react_create_element_impl;
-use forward_ref::create_react_forward_ref_impl;
 use jsx::create_react_jsx_impl;
 use jsxs::create_react_jsxs_impl;
 
@@ -32,12 +30,11 @@ pub fn create_react_namespace<'a>(
   _prototypes: &'a BuiltinPrototypes<'a>,
 ) -> Entity<'a> {
   let namespace = factory.builtin_object(ObjectPrototype::ImplicitOrNull);
-  // Let React handle memo and useMemo. A call site identifies neither a
-  // mounted component nor its previous props and hook state.
+  // React owns the wrapper objects returned by memo and forwardRef, and
+  // the per-instance state of hooks such as useMemo.
   namespace.init_rest(factory, ObjectPropertyValue::Field(factory.unknown, true));
 
   init_namespace!(namespace, factory, {
-    "forwardRef" => create_react_forward_ref_impl(factory),
     "createElement" => create_react_create_element_impl(factory),
     "createContext" => create_react_create_context_impl(factory),
     "useContext" => create_react_use_context_impl(factory),
