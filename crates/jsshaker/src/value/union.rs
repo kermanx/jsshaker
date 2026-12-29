@@ -101,16 +101,15 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
       total += 1;
       let enumerated = entity.enumerate_properties(analyzer, dep);
       for (key, (definite, key_v, value)) in enumerated.known {
+        let present = usize::from(definite);
         known
           .entry(key)
           .and_modify(|(count, key_vs, values)| {
-            if definite {
-              *count += 1;
-            }
+            *count += present;
             *key_vs = analyzer.factory.union((*key_vs, key_v));
             *values = analyzer.factory.union((*values, value));
           })
-          .or_insert((1, key_v, value));
+          .or_insert((present, key_v, value));
       }
       if let Some(unknown_value) = enumerated.unknown {
         unknown.push(unknown_value);
