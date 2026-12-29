@@ -35,7 +35,7 @@ pub struct ObjectProperty<'a> {
   pub possible_values: allocator::Vec<'a, ObjectPropertyValue<'a>>,
   /// Why this property is non-existent
   pub non_existent: DepCollector<'a>,
-  /// The key entity. None if it is just Literal(key)
+  /// The key entity that established insertion position. None if it is just Literal(key).
   pub key: Option<Entity<'a>>,
   /// key_atom if this property's key is mangable
   pub mangling: Option<MangleAtom>,
@@ -166,6 +166,7 @@ impl<'a> ObjectProperty<'a> {
     setters: &mut Vec<PendingSetter<'a>>,
     deferred_deps: &mut Vec<Entity<'a>>,
   ) -> bool {
+    let was_definite = self.definite;
     let mangling_dep = key_atom.map(|key_atom| self.make_mangling_dep(key, key_atom));
 
     if non_det || is_private_identifier {
@@ -213,7 +214,7 @@ impl<'a> ObjectProperty<'a> {
         // to bypass the old setter, even if another write replaces this value.
         self.definite = true;
 
-        if !is_private_identifier {
+        if !is_private_identifier && !was_definite {
           self.key = Some(key);
           self.mangling = key_atom;
         }

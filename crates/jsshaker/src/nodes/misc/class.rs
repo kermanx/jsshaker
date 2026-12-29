@@ -354,7 +354,8 @@ impl<'a> Analyzer<'a> {
         && !node.r#static
       {
         let value = self.exec_property_definition(node);
-        this.set_property(self, self.factory.no_dep, key.unwrap(), value);
+        let key = self.factory.computed(key.unwrap(), value.get_shallow_dep(self.factory));
+        this.set_property(self, self.factory.no_dep, key, value);
       }
     }
   }

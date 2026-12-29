@@ -175,12 +175,17 @@ impl<'a> ObjectValue<'a> {
         };
         let existing = keyed.get_mut(&key_str);
         if definite || existing.is_none() {
+          let insertion_key = existing
+            .as_ref()
+            .filter(|existing| existing.definite)
+            .and_then(|existing| existing.key)
+            .unwrap_or(key);
           let property = ObjectProperty {
             definite,
             enumerable: !analyzer.symbol_registry.is_private_name(key_str),
             possible_values: analyzer.factory.vec1(property_val),
             non_existent: DepCollector::new(analyzer.factory.vec()),
-            key: Some(key),
+            key: Some(insertion_key),
             mangling: if mangable { key_atom } else { None },
           };
           keyed.insert(key_str, property);

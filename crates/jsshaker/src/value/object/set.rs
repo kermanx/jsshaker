@@ -164,7 +164,7 @@ impl<'a> ObjectValue<'a> {
               ObjectPropertyValue::Field(value, false)
             }),
             non_existent: DepCollector::new(analyzer.factory.vec()),
-            key: Some(key),
+            key: Some(analyzer.factory.computed(key, dep)),
             mangling: if mangable { key_atom } else { None },
           },
         );
