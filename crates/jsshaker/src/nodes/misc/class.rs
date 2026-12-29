@@ -17,7 +17,7 @@ use crate::{
   ast::{AstKind2, DeclarationKind},
   dep::DepAtom,
   entity::Entity,
-  scope::variable_scope::DerivedConstructor,
+  scope::variable_scope::{DerivedConstructor, PrivateEnvironment},
   transformer::Transformer,
   utils::{CalleeNode, ClassData},
   value::{
@@ -36,15 +36,21 @@ impl<'a> Analyzer<'a> {
     }));
 
     let class_scope = self.push_variable_scope();
-    let private_scope_id = self.scoping.private_scope_counter;
-    self.scoping.private_scope_counter += 1;
-    self.variable_scope_mut().private_scope_id = Some(private_scope_id);
-    self.variable_scope_mut().private_names.extend(node.body.body.iter().filter_map(|element| {
-      match element.property_key() {
+    let mut private_names = allocator::HashSet::new_in(self.allocator);
+    private_names.extend(node.body.body.iter().filter_map(
+      |element| match element.property_key() {
         Some(PropertyKey::PrivateIdentifier(identifier)) => Some(identifier.name.as_str()),
         _ => None,
-      }
-    }));
+      },
+    ));
+    let private_environment: Option<&'a PrivateEnvironment<'a>> = if private_names.is_empty() {
+      None
+    } else {
+      Some(self.allocator.alloc(PrivateEnvironment {
+        id: (self.current_module.index(), node.span.start),
+        names: private_names,
+      }))
+    };
     if let Some(id) = &node.id {
       self.declare_binding_identifier(id, None, DeclarationKind::NamedFunctionInBody);
     }
@@ -59,6 +65,7 @@ impl<'a> Analyzer<'a> {
       .super_class
       .as_ref()
       .map(|node| self.factory.computed(self.exec_expression(node), AstKind2::SuperExpr(node)));
+    self.variable_scope_mut().private_environment = private_environment;
     if let Some(super_class) = &data.super_class {
       // Because we can't re-define the "prototype" property, this should be side-effect free
       if let Some((prototype_dep, super_statics, super_prototype)) =

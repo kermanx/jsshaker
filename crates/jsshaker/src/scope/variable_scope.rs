@@ -50,6 +50,11 @@ pub struct DerivedConstructor<'a> {
   pub data: &'a RefCell<ClassData<'a>>,
 }
 
+pub struct PrivateEnvironment<'a> {
+  pub id: (usize, u32),
+  pub names: allocator::HashSet<'a, &'a str>,
+}
+
 pub struct VariableScope<'a> {
   pub variables: allocator::HashMap<'a, SymbolId, &'a RefCell<Variable<'a>>>,
   pub this: Option<Entity<'a>>,
@@ -57,8 +62,7 @@ pub struct VariableScope<'a> {
   pub super_class: Option<Entity<'a>>,
   pub static_super: bool,
   pub derived: Option<&'a DerivedConstructor<'a>>,
-  pub private_scope_id: Option<usize>,
-  pub private_names: allocator::HashSet<'a, &'a str>,
+  pub private_environment: Option<&'a PrivateEnvironment<'a>>,
 }
 
 impl fmt::Debug for VariableScope<'_> {
@@ -81,8 +85,7 @@ impl<'a> VariableScope<'a> {
       super_class: None,
       static_super: false,
       derived: None,
-      private_scope_id: None,
-      private_names: allocator::HashSet::new_in(allocator),
+      private_environment: None,
     }
   }
 }

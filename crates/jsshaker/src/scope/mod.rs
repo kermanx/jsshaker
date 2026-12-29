@@ -30,7 +30,6 @@ pub struct Scoping<'a> {
   pub try_catch_depth: Option<usize>,
   pub current_callsite: AstKind2<'a>,
   pub object_symbol_counter: usize,
-  pub private_scope_counter: usize,
 }
 
 impl<'a> Scoping<'a> {
@@ -47,7 +46,6 @@ impl<'a> Scoping<'a> {
       try_catch_depth: None,
       current_callsite: AstKind2::ENVIRONMENT,
       object_symbol_counter: 128,
-      private_scope_counter: 0,
     }
   }
 }

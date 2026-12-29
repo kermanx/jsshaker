@@ -21,13 +21,9 @@ impl<'a> Analyzer<'a> {
             .scoping
             .variable
             .iter_rev()
-            .find_map(|scope| {
-              if scope.private_names.contains(node.name.as_str()) {
-                scope.private_scope_id
-              } else {
-                None
-              }
-            })
+            .filter_map(|scope| scope.private_environment)
+            .find(|environment| environment.names.contains(node.name.as_str()))
+            .map(|environment| environment.id)
             .unwrap_or_default(),
         ),
       ),
