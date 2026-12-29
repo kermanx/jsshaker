@@ -53,7 +53,10 @@ impl<'a> FunctionValue<'a> {
     let call_id = DepAtom::from_counter();
     let call_dep = analyzer.dep((self.callee.into_node(), dep, call_id));
 
-    let cache_key = FnCache::get_key::<IS_CTOR>(analyzer, this, args, fn_name);
+    // Including a body consumes its return values. Its empty return list
+    // is not a result that an ordinary call can reuse.
+    let cache_key =
+      if include { None } else { FnCache::get_key::<IS_CTOR>(analyzer, this, args, fn_name) };
     if let Some(key) = cache_key
       && let Some(ret) = self.cache.retrieve(analyzer, &key, call_dep, this, args, fn_name)
     {
