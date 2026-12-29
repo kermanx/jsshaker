@@ -178,13 +178,7 @@ fn resolve_options<F: Vfs>(vfs: F, options: Options) -> Result<JsShakerOptions<F
     minify_options,
     codegen_options: CodegenOptions {
       minify,
-      // Keep semantic annotations and legal notices while dropping bulky
-      // documentation and ordinary comments from minified output.
-      comments: if minify {
-        CommentOptions { normal: false, jsdoc: false, annotation: true, ..Default::default() }
-      } else {
-        CommentOptions::default()
-      },
+      comments: CommentOptions { normal: !minify, jsdoc: !minify, ..Default::default() },
       ..Default::default()
     },
     source_map: options.source_map.unwrap_or(false),
