@@ -1,5 +1,3 @@
-#![allow(clippy::unnecessary_unwrap)]
-
 use oxc::{allocator, ast::ast::PropertyKind};
 
 use super::{ObjectProperty, ObjectPropertyValue, ObjectPrototype, ObjectValue};
@@ -183,22 +181,15 @@ impl<'a> ObjectValue<'a> {
         } else {
           None
         };
-        let constraint = if mangable && let Some(key_atom) = key_atom {
+        // A redefinition can disappear while both key expressions survive,
+        // for example through a conditional key or a later write or delete.
+        if mangable && let Some(key_atom) = key_atom {
           if let Some(existing) = &existing {
-            let prev_atom = existing.mangling.unwrap();
-            Some(MangleConstraint::Eq(prev_atom, key_atom))
+            analyzer.include(MangleConstraint::Eq(existing.mangling.unwrap(), key_atom));
           } else {
             self.add_to_mangling_group(analyzer, key_atom);
-            None
           }
-        } else {
-          None
-        };
-        let value = if let Some(constraint) = constraint {
-          analyzer.factory.computed(value, constraint)
-        } else {
-          value
-        };
+        }
         let property_val = match kind {
           PropertyKind::Init => ObjectPropertyValue::Field(value, false),
           PropertyKind::Get => ObjectPropertyValue::Property(
@@ -210,24 +201,31 @@ impl<'a> ObjectValue<'a> {
             Some(value),
           ),
         };
-        let existing = keyed.get_mut(&key_str);
-        if definite || existing.is_none() {
-          let insertion_key = existing
-            .as_ref()
-            .filter(|existing| existing.definite)
-            .and_then(|existing| existing.key)
-            .unwrap_or(key);
+        if let Some(old) = existing {
+          if !old.definite
+            && let Some(previous) = old.key
+          {
+            // Either definition may establish insertion order at runtime.
+            old.key =
+              Some(analyzer.factory.computed(key, analyzer.factory.always_mangable_dep(previous)));
+          }
+          if definite {
+            old.definite = true;
+            old.enumerable = !analyzer.symbol_registry.is_private_name(key_str);
+            old.possible_values.clear();
+            old.non_existent.force_clear();
+          }
+          old.possible_values.push(property_val);
+        } else {
           let property = ObjectProperty {
             definite,
             enumerable: !analyzer.symbol_registry.is_private_name(key_str),
             possible_values: analyzer.factory.vec1(property_val),
             non_existent: DepCollector::new(analyzer.factory.vec()),
-            key: Some(insertion_key),
+            key: Some(key),
             mangling: if mangable { key_atom } else { None },
           };
           keyed.insert(key_str, property);
-        } else {
-          existing.unwrap().possible_values.push(property_val);
         }
       }
     } else {
