@@ -1,8 +1,5 @@
 use oxc::{
-  ast::ast::{
-    ComputedMemberExpression, Expression, MemberExpression, PrivateFieldExpression,
-    StaticMemberExpression,
-  },
+  ast::ast::{Expression, MemberExpression},
   span::GetSpan,
 };
 
