@@ -28,7 +28,7 @@ impl<'a> Transformer<'a> {
     let need_prop = self.is_included(AstKind2::PropertyDefinition(node));
     let value = value.as_ref().and_then(|value| {
       self.has_super_class.borrow_mut().push(false);
-      let value = self.transform_expression(value, need_prop);
+      let value = self.transform_initializer(value, need_prop);
       self.has_super_class.borrow_mut().pop();
       value
     });

@@ -353,7 +353,7 @@ impl<'a> Transformer<'a> {
               .transform_expression(expr.to_expression(), false)
               .map(|expr| self.ast.statement_expression(*span, expr));
           }
-          node => self.transform_expression(node.to_expression(), true).unwrap().into(),
+          node => self.transform_initializer(node.to_expression(), true).unwrap().into(),
         };
         Some(self.ast.module_declaration_export_default_declaration(*span, declaration).into())
       }

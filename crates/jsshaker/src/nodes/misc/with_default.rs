@@ -65,6 +65,6 @@ impl<'a> Transformer<'a> {
     need_val: bool,
   ) -> Option<Expression<'a>> {
     let (_, _, maybe_fallback) = self.get_conditional_result(AstKind2::WithDefault(default), false);
-    if maybe_fallback { self.transform_expression(default, need_val) } else { None }
+    if maybe_fallback { self.transform_initializer(default, need_val) } else { None }
   }
 }

@@ -28,7 +28,7 @@ pub(super) use member_expression::MemberExpressionReference;
 
 use oxc::{
   ast::{ast::Expression, match_member_expression},
-  span::GetSpan,
+  span::{GetSpan, SPAN},
 };
 use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 
@@ -127,6 +127,22 @@ impl<'a> Analyzer<'a> {
 }
 
 impl<'a> Transformer<'a> {
+  // Parentheses preserve inferred names, but folding a sequence, logical or
+  // conditional expression into a bare function can give it a new name.
+  pub fn transform_initializer(
+    &self,
+    node: &'a Expression<'a>,
+    need_val: bool,
+  ) -> Option<Expression<'a>> {
+    let value = self.transform_expression(node, need_val)?;
+    if value.is_anonymous_function_definition() && !node.is_anonymous_function_definition() {
+      let items = self.ast.vec_from_array([self.build_unused_expression(SPAN), value]);
+      Some(self.ast.expression_sequence(node.span(), items))
+    } else {
+      Some(value)
+    }
+  }
+
   pub fn transform_expression(
     &self,
     node: &'a Expression<'a>,

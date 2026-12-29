@@ -9,7 +9,7 @@ use oxc::{
 use crate::{
   analyzer::Analyzer,
   ast::{AstKind2, DeclarationKind},
-  dep::DepAtom,
+  dep::{CustomDepTrait, DepAtom},
   entity::Entity,
   transformer::Transformer,
   utils::CalleeNode,
@@ -17,8 +17,12 @@ use crate::{
 };
 
 impl<'a> Analyzer<'a> {
-  // A property's spelling can be observed through the name inferred for its value.
-  pub fn link_inferred_name(&mut self, expr: &'a Expression<'a>, key: Entity<'a>) {
+  // A property or assignment target can supply an observable function name.
+  pub fn link_inferred_name(
+    &mut self,
+    expr: &'a Expression<'a>,
+    key: impl CustomDepTrait<'a> + 'a,
+  ) {
     let signature = match expr.without_parentheses() {
       Expression::FunctionExpression(f) if f.id.is_none() => AstKind2::FormalParameters(&f.params),
       Expression::ArrowFunctionExpression(f) => AstKind2::FormalParameters(&f.params),

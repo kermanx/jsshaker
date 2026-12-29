@@ -1,4 +1,4 @@
-use oxc::ast::ast::{AssignmentExpression, AssignmentOperator, Expression};
+use oxc::ast::ast::{AssignmentExpression, AssignmentOperator, Expression, SimpleAssignmentTarget};
 
 use crate::{
   analyzer::Analyzer, ast::AstKind2, build_effect, entity::Entity, transformer::Transformer,
@@ -12,6 +12,19 @@ impl<'a> Analyzer<'a> {
       return rhs;
     };
 
+    // The result of (x = () => {}) can escape even if x is never read.
+    if (node.operator == AssignmentOperator::Assign || node.operator.is_logical())
+      && let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = target
+      && node.right.is_anonymous_function_definition()
+      && let Some(symbol) = self.semantic().scoping().get_reference(id.reference_id()).symbol_id()
+    {
+      let decl = self
+        .scoping
+        .variable
+        .iter_rev()
+        .find_map(|scope| scope.variables.get(&symbol).map(|var| var.borrow().decl_node));
+      self.link_inferred_name(&node.right, (AstKind2::IdentifierReference(id), decl));
+    }
     let reference = self.exec_simple_assignment_reference(target);
     let keep_operand_deps = |analyzer: &mut Analyzer<'a>, value: Entity<'a>| {
       if let Some(member) = target.as_member_expression() {
@@ -70,9 +83,15 @@ impl<'a> Analyzer<'a> {
 
         let val = analyzer.factory.computed(analyzer.exec_expression(&node.right), conditional_dep);
         keep_operand_deps(analyzer, val);
-        keep_operand_deps(analyzer, left);
-
         // An emitted logical assignment must still read and test its target.
+        if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = target {
+          analyzer.add_assoc_dep(
+            AstKind2::IdentifierReference(id),
+            left.get_shallow_dep(analyzer.factory),
+          );
+        } else {
+          keep_operand_deps(analyzer, left);
+        }
         analyzer.push_dependent_cf_scope(left);
         reference.write(analyzer, val);
         analyzer.pop_cf_scope();
@@ -127,7 +146,14 @@ impl<'a> Transformer<'a> {
     };
 
     if maybe_right && let Some(left) = self.transform_simple_assignment_target_write(left, false) {
-      let right = self.transform_expression(right, true).unwrap();
+      let right = if (*operator == AssignmentOperator::Assign || operator.is_logical())
+        && matches!(left, SimpleAssignmentTarget::AssignmentTargetIdentifier(_))
+      {
+        self.transform_initializer(right, true)
+      } else {
+        self.transform_expression(right, true)
+      }
+      .unwrap();
       return Some(self.ast.expression_assignment(*span, *operator, left.into(), right));
     }
 
