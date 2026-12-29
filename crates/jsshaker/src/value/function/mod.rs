@@ -37,6 +37,7 @@ pub struct FunctionValue<'a> {
   pub finite_recursion: bool,
   pub statics: &'a ObjectValue<'a>,
 
+  body_pending: Cell<bool>,
   body_included: Cell<Option<&'a FnCacheTrackDeps<'a>>>,
 
   cache: FnCache<'a>,
@@ -44,7 +45,13 @@ pub struct FunctionValue<'a> {
 
 impl<'a> ValueTrait<'a> for FunctionValue<'a> {
   fn include(&'a self, analyzer: &mut Analyzer<'a>) {
-    self.include_body(analyzer, analyzer.factory.unknown, analyzer.factory.unknown_arguments);
+    if self.body_included.get().is_none() && !self.body_pending.replace(true) {
+      if let Some(queue) = &mut analyzer.deferred_calls {
+        queue.push(self);
+      } else {
+        self.flush_body(analyzer);
+      }
+    }
     // A function used as a value exposes its signature. Calling it directly
     // only includes the body, so unused trailing parameters can still go.
     match self.callee.node {
@@ -109,6 +116,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     this: Entity<'a>,
     args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
+    self.flush_body(analyzer);
     if let Some(track_deps) = self.body_included.get() {
       analyzer.global_effect();
       track_deps.assoc::<false>(analyzer, dep, this, &args);
@@ -133,6 +141,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     dep: Dep<'a>,
     args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
+    self.flush_body(analyzer);
     if let Some(track_deps) = self.body_included.get() {
       analyzer.global_effect();
       track_deps.assoc::<false>(analyzer, dep, analyzer.factory.unknown, &args);
@@ -278,6 +287,14 @@ impl<'a> FunctionValue<'a> {
     false
   }
 
+  // A synchronous sibling call needs the callee's argument dependencies
+  // before it can read locals written by a callback passed into that call.
+  pub(crate) fn flush_body(&'a self, analyzer: &mut Analyzer<'a>) {
+    if self.body_pending.replace(false) {
+      self.include_body(analyzer, analyzer.factory.unknown, analyzer.factory.unknown_arguments);
+    }
+  }
+
   pub fn include_body(
     &'a self,
     analyzer: &mut Analyzer<'a>,
@@ -364,6 +381,7 @@ impl<'a> Analyzer<'a> {
       lexical_scope: self.scoping.variable.top(),
       finite_recursion: self.has_finite_recursion_notation(node.span()),
       statics,
+      body_pending: Cell::new(false),
       body_included: Cell::new(None),
       cache: FnCache::new_in(self.allocator),
     });

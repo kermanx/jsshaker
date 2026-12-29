@@ -29,7 +29,7 @@ use crate::{
   module::{ModuleId, Modules},
   scope::Scoping,
   utils::ExtraData,
-  value::{FnStats, literal::symbol::SymbolRegistry},
+  value::{FnStats, FunctionValue, literal::symbol::SymbolRegistry},
   vfs::Vfs,
 };
 
@@ -58,7 +58,7 @@ pub struct Analyzer<'a> {
   pub callback_base: Option<usize>,
   pub widening_base: usize,
   pub(crate) specialization_base: usize,
-  deferred_calls: Option<Vec<exhaustive::Runner<'a>>>,
+  pub(crate) deferred_calls: Option<Vec<&'a FunctionValue<'a>>>,
   pub pending_deps: FxHashSet<ExhaustiveCallback<'a>>,
   pub(crate) budget: budget::AnalysisBudget,
   pub diagnostics: BTreeSet<String>,
