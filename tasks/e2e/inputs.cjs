@@ -86,16 +86,16 @@ test("minification shortens locals while keeping script globals and callable nam
   assert.deepEqual(JSON.parse(output.sourceMapJson).names, ["veryLongLocalBinding"]);
 });
 
-test("minification pins parameter inferred names and keeps shortening sibling bindings", () => {
-  const source = `function read(e=()=>1,veryLongParameter){
-    const nested=function inner(e=()=>2){return e.name};
-    return [e.name,nested(),veryLongParameter,(()=>e.name)()].join("/");
-  }
-  read(void 0,7);`;
-  const { output } = single(source, { minify: true });
+test("minification keeps names inferred from parameter defaults", () => {
+  const { output } = single(`
+    function read(handler = () => 1, { e = class {} } = {}, veryLongParameter) {
+      return [handler.name, e.name, veryLongParameter, (() => handler.name)()].join("/");
+    }
+    read(void 0, {}, 7);
+  `, { minify: true });
   assert.equal(output.code,
-    "function read(e=()=>1,n){const r=function inner(e=()=>2){return e.name};return[e.name,r(),n,(()=>e.name)()].join(`/`)}read(void 0,7);");
-  assert.equal(runInNewContext(output.code), "e/e/7/e");
+    "function read(handler=()=>1,{e=class{}}={},r){return[handler.name,e.name,r,(()=>handler.name)()].join(`/`)}read(void 0,{},7);");
+  assert.equal(runInNewContext(output.code), "handler/e/7/handler");
 });
 
 test("a cache hit keeps renamed property keys aligned with the receiver", () => {
