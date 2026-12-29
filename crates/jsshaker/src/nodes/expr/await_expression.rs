@@ -15,7 +15,7 @@ impl<'a> Analyzer<'a> {
     let dep = AstKind2::AwaitExpression(node);
     // Await yields even when its value is discarded. Keep the suspension point
     // so microtasks and subsequent statements retain their runtime order.
-    self.include(dep);
+    self.include((dep, value));
     value.r#await(self, dep)
   }
 }

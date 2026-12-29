@@ -16,3 +16,9 @@ async function unused() {
   await 0;
   console.log("unused");
 }
+
+async function suspend(value) {
+  await value;
+  return await (value ? 1 : 2);
+}
+suspend(true);
