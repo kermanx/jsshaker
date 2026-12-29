@@ -1,4 +1,11 @@
 export function main() {
+  switch (1) {
+    case 1:
+      effect1();
+    default:
+      effect2();
+  }
+
   switch (2) {
     case 1:
       effect1();

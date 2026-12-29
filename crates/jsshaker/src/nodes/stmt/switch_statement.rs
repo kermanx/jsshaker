@@ -143,7 +143,8 @@ impl<'a> Transformer<'a> {
           transformed_cases.push((*span, Some(test), consequent));
         }
         None => {
-          if need_test {
+          // The default consequent can be reached by fallthrough.
+          if need_test || !consequent.is_empty() {
             transformed_cases.push((*span, None, consequent));
           }
         }
