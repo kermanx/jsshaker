@@ -1,11 +1,12 @@
 use oxc::{allocator::Allocator, span::Atom};
-use oxc_ecmascript::{StringCharAt, StringCharAtResult, StringToNumber};
+use oxc_ecmascript::StringToNumber;
 
 use super::{LiteralValue, PossibleLiterals};
 use crate::{
   analyzer::{Analyzer, Factory},
   dep::Dep,
   entity::Entity,
+  utils::parse_canonical_index,
   value::{
     AbstractIterator, ArgumentsValue, EnumeratedProperties, PropertyKeyValue, TypeofResult,
     ValueTrait, cacheable::Cacheable, escaped,
@@ -86,19 +87,20 @@ impl<'a> ValueTrait<'a> for Atom<'a> {
     dep: Dep<'a>,
   ) -> EnumeratedProperties<'a> {
     let value = self.as_str();
-    if value.len() < analyzer.config.max_folding_string_length {
+    let limit = analyzer.config.max_folding_string_length;
+    if value.encode_utf16().take(limit).count() < limit {
       EnumeratedProperties {
         known: value
-          .char_indices()
-          .map(|(i, c)| {
+          .encode_utf16()
+          .enumerate()
+          .map(|(i, unit)| {
             let i_str = i.to_string().to_atom_ref(analyzer.allocator);
-            let c_str = c.to_string().to_atom_ref(analyzer.allocator);
             (
               PropertyKeyValue::String(i_str),
               (
                 true,
                 analyzer.factory.unmangable_string(i_str),
-                analyzer.factory.unmangable_string(c_str),
+                code_unit_value(analyzer.factory, unit),
               ),
             )
           })
@@ -213,15 +215,13 @@ impl<'a> ValueTrait<'a> for Atom<'a> {
   }
 
   fn test_has_own(&self, key: PropertyKeyValue<'a>, check_proto: bool) -> Option<bool> {
-    let PropertyKeyValue::String(k) = key else {
-      return Some(false); // symbols are never own string props
-    };
-    let k_str = k.as_str();
-    if k_str == "length" {
-      return Some(true);
-    }
-    if let Ok(idx) = k_str.parse::<usize>() {
-      return Some(idx < self.encode_utf16().count());
+    if let PropertyKeyValue::String(key) = key {
+      let key = key.as_str();
+      if key == "length"
+        || parse_canonical_index(key).is_some_and(|idx| self.encode_utf16().nth(idx).is_some())
+      {
+        return Some(true);
+      }
     }
     if check_proto { None } else { Some(false) }
   }
@@ -238,18 +238,18 @@ fn get_known_instance_property<'a>(
 ) -> Option<Entity<'a>> {
   let LiteralValue::String(key, _) = key else { return None };
   if key == "length" {
-    Some(analyzer.factory.number(value.len() as f64))
+    Some(analyzer.factory.number(value.encode_utf16().count() as f64))
   } else {
-    let index = key.as_str().string_to_number();
-    if index.is_finite() {
-      Some(match value.char_at(Some(index)) {
-        StringCharAtResult::InvalidChar(_) => analyzer.factory.unknown,
-        StringCharAtResult::OutOfRange => analyzer.factory.undefined,
-        StringCharAtResult::Value(c) => analyzer.factory.unmangable_string(c.to_string()),
-      })
-    } else {
-      None
-    }
+    let index = parse_canonical_index(key.as_str())?;
+    value.encode_utf16().nth(index).map(|unit| code_unit_value(analyzer.factory, unit))
+  }
+}
+
+fn code_unit_value<'a>(factory: &Factory<'a>, unit: u16) -> Entity<'a> {
+  match char::from_u32(u32::from(unit)) {
+    Some(ch) => factory.unmangable_string(ch.to_string()),
+    // The string representation cannot hold an unpaired surrogate.
+    None => factory.unknown_string,
   }
 }
 

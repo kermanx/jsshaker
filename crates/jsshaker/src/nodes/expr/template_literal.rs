@@ -1,19 +1,20 @@
-use oxc::{
-  allocator::FromIn,
-  ast::ast::{Expression, TemplateElementValue, TemplateLiteral},
-  span::Atom,
-};
+use oxc::ast::ast::{Expression, TemplateLiteral};
 
 use crate::{analyzer::Analyzer, build_effect, entity::Entity, transformer::Transformer};
 
 impl<'a> Analyzer<'a> {
   pub fn exec_template_literal(&mut self, node: &'a TemplateLiteral<'a>) -> Entity<'a> {
-    let mut result = self.factory.unmangable_string(node.quasis[0].value.cooked.as_ref().unwrap());
-    for (index, expression) in node.expressions.iter().enumerate() {
+    let factory = self.factory;
+    let mut values = node.quasis.iter().map(|quasi| {
+      if quasi.lone_surrogates {
+        factory.unknown_string
+      } else {
+        factory.unmangable_string(quasi.value.cooked.as_ref().unwrap())
+      }
+    });
+    let mut result = values.next().unwrap();
+    for (expression, quasi) in node.expressions.iter().zip(values) {
       let expression = self.exec_expression(expression);
-      let quasi = self
-        .factory
-        .unmangable_string(node.quasis.get(index + 1).unwrap().value.cooked.as_ref().unwrap());
       result = self.op_add(result, expression);
       result = self.op_add(result, quasi);
     }
@@ -29,35 +30,19 @@ impl<'a> Transformer<'a> {
   ) -> Option<Expression<'a>> {
     let TemplateLiteral { span, expressions, quasis } = node;
     if need_val {
-      let mut quasis_iter = quasis.into_iter();
-      let mut transformed_exprs = self.ast.vec();
-      let mut transformed_quasis = vec![];
-      transformed_quasis
-        .push(quasis_iter.next().unwrap().value.cooked.as_ref().unwrap().to_string());
-      for expr in expressions {
-        let expr = self.transform_expression(expr, true).unwrap();
-        transformed_exprs.push(expr);
-
-        let quasi_str = quasis_iter.next().unwrap().value.cooked.as_ref().unwrap().to_string();
-        transformed_quasis.push(quasi_str);
-      }
-      if transformed_exprs.is_empty() {
-        let s = transformed_quasis.pop().unwrap();
-        Some(self.ast.expression_string_literal(*span, self.ast.atom(&s), None))
+      if expressions.is_empty() {
+        let quasi = &quasis[0];
+        Some(self.ast.expression_string_literal_with_lone_surrogates(
+          *span,
+          quasi.value.cooked.unwrap(),
+          None,
+          quasi.lone_surrogates,
+        ))
       } else {
-        let mut quasis = self.ast.vec();
-        let quasis_len = transformed_quasis.len();
-        for (index, quasi) in transformed_quasis.into_iter().enumerate() {
-          quasis.push(self.ast.template_element(
-            *span,
-            TemplateElementValue {
-              // FIXME: escape
-              raw: self.escape_template_element_value(&quasi).into(),
-              cooked: Some(Atom::from_in(&quasi, self.allocator)),
-            },
-            index == quasis_len - 1,
-          ));
-        }
+        let transformed_exprs = self.ast.vec_from_iter(
+          expressions.iter().map(|expr| self.transform_expression(expr, true).unwrap()),
+        );
+        let quasis = self.clone_node(quasis);
         Some(self.ast.expression_template_literal(*span, quasis, transformed_exprs))
       }
     } else {
