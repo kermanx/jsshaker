@@ -1,0 +1,26 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/redefined_property.js
+---
+const assigned = { title: 0 };
+assigned.title = next;
+log(assigned);
+const removed = {
+	count: 0,
+	...{}
+};
+delete removed.count;
+log(removed);
+log(Object.keys({
+	...flag ? { x: 0 } : {},
+	b: 2,
+	x: 3
+}));
+const conditional = {
+	a: 0,
+	b: 2,
+	[flag ? "c" : "a"]: 3
+};
+conditional.a = 5;
+log(Object.values(conditional));
