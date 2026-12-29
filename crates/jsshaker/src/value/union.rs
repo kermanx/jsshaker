@@ -541,22 +541,25 @@ mod tests {
     let a: Entity<'_> = analyzer.new_empty_object(ObjectPrototype::ImplicitOrNull, None).into();
     let b: Entity<'_> = analyzer.new_empty_array().into();
     let c: Entity<'_> = analyzer.new_empty_object(ObjectPrototype::ImplicitOrNull, None).into();
-    let sources = [(); 4].map(|_| DepAtom::from_counter());
-    let [x, y, z, alias] = std::array::from_fn(|i| f.computed([a, b, c, a][i], sources[i]));
-    let left = f.union((f.union((x, y)), f.union((z, alias))));
-    let right = f.union((z, f.union((alias, f.union((y, x))))));
-    assert_eq!(left.as_cacheable(f), right.as_cacheable(f));
-    let Some(Cacheable::Union(values)) = right.as_cacheable(f) else { unreachable!() };
-    let order: String = values
-      .iter()
-      .map(|(key, _)| {
+    let d: Entity<'_> = analyzer.new_empty_array().into();
+    let mut report = String::new();
+    for values in [[a, b, c, a], [d, c, b, b]] {
+      let sources = [(); 4].map(|_| DepAtom::from_counter());
+      let [x, y, z, alias] = std::array::from_fn(|i| f.computed(values[i], sources[i]));
+      let left = f.union((f.union((x, y)), f.union((z, alias))));
+      let right = f.union((z, f.union((alias, f.union((y, x))))));
+      assert_eq!(left.as_cacheable(f), right.as_cacheable(f));
+      let Some(Cacheable::Union(entries)) = right.as_cacheable(f) else { unreachable!() };
+      for (key, _) in entries {
         let index =
-          [a, b, c].iter().position(|value| value.as_cacheable(f).as_ref() == Some(key)).unwrap();
-        ['a', 'b', 'c'][index]
-      })
-      .collect();
-    analyzer.include(right.get_shallow_dep(f));
-    let included = sources.iter().filter(|s| analyzer.is_included(**s)).count();
-    assert_snapshot!(format!("{order}, {included} sources"), @"abc, 4 sources");
+          [a, b, c, d].iter().position(|v| v.as_cacheable(f).as_ref() == Some(&key)).unwrap();
+        report.push(['a', 'b', 'c', 'd'][index]);
+      }
+      analyzer.include(right.get_shallow_dep(f));
+      let included = sources.iter().filter(|s| analyzer.is_included(**s)).count();
+      report.push_str(&format!(", {included} sources\n"));
+    }
+    assert_snapshot!(report, @"abc, 4 sources
+bcd, 4 sources");
   }
 }
