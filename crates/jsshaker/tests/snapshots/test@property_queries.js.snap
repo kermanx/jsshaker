@@ -43,4 +43,14 @@ for (const key in source) {
 	delete source.b;
 	console.log(key);
 }
+try {
+	"x" in 0;
+} catch {
+	console.log("invalid receiver");
+}
+try {
+	Object.keys(null);
+} catch {
+	console.log("null receiver");
+}
 var __unused__;

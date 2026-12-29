@@ -1,7 +1,11 @@
 use oxc::ast::ast::{BinaryExpression, BinaryOperator, Expression};
 
 use crate::{
-  analyzer::Analyzer, ast::AstKind2, build_effect, entity::Entity, transformer::Transformer,
+  analyzer::Analyzer,
+  ast::AstKind2,
+  build_effect,
+  entity::{Entity, PropertyQuery},
+  transformer::Transformer,
 };
 
 impl<'a> Analyzer<'a> {
@@ -10,7 +14,7 @@ impl<'a> Analyzer<'a> {
     let rhs = self.exec_expression(&node.right);
 
     if node.operator == BinaryOperator::In {
-      rhs.observe_property_query(self, (AstKind2::BinaryExpression(node), lhs), true);
+      rhs.observe_property_query(self, (AstKind2::BinaryExpression(node), lhs), PropertyQuery::In);
     }
     self.op_binary(node.operator, lhs, rhs)
   }

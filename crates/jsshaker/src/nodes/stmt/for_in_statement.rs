@@ -3,12 +3,15 @@ use oxc::{
   span::GetSpan,
 };
 
-use crate::{analyzer::Analyzer, ast::AstKind2, scope::CfScopeKind, transformer::Transformer};
+use crate::{
+  analyzer::Analyzer, ast::AstKind2, entity::PropertyQuery, scope::CfScopeKind,
+  transformer::Transformer,
+};
 
 impl<'a> Analyzer<'a> {
   pub fn exec_for_in_statement(&mut self, node: &'a ForInStatement<'a>) {
     let right = self.exec_expression(&node.right);
-    right.observe_property_query(self, AstKind2::ForInStatement(node), true);
+    right.observe_property_query(self, AstKind2::ForInStatement(node), PropertyQuery::ForIn);
 
     if let Some(keys) = right.get_keys(self, true) {
       // A live iteration observes mutations, including deleting a not-yet-visited key.

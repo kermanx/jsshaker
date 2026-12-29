@@ -25,4 +25,6 @@ for (const key in source) {
   console.log(key);
 }
 
+try { "x" in 0; } catch { console.log("invalid receiver"); }
+try { Object.keys(null); } catch { console.log("null receiver"); }
 Object.keys({ get x() { console.log("unused getter"); } });

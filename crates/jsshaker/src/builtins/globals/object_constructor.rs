@@ -5,7 +5,7 @@ use oxc::allocator;
 use crate::{
   Analyzer, builtin_string,
   builtins::Builtins,
-  entity::Entity,
+  entity::{Entity, PropertyQuery},
   init_object,
   scope::CfScopeKind,
   value::{LiteralValue, ObjectPropertyValue, ObjectPrototype, TypeofResult, escaped},
@@ -102,7 +102,7 @@ impl<'a> Builtins<'a> {
     self.factory.implemented_builtin_fn("Object.keys", |analyzer, dep, _, args| {
       let object = args.get(analyzer, 0);
       let array = analyzer.new_empty_array();
-      object.observe_property_query(analyzer, dep, false);
+      object.observe_property_query(analyzer, dep, PropertyQuery::Own);
       if let Some(keys) = object.get_keys(analyzer, false) {
         for (_, key) in keys {
           if key.test_typeof().contains(TypeofResult::String) {
@@ -319,7 +319,7 @@ impl<'a> Builtins<'a> {
     self.factory.implemented_builtin_fn("Object.hasOwn", |analyzer, dep, _, args| {
       let obj = args.get(analyzer, 0);
       let key = args.get(analyzer, 1).coerce_property_key(analyzer);
-      obj.observe_property_query(analyzer, (dep, key), false);
+      obj.observe_property_query(analyzer, (dep, key), PropertyQuery::Own);
       let result = key.get_literal(analyzer).and_then(|lkey| {
         let (pkey, _) = lkey.into();
         obj.test_has_own(analyzer, pkey, false)
