@@ -10,3 +10,17 @@ function visit(n, callback) {
 }
 visit(3);
 queue(visit);
+
+function send(n, label = "default") {
+  if (n) send(n - 1);
+  else log(label);
+}
+send(3);
+send(0, "late");
+
+function Packet(n, data) {
+  if (n) new Packet(n - 1);
+  else post(data);
+}
+new Packet(3);
+new Packet(0, ...fields);
