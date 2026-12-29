@@ -71,7 +71,7 @@ impl<'a> Analyzer<'a> {
     &mut self,
     kind: &str,
     runner: impl Fn(&mut Analyzer<'a>) -> Entity<'a> + 'a,
-  ) {
+  ) -> Entity<'a> {
     let runner = Rc::new(move |analyzer: &mut Analyzer<'a>| {
       analyzer.scoping.current_callsite = AstKind2::ENVIRONMENT;
       let ret_val = runner(analyzer);
@@ -80,6 +80,7 @@ impl<'a> Analyzer<'a> {
     });
     if let Some(batch) = &mut self.deferred_export_calls {
       batch.push(runner);
+      self.factory.unknown
     } else {
       self.exec_exhaustively(kind, true, true, runner)
     }
@@ -88,11 +89,17 @@ impl<'a> Analyzer<'a> {
   pub fn exec_async_or_generator_fn(
     &mut self,
     runner: impl Fn(&mut Analyzer<'a>) -> Entity<'a> + 'a,
-  ) {
+  ) -> Entity<'a> {
     self.exec_exhaustively("async/generator", false, true, Rc::new(runner))
   }
 
-  fn exec_exhaustively(&mut self, _kind: &str, drain: bool, register: bool, runner: Runner<'a>) {
+  fn exec_exhaustively(
+    &mut self,
+    _kind: &str,
+    drain: bool,
+    register: bool,
+    runner: Runner<'a>,
+  ) -> Entity<'a> {
     self.push_cf_scope(
       CfScopeKind::Exhaustive(Box::new(ExhaustiveData {
         drain,
@@ -103,6 +110,7 @@ impl<'a> Analyzer<'a> {
       })),
       true,
     );
+    let mut first_ret = None;
     #[cfg(feature = "flame")]
     let mut round_counter = 0;
     while !self.analysis_aborted() {
@@ -118,7 +126,8 @@ impl<'a> Analyzer<'a> {
         round_counter
       ));
 
-      self.with_analysis_frame(|analyzer| runner(analyzer));
+      let ret = self.with_analysis_frame(|analyzer| runner(analyzer));
+      first_ret.get_or_insert(ret);
 
       if !self.cf_scope_mut().post_exhaustive_iterate() {
         break;
@@ -133,6 +142,7 @@ impl<'a> Analyzer<'a> {
     {
       self.register_exhaustive_callbacks(drain, runner, register_deps);
     }
+    first_ret.unwrap_or(self.factory.unknown)
   }
 
   fn register_exhaustive_callbacks(

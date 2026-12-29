@@ -118,7 +118,10 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     if self.check_recursion(analyzer) {
       analyzer.global_effect();
       analyzer.include(dep);
-      return self.include_body(analyzer, this, args);
+      // Inclusion consumes return dependencies. The call at the limit can
+      // still return, just like later calls to the already included body.
+      self.include_body(analyzer, this, args);
+      return analyzer.factory.unknown;
     }
 
     self.call_impl::<false>(analyzer, dep, this, args, false)
@@ -139,7 +142,8 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     if self.check_recursion(analyzer) {
       analyzer.global_effect();
       analyzer.include(dep);
-      return self.include_body(analyzer, analyzer.factory.unknown, args);
+      self.include_body(analyzer, analyzer.factory.unknown, args);
+      return analyzer.factory.unknown;
     }
 
     self.construct_impl(analyzer, dep, args, false)
@@ -268,9 +272,9 @@ impl<'a> FunctionValue<'a> {
     analyzer: &mut Analyzer<'a>,
     mut this: Entity<'a>,
     mut args: ArgumentsValue<'a>,
-  ) -> Entity<'a> {
+  ) {
     if self.body_included.get().is_some() {
-      return analyzer.factory.unknown;
+      return;
     }
 
     let track_deps =
@@ -302,10 +306,6 @@ impl<'a> FunctionValue<'a> {
       self.call_impl::<false>(analyzer, analyzer.factory.no_dep, this, args, true)
     });
     analyzer.widening_base = previous;
-
-    // Inclusion consumes the return dependencies. The call that triggered
-    // widening can still return, just like subsequent calls to this body.
-    analyzer.factory.unknown
   }
 }
 
