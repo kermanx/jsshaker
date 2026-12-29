@@ -33,6 +33,7 @@ flate2 = { workspace = true }
 oxc = { workspace = true, features = ["codegen", "semantic", "minifier"] }
 oxc_ast_visit = { workspace = true }
 oxc_ecmascript = { workspace = true }
+oxc_mangler = { workspace = true }
 oxc_index = { workspace = true }
 oxc_syntax = { workspace = true, features = ["to_js_string"] }
 regex = { workspace = true }
