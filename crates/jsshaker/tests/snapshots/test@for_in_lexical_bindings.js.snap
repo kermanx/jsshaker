@@ -7,14 +7,15 @@ input_file: crates/jsshaker/tests/fixtures/for_in_lexical_bindings.js
 	console.log("outer", "😀", "😀");
 }
 {
-	let first;
-	for (const [head, ,] in {
+	let first, last;
+	for (const [head, tail = () => head] in {
 		ab: 0,
 		z: 0
 	}) {
 		if (!first) first = () => head;
+		last = tail;
 	}
-	console.log(first(), "z");
+	console.log(first(), last());
 }
 for (const [, , , , tail = "fallback"] in { ["💡💡💡💡"]: 0 }) {
 	console.log(tail);

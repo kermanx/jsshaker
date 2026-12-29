@@ -10,3 +10,12 @@ export function main(a) {
   const pure = () => a
   for(let k in { x: 1, y: pure() }) { effect(k) }
 }
+
+let first = true;
+for (const key in { b: 1, a: 2 }) {
+  if (first) {
+    first = false;
+    continue;
+  }
+  if (key === "a") effect(key);
+}
