@@ -162,18 +162,35 @@ fn minify<'a>(
   program: &mut Program<'a>,
   mut options: MinifierOptions,
 ) -> Option<Scoping> {
-  let mangle =
-    options.mangle.take_if(|m| !m.top_level && (m.keep_names.function || m.keep_names.class));
-  let result = Minifier::new(options).dce(allocator, program);
-  let Some(mangle) = mangle else { return result.scoping };
+  let mangle = options.mangle.take();
+  Minifier::new(options).dce(allocator, program);
+  let mangle = mangle?;
 
-  // Oxc 0.107's keep_names misses parameter defaults. In the mangler's
-  // private scope table, reserve their names like top-level bindings so
-  // neither the parameter nor a colliding local can change the inferred name.
   let mut semantic = SemanticBuilder::new().with_scope_tree_child_ids(true).build(program).semantic;
   let (scoping, nodes) = semantic.scoping_mut_and_nodes();
   let root = scoping.root_scope_id();
   for node in nodes.iter() {
+    // Oxc 0.107 moves catch bindings into the body after resolving the
+    // parameter. For mangling, allocate both sets of names together in
+    // the parameter scope where computed keys and defaults read outer names.
+    if let AstKind::CatchClause(c) = node.kind()
+      && c.param.as_ref().is_some_and(|p| !p.pattern.is_binding_identifier())
+    {
+      let body = c.body.scope_id();
+      let scope = c.scope_id();
+      let bindings: Vec<_> = scoping.iter_bindings_in(body).collect();
+      for symbol in bindings {
+        let name = scoping.symbol_name(symbol).to_owned();
+        scoping.move_binding(body, scope, &name);
+        scoping.set_symbol_scope_id(symbol, scope);
+      }
+    }
+
+    // Oxc's keep_names misses parameter defaults. Reserve inferred
+    // names like top-level bindings in the mangler's private scope table.
+    if mangle.top_level {
+      continue;
+    }
     let (pattern, init) = match node.kind() {
       AstKind::FormalParameter(p) => (&p.pattern, p.initializer.as_deref()),
       AstKind::AssignmentPattern(p) => (&p.left, Some(&p.right)),

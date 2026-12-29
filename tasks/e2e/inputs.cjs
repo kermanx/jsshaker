@@ -109,6 +109,29 @@ test("minification keeps names inferred from parameter defaults", () => {
   assert.equal(runInNewContext(output.code), "handler/e/7/handler");
 });
 
+test("catch keys and defaults keep access to outer bindings after minification", () => {
+  const { output } = single(`
+    function read(key, outer) {
+      try { throw {a: 1} } catch ({[key]: found, x: get = () => outer}) {
+        let outer = 4;
+        return [found, get(), outer].join("/");
+      }
+    }
+    read("a", 2);
+  `, { minify: true });
+  assert.equal(output.code,
+    "function read(t,n){try{throw{a:1}}catch({[t]:r,x:get=()=>n}){let i=4;return[r,get(),i].join(`/`)}}read(`a`,2);");
+  assert.equal(runInNewContext(output.code), "1/2/4");
+
+  const array = single(`
+    function read(value) {
+      try { throw [0] } catch ([item, fallback = value, first = item]) { return fallback + "/" + first }
+    }
+    read(8);
+  `, { minify: true });
+  assert.equal(runInNewContext(array.output.code), "8/0");
+});
+
 test("a cache hit keeps renamed property keys aligned with the receiver", () => {
   const { output, stat } = single(`
     function read() { return { A: "alpha", B: "bravo" }[this] }
