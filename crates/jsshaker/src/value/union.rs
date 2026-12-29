@@ -627,8 +627,9 @@ bcd, 4 sources");
     let other = factory.unmangable_string("other");
     let other_atom = factory.mangable_string("other", analyzer.mangler.new_atom("other"));
     let keys = |x, y, z| factory.union((factory.union((x, y)), z)).as_cacheable(factory);
-    assert_eq!(keys(a, b, other), keys(other, a, b));
-    assert_ne!(keys(a, b, other), keys(other, other_atom, a));
+    let original = keys(a, b, other);
+    let reordered = original == keys(other, a, b);
+    let redistributed = original == keys(other, other_atom, a);
 
     let distinct_keys = factory.union((factory.union((a, b)), plain));
     let distinct_count = match distinct_keys.as_cacheable(factory) {
@@ -637,10 +638,11 @@ bcd, 4 sources");
     };
 
     assert_snapshot!(
-      format!("sources included: {sources_included}\nkey pinned: {key_was_pinned}\ndistinct keys: {distinct_count}"),
+      format!("sources included: {sources_included}\nkey pinned: {key_was_pinned}\ndistinct keys: {distinct_count}\nsame cache key after reorder: {reordered}, after redistribution: {redistributed}"),
       @"sources included: true
 key pinned: false
-distinct keys: 3"
+distinct keys: 3
+same cache key after reorder: true, after redistribution: false"
     );
   }
 
