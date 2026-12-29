@@ -22,9 +22,11 @@ pub struct ExhaustiveData<'a> {
   pub register_deps: Option<allocator::HashSet<'a, ReadWriteTarget<'a>>>,
 }
 
+pub(super) type Runner<'a> = Rc<dyn Fn(&mut Analyzer<'a>) -> Entity<'a> + 'a>;
+
 #[derive(Clone)]
 pub struct ExhaustiveCallback<'a> {
-  pub handler: Rc<dyn Fn(&mut Analyzer<'a>) -> Entity<'a> + 'a>,
+  pub handler: Runner<'a>,
   pub drain: bool,
 }
 impl PartialEq for ExhaustiveCallback<'_> {
@@ -54,6 +56,17 @@ impl<'a> Analyzer<'a> {
     }
   }
 
+  pub(crate) fn with_deferred_export_calls(&mut self, register: impl FnOnce(&mut Self)) {
+    if self.deferred_export_calls.is_some() {
+      return register(self);
+    }
+    self.deferred_export_calls = Some(vec![]);
+    register(self);
+    for runner in self.deferred_export_calls.take().unwrap() {
+      self.exec_exhaustively("export", true, true, runner);
+    }
+  }
+
   pub fn exec_included_fn(
     &mut self,
     kind: &str,
@@ -65,7 +78,12 @@ impl<'a> Analyzer<'a> {
       analyzer.include(ret_val);
       ret_val
     });
-    self.exec_exhaustively(kind, true, true, runner)
+    if let Some(batch) = &mut self.deferred_export_calls {
+      batch.push(runner);
+      self.factory.unknown
+    } else {
+      self.exec_exhaustively(kind, true, true, runner)
+    }
   }
 
   pub fn exec_async_or_generator_fn(
@@ -80,7 +98,7 @@ impl<'a> Analyzer<'a> {
     _kind: &str,
     drain: bool,
     register: bool,
-    runner: Rc<dyn Fn(&mut Analyzer<'a>) -> Entity<'a> + 'a>,
+    runner: Runner<'a>,
   ) -> Entity<'a> {
     self.push_cf_scope(
       CfScopeKind::Exhaustive(Box::new(ExhaustiveData {
@@ -130,7 +148,7 @@ impl<'a> Analyzer<'a> {
   fn register_exhaustive_callbacks(
     &mut self,
     drain: bool,
-    handler: Rc<dyn Fn(&mut Analyzer<'a>) -> Entity<'a> + 'a>,
+    handler: Runner<'a>,
     deps: allocator::HashSet<ReadWriteTarget<'a>>,
   ) {
     for id in deps {
