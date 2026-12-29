@@ -338,3 +338,19 @@ fn async_default_keeps_its_value_and_sync_neighbors_still_fold() {
     export default show;
     "#);
 }
+
+#[test]
+fn cyclic_call_can_use_a_generated_optional_chain_helper_before_evaluation() {
+  let result = shake(
+    "import './dep.mjs'; export function test(x) { (x ? {v:1} : void 0)?.[(log('hit'), 'v')] }",
+    &[("dep.mjs", "import {test} from './entry.mjs'; test(globalThis.flag)")],
+  );
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"function __non_nullish__(v) {
+	return v !== null && v !== void 0;
+}
+import "./dep.mjs";
+export function test(x) {
+	__non_nullish__(x ? {} : void 0) && log("hit");
+}
+"#);
+}

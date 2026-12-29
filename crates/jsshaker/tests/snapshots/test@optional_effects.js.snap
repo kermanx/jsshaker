@@ -3,7 +3,9 @@ source: crates/jsshaker/tests/mod.rs
 expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/optional_effects.js
 ---
-var __non_nullish__ = (v) => v !== null && v !== undefined;
+function __non_nullish__(v) {
+	return v !== null && v !== void 0;
+}
 log(1);
 log(2);
 const maybe = flag ? () => 0 : null;

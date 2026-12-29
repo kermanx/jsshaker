@@ -1,5 +1,5 @@
 use std::{
-  cell::{Cell, RefCell},
+  cell::{Cell, OnceCell, RefCell},
   hash::{DefaultHasher, Hasher},
   rc::Rc,
 };
@@ -10,8 +10,9 @@ use oxc::{
     AstBuilder, NONE,
     ast::{
       AssignmentTarget, BinaryOperator, BindingIdentifier, BindingPattern, Expression,
-      ForStatementLeft, FormalParameterKind, IdentifierReference, LogicalOperator, NumberBase,
-      Program, SimpleAssignmentTarget, Statement, UnaryOperator, VariableDeclarationKind,
+      ForStatementLeft, FormalParameterKind, FunctionType, IdentifierReference, LogicalOperator,
+      NumberBase, Program, SimpleAssignmentTarget, Statement, UnaryOperator,
+      VariableDeclarationKind,
     },
   },
   semantic::{ScopeId, Semantic, SymbolId},
@@ -45,9 +46,9 @@ pub struct Transformer<'a> {
   pub var_decls: RefCell<FxHashMap<SymbolId, bool>>,
   /// The block statement has already exited, so we can and only can transform declarations themselves
   pub declaration_only: Cell<bool>,
-  pub need_unused_assignment_target: Cell<bool>,
-  pub need_non_nullish_helper: Cell<bool>,
-  pub unused_identifier_names: RefCell<FxHashMap<u64, usize>>,
+  unused_assignment_target_name: OnceCell<Atom<'a>>,
+  non_nullish_helper_name: OnceCell<Atom<'a>>,
+  reserved_names: OnceCell<RefCell<FxHashMap<Atom<'a>, usize>>>,
   pub has_super_class: RefCell<Vec<bool>>,
 }
 
@@ -80,9 +81,9 @@ impl<'a> Transformer<'a> {
 
       var_decls: Default::default(),
       declaration_only: Cell::new(false),
-      need_unused_assignment_target: Cell::new(false),
-      need_non_nullish_helper: Cell::new(false),
-      unused_identifier_names: Default::default(),
+      unused_assignment_target_name: OnceCell::new(),
+      non_nullish_helper_name: OnceCell::new(),
+      reserved_names: OnceCell::new(),
       has_super_class: Default::default(),
     }
   }
@@ -100,11 +101,11 @@ impl<'a> Transformer<'a> {
 
     self.patch_var_declarations(node.scope_id.get().unwrap(), &mut transformed_body);
 
-    if self.need_unused_assignment_target.get() {
-      transformed_body.push(self.build_unused_assignment_target_definition());
+    if let Some(&name) = self.unused_assignment_target_name.get() {
+      transformed_body.push(self.build_unused_assignment_target_definition(name));
     }
-    if self.need_non_nullish_helper.get() {
-      transformed_body.insert(0, self.build_non_nullish_helper_definition());
+    if let Some(&name) = self.non_nullish_helper_name.get() {
+      transformed_body.insert(0, self.build_non_nullish_helper_definition(name));
     }
 
     self.ast.program(
@@ -174,6 +175,31 @@ impl<'a> Transformer<'a> {
     node.clone_in(self.allocator)
   }
 
+  fn reserve_generated_name(&self, preferred: &str) -> Atom<'a> {
+    let mut reserved_names = self
+      .reserved_names
+      .get_or_init(|| {
+        let scoping = self.semantic.scoping();
+        RefCell::new(
+          scoping
+            .symbol_names()
+            .chain(scoping.root_unresolved_references().keys().copied())
+            .map(|name| (self.ast.atom(name), 0))
+            .collect(),
+        )
+      })
+      .borrow_mut();
+    let preferred = self.ast.atom(preferred);
+    let mut name = preferred;
+    while reserved_names.contains_key(&name) {
+      let suffix = reserved_names.get_mut(&preferred).unwrap();
+      name = self.ast.atom(&format!("{preferred}_{suffix}"));
+      *suffix += 1;
+    }
+    reserved_names.insert(name, 0);
+    name
+  }
+
   pub fn build_unused_binding_identifier(&self, span: Span) -> BindingIdentifier<'a> {
     let text = self.semantic.source_text().as_bytes();
     let start = 5.max(span.start as usize) - 5;
@@ -182,14 +208,8 @@ impl<'a> Transformer<'a> {
     let mut hasher = DefaultHasher::new();
     hasher.write(&text[start..end]);
     let hash = hasher.finish() % 0xFFFF;
-    let index =
-      *self.unused_identifier_names.borrow_mut().entry(hash).and_modify(|e| *e += 1).or_insert(0);
-    let name = if index == 0 {
-      format!("__unused_{:04X}", hash)
-    } else {
-      format!("__unused_{:04X}_{}", hash, index - 1)
-    };
-    self.ast.binding_identifier(span, self.ast.atom(&name))
+    let name = self.reserve_generated_name(&format!("__unused_{hash:04X}"));
+    self.ast.binding_identifier(span, name)
   }
 
   pub fn build_unused_binding_pattern(&self, span: Span) -> BindingPattern<'a> {
@@ -197,8 +217,9 @@ impl<'a> Transformer<'a> {
   }
 
   pub fn build_unused_identifier_reference_write(&self, span: Span) -> IdentifierReference<'a> {
-    self.need_unused_assignment_target.set(true);
-    self.ast.identifier_reference(span, "__unused__")
+    let name =
+      self.unused_assignment_target_name.get_or_init(|| self.reserve_generated_name("__unused__"));
+    self.ast.identifier_reference(span, *name)
   }
 
   pub fn build_unused_simple_assignment_target(&self, span: Span) -> SimpleAssignmentTarget<'a> {
@@ -231,10 +252,6 @@ impl<'a> Transformer<'a> {
     self.ast.expression_numeric_literal(span, 0.0, None, NumberBase::Decimal)
   }
 
-  pub fn build_undefined(&self, span: Span) -> Expression<'a> {
-    self.ast.expression_identifier(span, "undefined")
-  }
-
   pub fn build_negate_expression(&self, expression: Expression<'a>) -> Expression<'a> {
     self.ast.expression_unary(expression.span(), UnaryOperator::LogicalNot, expression)
   }
@@ -246,14 +263,14 @@ impl<'a> Transformer<'a> {
     )
   }
 
-  pub fn build_unused_assignment_target_definition(&self) -> Statement<'a> {
+  fn build_unused_assignment_target_definition(&self, name: Atom<'a>) -> Statement<'a> {
     Statement::from(self.ast.declaration_variable(
       SPAN,
       VariableDeclarationKind::Var,
       self.ast.vec1(self.ast.variable_declarator(
         SPAN,
         VariableDeclarationKind::Var,
-        self.ast.binding_pattern_binding_identifier(SPAN, "__unused__"),
+        self.ast.binding_pattern_binding_identifier(SPAN, name),
         NONE,
         None,
         false,
@@ -262,64 +279,56 @@ impl<'a> Transformer<'a> {
     ))
   }
 
-  pub fn build_non_nullish_helper_definition(&self) -> Statement<'a> {
-    Statement::from(self.ast.declaration_variable(
+  fn build_non_nullish_helper_definition(&self, name: Atom<'a>) -> Statement<'a> {
+    Statement::from(self.ast.declaration_function(
       SPAN,
-      VariableDeclarationKind::Var,
-      self.ast.vec1(self.ast.variable_declarator(
-        SPAN,
-        VariableDeclarationKind::Var,
-        self.ast.binding_pattern_binding_identifier(SPAN, "__non_nullish__"),
-        NONE,
-        Some(self.ast.expression_arrow_function(
-          SPAN,
-          true,
-          false,
-          NONE,
-          self.ast.formal_parameters(
-            SPAN,
-            FormalParameterKind::ArrowFormalParameters,
-            self.ast.vec1(self.ast.formal_parameter(
-              SPAN,
-              self.ast.vec(),
-              self.ast.binding_pattern_binding_identifier(SPAN, "v"),
-              NONE,
-              NONE,
-              false,
-              None,
-              false,
-              false,
-            )),
-            NONE,
-          ),
-          NONE,
-          self.ast.function_body(
-            SPAN,
-            self.ast.vec(),
-            self.ast.vec1(self.ast.statement_expression(
-              SPAN,
-              self.ast.expression_logical(
-                SPAN,
-                self.ast.expression_binary(
-                  SPAN,
-                  self.ast.expression_identifier(SPAN, "v"),
-                  BinaryOperator::StrictInequality,
-                  self.ast.expression_null_literal(SPAN),
-                ),
-                LogicalOperator::And,
-                self.ast.expression_binary(
-                  SPAN,
-                  self.ast.expression_identifier(SPAN, "v"),
-                  BinaryOperator::StrictInequality,
-                  self.ast.expression_identifier(SPAN, "undefined"),
-                ),
-              ),
-            )),
-          ),
-        )),
-        false,
-      )),
+      FunctionType::FunctionDeclaration,
+      Some(self.ast.binding_identifier(SPAN, name)),
       false,
+      false,
+      false,
+      NONE,
+      NONE,
+      self.ast.formal_parameters(
+        SPAN,
+        FormalParameterKind::FormalParameter,
+        self.ast.vec1(self.ast.formal_parameter(
+          SPAN,
+          self.ast.vec(),
+          self.ast.binding_pattern_binding_identifier(SPAN, "v"),
+          NONE,
+          NONE,
+          false,
+          None,
+          false,
+          false,
+        )),
+        NONE,
+      ),
+      NONE,
+      Some(self.ast.function_body(
+        SPAN,
+        self.ast.vec(),
+        self.ast.vec1(self.ast.statement_return(
+          SPAN,
+          Some(self.ast.expression_logical(
+            SPAN,
+            self.ast.expression_binary(
+              SPAN,
+              self.ast.expression_identifier(SPAN, "v"),
+              BinaryOperator::StrictInequality,
+              self.ast.expression_null_literal(SPAN),
+            ),
+            LogicalOperator::And,
+            self.ast.expression_binary(
+              SPAN,
+              self.ast.expression_identifier(SPAN, "v"),
+              BinaryOperator::StrictInequality,
+              self.ast.void_0(SPAN),
+            ),
+          )),
+        )),
+      )),
     ))
   }
 
@@ -329,12 +338,13 @@ impl<'a> Transformer<'a> {
     left: Expression<'a>,
     right: Expression<'a>,
   ) -> Expression<'a> {
-    self.need_non_nullish_helper.set(true);
+    let name =
+      self.non_nullish_helper_name.get_or_init(|| self.reserve_generated_name("__non_nullish__"));
     self.ast.expression_logical(
       span,
       self.ast.expression_call(
         left.span(),
-        self.ast.expression_identifier(span, "__non_nullish__"),
+        self.ast.expression_identifier(span, *name),
         NONE,
         self.ast.vec1(left.into()),
         false,

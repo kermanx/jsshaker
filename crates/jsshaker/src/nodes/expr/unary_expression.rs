@@ -175,7 +175,7 @@ impl<'a> Transformer<'a> {
       }
       UnaryOperator::Void => match (need_val, transformed_argument) {
         (true, Some(argument)) => Some(self.ast.expression_unary(*span, *operator, argument)),
-        (true, None) => Some(self.build_undefined(*span)),
+        (true, None) => Some(self.ast.void_0(*span)),
         (false, argument) => argument,
       },
       UnaryOperator::Delete => unreachable!(),
