@@ -23,11 +23,12 @@ use crate::{
   analyzer::Factory,
   entity::Entity,
   init_namespace,
-  value::{ObjectPropertyValue, ObjectPrototype},
+  value::{ObjectPropertyValue, ObjectPrototype, react_element::ComponentFrame},
 };
 
 #[derive(Debug, Default)]
 pub struct AnalyzerDataForReact<'a> {
+  pub render_stack: Vec<ComponentFrame<'a>>,
   pub contexts: ReactContexts<'a>,
   pub memos: ReactUseMemos<'a>,
   pub dependencies: ReactDependencies<'a>,

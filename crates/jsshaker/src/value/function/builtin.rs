@@ -3,6 +3,7 @@ use std::{cell::Cell, fmt::Debug};
 use super::super::{
   AbstractIterator, ArgumentsValue, EnumeratedProperties, ObjectPrototype, ObjectValue,
   PropertyKeyValue, TypeofResult, ValueTrait, cacheable::Cacheable, escaped, never::NeverValue,
+  react_element::ComponentFrame,
 };
 use crate::{
   analyzer::{Analyzer, Factory},
@@ -112,12 +113,9 @@ impl<'a, T: BuiltinFnImpl<'a>> ValueTrait<'a> for T {
   }
 
   fn jsx(&'a self, analyzer: &mut Analyzer<'a>, props: Entity<'a>) -> Entity<'a> {
-    self.call_impl(
-      analyzer,
-      analyzer.factory.no_dep,
-      analyzer.factory.unknown,
-      analyzer.factory.arguments(analyzer.factory.alloc([props]), None),
-    )
+    let frame =
+      self.statics().map(|statics| ComponentFrame { id: statics.object_id(), callee: None });
+    analyzer.render_component(self, frame, props)
   }
 
   fn r#await(&'a self, _analyzer: &mut Analyzer<'a>, _dep: Dep<'a>) -> Entity<'a> {
