@@ -229,7 +229,8 @@ impl<'a> FunctionValue<'a> {
   fn check_recursion(&self, analyzer: &Analyzer<'a>) -> bool {
     if !self.finite_recursion {
       let mut recursion_depth = 0usize;
-      let calls = &analyzer.scoping.call[analyzer.callback_base.unwrap_or(0)..];
+      let start = analyzer.callback_base.unwrap_or(0).max(analyzer.widening_base);
+      let calls = &analyzer.scoping.call[start..];
       for scope in calls.iter().rev() {
         if scope.callee.instance_id == self.callee.instance_id {
           recursion_depth += 1;
@@ -263,9 +264,25 @@ impl<'a> FunctionValue<'a> {
     #[cfg(not(feature = "flame"))]
     let name = "";
 
-    analyzer.exec_included_fn(name, move |analyzer| {
+    // Widening an active function or a callback escaping its defining scope
+    // starts a new call chain. A factory producing a fresh instance at the
+    // same source location must still count its recursive activations.
+    let previous = analyzer.widening_base;
+    let calls = &analyzer.scoping.call;
+    let active =
+      calls[previous..].iter().any(|scope| scope.callee.instance_id == self.callee.instance_id);
+    let local = self.lexical_scope == analyzer.scoping.variable.top()
+      && !calls.iter().any(|scope| {
+        scope.callee.module_id == self.callee.module_id && scope.callee.node == self.callee.node
+      });
+    if active || local {
+      analyzer.widening_base = calls.len();
+    }
+    let result = analyzer.exec_included_fn(name, move |analyzer| {
       self.call_impl::<false>(analyzer, analyzer.factory.no_dep, this, args, true)
-    })
+    });
+    analyzer.widening_base = previous;
+    result
   }
 }
 
