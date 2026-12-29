@@ -104,6 +104,29 @@ test("shakes a complete graph and preserves shared and lazy bindings across a fi
   });
 });
 
+test("a separately optimized chunk can observe a sibling's global writes", async () => {
+  const sources = {
+    entry: "import 'read'; import 'patch'",
+    read: "await 0; console.log(typeof Math.abs(-1), 6 * 7)",
+    patch: "Math.abs = () => false",
+  };
+  const hashed = { entryFileNames: "[name]-[hash].js" };
+  for (const { exclude, ...mode } of [hashed, { sourcemap: "hidden" }, { exclude: "**/patch.js" }]) {
+    const output = await generate(
+      sources,
+      "entry",
+      jsShaker({ advanced: true, exclude }),
+      { preserveModules: true, ...mode },
+    );
+    assert.equal(
+      output.find((chunk) => chunk.facadeModuleId === "read").code,
+      "await 0;\nconsole.log(typeof Math.abs(-1), 42);\n",
+    );
+  }
+  const [alone] = await generate(sources, "read", jsShaker({ advanced: true }), hashed);
+  assert.equal(alone.code, 'await 0;\nconsole.log("number", 42);\n');
+});
+
 test("composes original source mappings and hashes the optimized chunk", async () => {
   const sources = { entry: "const folded = 40 + 2;\nexport { folded };\n" };
   const names = { entryFileNames: "[name]-[hash].js" };
