@@ -149,8 +149,6 @@ impl<'a> FunctionValue<'a> {
     }
     let summary = site.summary;
     if summary.is_none() {
-      // Both the receiver and positional arguments may differ on later calls.
-      this = analyzer.factory.computed_unknown(this);
       let tracker =
         FnCacheTrackDeps::wrap::<true>(analyzer, DepAtom::placeholder(), &mut this, &mut args);
       analyzer.scoping.call[root].specializations.get_mut(&key).unwrap().summary =
