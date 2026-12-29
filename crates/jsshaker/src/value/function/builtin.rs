@@ -50,8 +50,12 @@ trait BuiltinFnImpl<'a>: Debug {
 
 impl<'a, T: BuiltinFnImpl<'a>> ValueTrait<'a> for T {
   fn include(&'a self, analyzer: &mut Analyzer<'a>) {
+    // An alias can escape through object fields, arrays or callback returns.
     if let Some(object) = self.statics() {
       object.include(analyzer);
+    }
+    if self.mutable_statics().is_none() {
+      self.invalidate_properties(analyzer);
     }
     self.include(analyzer);
   }
@@ -318,11 +322,13 @@ impl<'a> BuiltinFnImpl<'a> for PureBuiltinFnValue<'a> {
     this: Entity<'a>,
     args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
-    let dep = analyzer.dep((dep, this, args));
-    // A pure static method does not rewrite the constructor it belongs to.
-    if !matches!(this.as_cacheable(analyzer.factory), Some(Cacheable::BuiltinFn(_))) {
+    let dep = if matches!(this.as_cacheable(analyzer.factory), Some(Cacheable::BuiltinFn(_))) {
+      analyzer.dep((dep, this.get_shallow_dep(analyzer.factory), args))
+    } else {
+      let dep = analyzer.dep((dep, this, args));
       this.unknown_mutate(analyzer, dep);
-    }
+      dep
+    };
     args.unknown_mutate(analyzer, dep);
     analyzer.factory.computed(self.return_value, dep)
   }

@@ -1,0 +1,12 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/builtin_aliases.js
+---
+const create = Object.create;
+expose({ methods: [create] });
+log(create.call(null, null, 3));
+const keys = Object.keys;
+log(root.Object === Object, Object.getOwnPropertyNames({}), true);
+expose(() => Object);
+log(keys.apply(null, [{}], 3), Object.is(1, 1));

@@ -154,7 +154,7 @@ fn builtin_properties_can_be_overridden() {
     "const read=()=>Object.is(1,1); log(read()); register(()=>log(read()));
      Object.is=()=>false; log(read())"
   ), @r#"
-    hits: 2
+    hits: 1
     const read = () => Object.is(1, 1);
     log(true);
     register(() => log(read()));

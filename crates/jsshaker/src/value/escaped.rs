@@ -62,7 +62,6 @@ pub fn call<'a>(
   args: ArgumentsValue<'a>,
 ) -> Entity<'a> {
   analyzer.include((target, dep, this, args));
-  args.unknown_mutate(analyzer, dep);
   analyzer.global_effect();
   analyzer.factory.unknown
 }
@@ -73,8 +72,8 @@ pub fn builtin_call<'a>(
   this: Entity<'a>,
   args: ArgumentsValue<'a>,
 ) -> Entity<'a> {
-  analyzer.include((dep, this, args));
-  args.unknown_mutate(analyzer, dep);
+  // Static intrinsics do not pass their receiver to user code.
+  analyzer.include((dep, this.get_shallow_dep(analyzer.factory), args));
   analyzer.global_effect();
   analyzer.factory.unknown
 }
@@ -86,7 +85,6 @@ pub fn construct<'a>(
   args: ArgumentsValue<'a>,
 ) -> Entity<'a> {
   analyzer.include((target, dep, args));
-  args.unknown_mutate(analyzer, dep);
   analyzer.global_effect();
   analyzer.factory.unknown
 }
