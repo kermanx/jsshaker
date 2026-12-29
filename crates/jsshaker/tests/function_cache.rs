@@ -40,8 +40,10 @@ fn fresh_and_shared_identities() {
      f(); let y=x; f(); console.log(make()!==make(),x!==y)"
   ), @"hits: 0\nconsole.log(true, true);");
   assert_snapshot!(cached(
-    "const v=Symbol(); function get(){return v} console.log(get()===get())"
-  ), @"hits: 1\nconsole.log(true);");
+    "const v=Symbol(), f=()=>123;
+     function get(){return v} function fn(){return f}
+     console.log(get()===get(),fn()===fn())"
+  ), @"hits: 2\nconsole.log(true, true);");
 }
 
 #[test]
@@ -92,7 +94,11 @@ fn hits_preserve_control_dependencies_for_deferred_effects() {
       "let value=0; function read(){return value} function step(){value+=1}
      console.log(read); value=0; step();
      function run(){try{return 42} finally {if(process.argv.length) step()}}
-     console.log(run(),value)"
+     const result=run();
+     for(const x of [0,1]) {
+       try { if(x) break; continue } finally { if(process.argv.length) step() }
+     }
+     console.log(result,value)"
     )
   );
 }

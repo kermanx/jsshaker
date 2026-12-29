@@ -1,8 +1,8 @@
 ---
 source: crates/jsshaker/tests/function_cache.rs
-expression: "cached(\"let value=0; function read(){return value} function step(){value+=1}\n     console.log(read); value=0; step();\n     function run(){try{return 42} finally {if(process.argv.length) step()}}\n     console.log(run(),value)\")"
+expression: "cached(\"let value=0; function read(){return value} function step(){value+=1}\n     console.log(read); value=0; step();\n     function run(){try{return 42} finally {if(process.argv.length) step()}}\n     const result=run();\n     for(const x of [0,1]) {\n       try { if(x) break; continue } finally { if(process.argv.length) step() }\n     }\n     console.log(result,value)\")"
 ---
-hits: 1
+hits: 3
 let value = 0;
 function read() {
 	return value;
@@ -20,4 +20,13 @@ function run() {
 		if (process.argv.length) step();
 	}
 }
-console.log(run(), value);
+const result = run();
+for (const x of [0, 1]) {
+	try {
+		if (x) break;
+		continue;
+	} finally {
+		if (process.argv.length) step();
+	}
+}
+console.log(result, value);
