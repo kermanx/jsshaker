@@ -169,6 +169,7 @@ ast_kind_2! {
   Callee(&'a Expression<'a>),
   ClassConstructor(&'a Class<'a>),
   ExpressionInTaggedTemplate(&'a Expression<'a>),
+  ForHeadTdz(&'a Expression<'a>),
   LogicalExpressionLeft(&'a LogicalExpression<'a>),
   LogicalAssignmentExpressionLeft(&'a AssignmentExpression<'a>),
   JSXOpeningElement(&'a JSXOpeningElement<'a>),
