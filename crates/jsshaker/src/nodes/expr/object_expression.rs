@@ -17,10 +17,22 @@ impl<'a> Analyzer<'a> {
     for property in &node.properties {
       match property {
         ObjectPropertyKind::ObjectProperty(node) => {
+          let key_dep = AstKind2::ObjectPropertyKey(node);
+          let value_dep = AstKind2::ObjectProperty(node);
+          if node.computed {
+            self.push_dependent_cf_scope(key_dep);
+          }
           let key = self.exec_property_key(&node.key, None);
           let value = self.exec_expression(&node.value);
+          if node.computed {
+            self.pop_cf_scope();
+            // Emitting a value or either expression's effects also emits
+            // this key, even if a previous definition owns the insertion slot.
+            self.add_assoc_dep(value_dep, self.dep(key_dep));
+            self.add_assoc_dep(key_dep, self.factory.always_mangable_dep(key));
+          }
           if node.key.is_specific_id("__proto__") {
-            let dep = self.dep((key, value, AstKind2::ObjectProperty(node)));
+            let dep = self.dep((key, value, value_dep));
             object.set_prototype(if value.test_nullish() == Some(true) {
               ObjectPrototype::ImplicitOrNull
             } else {
@@ -29,8 +41,8 @@ impl<'a> Analyzer<'a> {
             object.add_extra_dep(dep);
           } else {
             self.link_inferred_name(&node.value, key);
-            let key = self.factory.computed(key, AstKind2::ObjectPropertyKey(node));
-            let value = self.factory.computed(value, AstKind2::ObjectProperty(node));
+            let key = self.factory.computed(key, key_dep);
+            let value = self.factory.computed(value, value_dep);
             object.init_property(self, node.kind, key, value, true);
           }
         }
