@@ -136,6 +136,7 @@ pub struct Modules<'a> {
   paths: FxHashMap<String, ModuleId>,
   links: RefCell<FxHashMap<(ModuleId, Atom<'a>), exports::Link<'a>>>,
   pub(crate) dynamic_imports: VecDeque<ModuleId>,
+  has_async_work: bool,
   pub(crate) dynamic_patterns: FxHashSet<DepAtom>,
   pub(crate) opaque_candidates: Vec<String>,
 }
@@ -288,6 +289,12 @@ impl<'a> Analyzer<'a> {
     if !module.dynamic {
       module.dynamic = true;
       self.modules.dynamic_imports.push_back(id);
+      // A lone lazy root follows synchronous evaluation. A second root
+      // or top-level await lets a writer race another module's reads.
+      if self.modules.has_async_work {
+        self.include(self.builtins.globals["globalThis"]);
+      }
+      self.modules.has_async_work = true;
     }
   }
 
@@ -367,6 +374,7 @@ impl<'a> Analyzer<'a> {
       // Only the initial link pass belongs to the synchronous entry graph.
       module.lazy_root = (first != 0).then_some(id);
       if has_top_level_await(&module.semantic) {
+        self.modules.has_async_work = true;
         suspending.push(id);
         waiting.push(id);
       }
@@ -461,12 +469,21 @@ impl<'a> Analyzer<'a> {
     // Depth first, in source order. An edge to an active module is a cycle,
     // not a second request to initialize that module.
     let mut stack = vec![(entry, false)];
+    let mut first_suspension = true;
     while let Some((id, finish)) = stack.pop() {
       if self.analysis_aborted() {
         return;
       }
       let module = &mut self.modules.modules[id];
       if finish {
+        if first_suspension && module.async_evaluation {
+          first_suspension = false;
+          // The stack holds both suspended ancestors and pending siblings.
+          // Only siblings can run before the first suspended module resumes.
+          if stack.iter().any(|&(_, finish)| !finish) {
+            self.include(self.builtins.globals["globalThis"]);
+          }
+        }
         self.in_module(id, |analyzer, program| {
           // Declaration and evaluation use separate temporary control-flow frames.
           // Module locals belong to the active frame for the duration of evaluation.
