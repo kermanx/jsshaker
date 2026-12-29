@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 
 use super::{
-  AbstractIterator, ArgumentsValue, EnumeratedProperties, TypeofResult, Value, ValueTrait,
+  AbstractIterator, ArgumentsValue, EnumeratedProperties, TypeofResult, UnionHint, Value, ValueTrait,
   cacheable::Cacheable, escaped,
 };
 use crate::{
@@ -243,6 +243,10 @@ impl<'a> ValueTrait<'a> for ReactElementValue<'a> {
     _check_proto: bool,
   ) -> Option<bool> {
     None
+  }
+
+  fn get_union_hint(&self) -> UnionHint {
+    UnionHint::Object
   }
 
   fn as_cacheable(&self, _factory: &Factory<'a>) -> Option<Cacheable<'a>> {

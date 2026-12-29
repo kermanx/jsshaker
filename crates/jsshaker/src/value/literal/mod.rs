@@ -24,7 +24,7 @@ use crate::{
   entity::Entity,
   mangling::{MangleAtom, MangleConstraint},
   transformer::Transformer,
-  utils::F64WithEq,
+  utils::{F64WithEq, skip_hash_eq::SkipHashEq},
   value::literal::string::ToAtomRef,
 };
 
@@ -301,8 +301,8 @@ impl<'a> ValueTrait<'a> for LiteralValue<'a> {
   }
 
   fn as_cacheable(&self, _factory: &Factory<'a>) -> Option<Cacheable<'a>> {
-    if let LiteralValue::String(s, _) = self {
-      Some(Cacheable::String(s.as_str()))
+    if let LiteralValue::String(s, atom) = self {
+      Some(Cacheable::String(s.as_str(), SkipHashEq(*atom)))
     } else {
       Some(Cacheable::Literal(*self))
     }
