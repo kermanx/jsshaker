@@ -209,7 +209,19 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
   }
 
   fn test_has_own(&self, key: PropertyKeyValue<'a>, check_proto: bool) -> Option<bool> {
-    self.statics.test_has_own(key, check_proto)
+    let result = self.statics.test_has_own(key, check_proto);
+    // Ordinary functions start with configurable own `name` and `length`
+    // properties, but those properties are intentionally not materialized in
+    // `statics` (doing so makes otherwise unused function metadata observable).
+    // Keep a negative result unknown so runtime checks can account for the
+    // implicit properties and for mutations such as delete/defineProperty.
+    if result == Some(false)
+      && matches!(key, PropertyKeyValue::String(key) if matches!(key.as_str(), "name" | "length"))
+    {
+      None
+    } else {
+      result
+    }
   }
 
   fn get_union_hint(&self) -> UnionHint {
