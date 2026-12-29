@@ -33,3 +33,22 @@ delete hidden.x;
 hidden.x = 2;
 for (const key in hidden) console.log(key);
 console.log(({ ...hidden }).x);
+
+const proto = {};
+Object.defineProperty(proto, "x", {
+  get() { console.log("read"); return 4; },
+  set(v) { console.log("write", v); }
+});
+const node = Object.create(proto);
+function update(fn) { node.x = fn(node.x); }
+update(x => x + 7);
+console.log(node.x);
+
+const child = Object.create({ get x() { return 6; } });
+try { child.x = 10; } catch { console.log("getter only"); }
+console.log(child.x, Object.hasOwn(child, "x"));
+
+const fixed = {};
+Object.defineProperty(fixed, "x", { value: 7 });
+try { fixed.x = 3; } catch { console.log("readonly"); }
+console.log(fixed.x);

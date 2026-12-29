@@ -44,7 +44,7 @@ impl<'a> ObjectValue<'a> {
     // ToPropertyDescriptor also reads non-enumerable fields.
     let (mut value, mut get, mut set) = (None, None, None);
     let mut configurable = false;
-    let mut has_writable = false;
+    let mut writable = None;
     let mut enumerable = false;
     for (key, property) in fields.keyed.borrow().iter() {
       let PropertyKeyValue::String(key) = key else { continue };
@@ -59,7 +59,10 @@ impl<'a> ObjectValue<'a> {
         "get" if field.test_typeof() == TypeofResult::Function => get = Some(*field),
         "set" if field.test_typeof() == TypeofResult::Function => set = Some(*field),
         "get" | "set" => return false,
-        "writable" => has_writable = true,
+        "writable" => {
+          let Some(flag) = field.test_truthy() else { return false };
+          writable = Some(flag);
+        }
         "configurable" => {
           let Some(flag) = field.test_truthy() else { return false };
           configurable = flag;
@@ -73,7 +76,7 @@ impl<'a> ObjectValue<'a> {
     }
     if get.is_none() && set.is_none() {
       value.get_or_insert(analyzer.factory.undefined);
-    } else if value.is_some() || has_writable {
+    } else if value.is_some() || writable.is_some() {
       return false;
     }
 
@@ -91,7 +94,14 @@ impl<'a> ObjectValue<'a> {
         self.init_property(analyzer, kind, key, analyzer.factory.computed(field, dep), true);
       }
     }
-    self.keyed.borrow_mut().get_mut(&name).unwrap().enumerable = enumerable;
+    {
+      let mut keyed = self.keyed.borrow_mut();
+      let property = keyed.get_mut(&name).unwrap();
+      property.enumerable = enumerable;
+      if let [ObjectPropertyValue::Field(_, readonly)] = property.possible_values.as_mut_slice() {
+        *readonly = !writable.unwrap_or(false);
+      }
+    }
     let target = ReadWriteTarget::ObjectField(self.object_id(), name);
     analyzer.track_write(depth, target);
     analyzer.request_exhaustive_callbacks(target);
