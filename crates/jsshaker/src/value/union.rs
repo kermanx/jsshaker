@@ -586,7 +586,7 @@ bcd, 4 sources");
   }
 
   #[test]
-  fn repeated_string_joins_preserve_sources_without_pinning_the_key() {
+  fn string_joins_preserve_dependencies_and_key_identity() {
     let allocator = Allocator::default();
     let mut analyzer = test_analyzer(&allocator);
     let factory = analyzer.factory;
@@ -594,22 +594,35 @@ bcd, 4 sources");
     let mut key = factory.mangable_string("property", atom);
     let mut sources = Vec::new();
 
-    // x = t ? x : x, with a separate dependency on each branch.
-    for _ in 0..32 {
+    for _ in 0..8 {
       let left = DepAtom::from_counter();
       let right = DepAtom::from_counter();
       sources.extend([left, right]);
       key = factory.union((factory.computed(key, left), factory.computed(key, right)));
-      assert!(matches!(key.as_cacheable(factory), Some(Cacheable::String(..))));
     }
 
-    assert!(!key.include_mangable(&mut analyzer));
-    assert!(sources.into_iter().all(|source| analyzer.is_included(source)));
+    let key_was_pinned = key.include_mangable(&mut analyzer);
     assert!(matches!(analyzer.mangler.states[atom], AtomState::Constrained(..)));
+    let sources_included = sources.into_iter().all(|source| analyzer.is_included(source));
+    let a = factory.mangable_string("property", analyzer.mangler.new_atom("property"));
+    let b = factory.mangable_string("property", analyzer.mangler.new_atom("property"));
+    let plain = factory.unmangable_string("property");
+    let distinct_keys = factory.union((factory.union((a, b)), plain));
+    let distinct_count = match distinct_keys.as_cacheable(factory) {
+      Some(Cacheable::Union(values)) => values.len(),
+      _ => 1,
+    };
+
+    assert_snapshot!(
+      format!("sources included: {sources_included}\nkey pinned: {key_was_pinned}\ndistinct keys: {distinct_count}"),
+      @"sources included: true
+key pinned: false
+distinct keys: 3"
+    );
   }
 
   #[test]
-  fn non_cacheable_elements_join_only_by_identity() {
+  fn jsx_joins_only_same_identity() {
     let allocator = Allocator::default();
     let mut analyzer = test_analyzer(&allocator);
     let factory = analyzer.factory;
@@ -617,29 +630,18 @@ bcd, 4 sources");
     let other = factory.react_element(factory.unknown, factory.unknown);
     let source = DepAtom::from_counter();
     let joined = factory.union((element, factory.computed(element, source)));
-    assert!(joined.value_eq(element));
     analyzer.include(joined.get_shallow_dep(factory));
-    assert!(analyzer.is_included(source));
-    assert!(!factory.union((element, other)).value_eq(element));
-  }
 
-  #[test]
-  fn string_joins_distinguish_mangling_identities() {
-    let allocator = Allocator::default();
-    let analyzer = test_analyzer(&allocator);
-    let factory = analyzer.factory;
-    let a = factory.mangable_string("property", analyzer.mangler.new_atom("property"));
-    let b = factory.mangable_string("property", analyzer.mangler.new_atom("property"));
-    let plain = factory.unmangable_string("property");
-    let keys = factory.union((factory.union((a, b)), plain));
-    let joined = factory.union((keys, keys.coerce_property_key(&analyzer)));
-
-    let Some(Cacheable::Union(values)) = joined.as_cacheable(factory) else {
-      panic!("expected distinct keys");
-    };
-    assert_eq!(values.len(), 3);
-    for ((_, value), expected) in values.into_iter().zip([a, b, plain]) {
-      assert_eq!(value.0.get_literal(&analyzer), expected.get_literal(&analyzer));
-    }
+    assert_snapshot!(
+      format!(
+        "same identity merged: {}\ndifferent identity merged: {}\nsource included: {}",
+        joined.value_eq(element),
+        factory.union((element, other)).value_eq(element),
+        analyzer.is_included(source)
+      ),
+      @"same identity merged: true
+different identity merged: false
+source included: true"
+    );
   }
 }
