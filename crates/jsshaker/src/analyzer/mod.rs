@@ -55,6 +55,8 @@ pub struct Analyzer<'a> {
   // pub loop_data: LoopDataMap<'a>,
   pub folder: ConstantFolder<'a>,
   pub mangler: Mangler<'a>,
+  // Replaying an invalidated callback starts a separate call chain.
+  pub callback_base: Option<usize>,
   pub pending_deps: FxHashSet<ExhaustiveCallback<'a>>,
   pub diagnostics: BTreeSet<String>,
   aborted: bool,
@@ -90,6 +92,7 @@ impl<'a> Analyzer<'a> {
       // loop_data: Default::default(),
       folder: ConstantFolder::new(allocator),
       mangler,
+      callback_base: None,
       pending_deps: Default::default(),
       diagnostics: Default::default(),
       aborted: false,

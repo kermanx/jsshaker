@@ -229,7 +229,8 @@ impl<'a> FunctionValue<'a> {
   fn check_recursion(&self, analyzer: &Analyzer<'a>) -> bool {
     if !self.finite_recursion {
       let mut recursion_depth = 0usize;
-      for scope in analyzer.scoping.call.iter().rev() {
+      let calls = &analyzer.scoping.call[analyzer.callback_base.unwrap_or(0)..];
+      for scope in calls.iter().rev() {
         if scope.callee.instance_id == self.callee.instance_id {
           recursion_depth += 1;
           if recursion_depth >= analyzer.config.max_recursion_depth {

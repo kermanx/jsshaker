@@ -157,15 +157,21 @@ impl<'a> Analyzer<'a> {
   }
 
   pub fn call_exhaustive_callbacks(&mut self) -> bool {
-    if self.pending_deps.is_empty() {
+    // Enqueue invalidations raised by a replay for the next round. Draining
+    // recursively would put unrelated handlers on one JavaScript call stack.
+    if self.callback_base.is_some() || self.pending_deps.is_empty() {
       return false;
     }
+    self.callback_base = Some(self.scoping.call.len());
+    let old_callsite = self.scoping.current_callsite;
     let old_try_catch_depth = self.scoping.try_catch_depth.take();
     loop {
       for ExhaustiveCallback { drain, handler } in mem::take(&mut self.pending_deps) {
         self.exec_exhaustively("dep", drain, true, handler.clone());
       }
       if self.pending_deps.is_empty() {
+        self.callback_base = None;
+        self.scoping.current_callsite = old_callsite;
         self.scoping.try_catch_depth = old_try_catch_depth;
         return true;
       }
