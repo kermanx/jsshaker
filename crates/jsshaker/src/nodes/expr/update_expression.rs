@@ -9,10 +9,11 @@ use crate::{analyzer::Analyzer, entity::Entity, transformer::Transformer};
 
 impl<'a> Analyzer<'a> {
   pub fn exec_update_expression(&mut self, node: &'a UpdateExpression<'a>) -> Entity<'a> {
-    let (value, cache) = self.exec_simple_assignment_target_read(&node.argument);
+    let reference = self.exec_simple_assignment_reference(&node.argument);
+    let value = reference.read(self);
     let numeric_value = value.coerce_number(self);
     let updated_value = self.op_update(numeric_value, node.operator);
-    self.exec_simple_assignment_target_write(&node.argument, updated_value, cache);
+    reference.write(self, updated_value);
     if node.prefix { updated_value } else { numeric_value }
   }
 }
@@ -25,7 +26,7 @@ impl<'a> Transformer<'a> {
   ) -> Option<Expression<'a>> {
     let UpdateExpression { span, argument, operator, prefix } = node;
 
-    let argument_write = self.transform_simple_assignment_target_write(argument);
+    let argument_write = self.transform_simple_assignment_target_write(argument, true);
 
     if let Some(argument_write) = argument_write {
       Some(self.ast.expression_update(*span, *operator, *prefix, argument_write))

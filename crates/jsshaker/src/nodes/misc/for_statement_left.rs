@@ -14,7 +14,7 @@ impl<'a> Analyzer<'a> {
       ForStatementLeft::VariableDeclaration(node) => {
         self.init_variable_declaration(node, Some(init));
       }
-      _ => self.exec_assignment_target_write(node.to_assignment_target(), init, None),
+      _ => self.exec_assignment_target_write(node.to_assignment_target(), init),
     }
   }
 }

@@ -1,0 +1,43 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/assignment_reference.js
+---
+{
+	{
+		console.log("ok");
+	}
+}
+{
+	console.log(1, 2);
+}
+{
+	console.log("base"), console.log("rhs");
+	({})[console.log("key"), "x"] = console.log("rhs");
+}
+{
+	console.log(4, 1);
+	console.log(2, 2);
+}
+{
+	const a = {
+		get x() {
+			console.log("get");
+			return 1;
+		},
+		set x(__unused_D8FC) {
+			console.log("set", 2);
+		}
+	};
+	a.x &&= 2;
+}
+{
+	console.log(0, 1);
+}
+{
+	const key = { toString() {
+		console.log("coerce");
+		return "x";
+	} };
+	({})[key] = console.log("rhs");
+}

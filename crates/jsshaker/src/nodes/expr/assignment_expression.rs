@@ -6,12 +6,19 @@ use crate::{
 
 impl<'a> Analyzer<'a> {
   pub fn exec_assignment_expression(&mut self, node: &'a AssignmentExpression<'a>) -> Entity<'a> {
+    let Some(target) = node.left.as_simple_assignment_target() else {
+      let rhs = self.exec_expression(&node.right);
+      self.exec_assignment_target_pattern_write(node.left.to_assignment_target_pattern(), rhs);
+      return rhs;
+    };
+
+    let reference = self.exec_simple_assignment_reference(target);
     if node.operator == AssignmentOperator::Assign {
       let rhs = self.exec_expression(&node.right);
-      self.exec_assignment_target_write(&node.left, rhs, None);
+      reference.write(self, rhs);
       rhs
     } else if node.operator.is_logical() {
-      let (left, cache) = self.exec_assignment_target_read(&node.left);
+      let left = reference.read(self);
       let left_prim = left.coerce_primitive(self);
 
       let (maybe_left, maybe_right) = match &node.operator {
@@ -52,12 +59,16 @@ impl<'a> Analyzer<'a> {
 
         let val = analyzer.factory.computed(analyzer.exec_expression(&node.right), conditional_dep);
 
+        // An emitted logical assignment must still read and test its target.
+        analyzer.push_dependent_cf_scope(left);
+        reference.write(analyzer, val);
+        analyzer.pop_cf_scope();
         analyzer.pop_cf_scope();
 
         val
       };
 
-      let value = match (maybe_left, maybe_right) {
+      match (maybe_left, maybe_right) {
         (false, true) => exec_right(self),
         (true, false) => forward_left(self),
         (true, true) => {
@@ -66,18 +77,12 @@ impl<'a> Analyzer<'a> {
           self.factory.logical_result(left, right, node.operator.to_logical_operator().unwrap())
         }
         (false, false) => unreachable!(),
-      };
-
-      if maybe_right {
-        self.exec_assignment_target_write(&node.left, value, cache);
       }
-
-      value
     } else {
-      let (lhs, cache) = self.exec_assignment_target_read(&node.left);
+      let lhs = reference.read(self);
       let rhs = self.exec_expression(&node.right);
       let value = self.op_binary(node.operator.to_binary_operator().unwrap(), lhs, rhs);
-      self.exec_assignment_target_write(&node.left, value, cache);
+      reference.write(self, value);
       value
     }
   }
@@ -91,66 +96,51 @@ impl<'a> Transformer<'a> {
   ) -> Option<Expression<'a>> {
     let AssignmentExpression { span, operator, left, right } = node;
 
-    let (left_is_empty, transformed_left) =
-      self.transform_assignment_target_write(left, false, false);
-    let transformed_right = self.transform_expression(right, need_val || !left_is_empty);
+    let Some(left) = left.as_simple_assignment_target() else {
+      let left = self.transform_assignment_target_pattern(left.to_assignment_target_pattern());
+      let right = self.transform_expression(right, need_val || left.is_some());
+      return if let Some(left) = left {
+        Some(self.ast.expression_assignment(*span, *operator, left.into(), right.unwrap()))
+      } else {
+        right
+      };
+    };
 
-    match (transformed_left, transformed_right) {
-      (Some(left), right) => {
-        debug_assert!(!left_is_empty);
-        Some(self.ast.expression_assignment(
+    let (need_left_test, maybe_left, maybe_right) = if operator.is_logical() {
+      self.get_conditional_result(AstKind2::LogicalAssignmentExpressionLeft(node), !need_val)
+    } else {
+      (false, false, true)
+    };
+
+    if maybe_right && let Some(left) = self.transform_simple_assignment_target_write(left, false) {
+      let right = self.transform_expression(right, true).unwrap();
+      return Some(self.ast.expression_assignment(*span, *operator, left.into(), right));
+    }
+
+    let right = maybe_right.then(|| self.transform_expression(right, need_val)).flatten();
+    if *operator == AssignmentOperator::Assign {
+      let left = self.transform_simple_assignment_reference_effect(left);
+      build_effect!(self.ast, *span, left, right)
+    } else if let Some(operator) = operator.to_logical_operator() {
+      let left = self
+        .transform_simple_assignment_target_read(left, need_left_test || (need_val && maybe_left));
+      if need_left_test && let Some(right) = right {
+        Some(self.ast.expression_logical(*span, left.unwrap(), operator, right))
+      } else {
+        build_effect!(self.ast, *span, left, right)
+      }
+    } else {
+      let left = self.transform_simple_assignment_target_read(left, need_val);
+      if need_val {
+        Some(self.ast.expression_binary(
           *span,
-          if operator.is_logical() {
-            let (_, maybe_left, _) =
-              self.get_conditional_result(AstKind2::LogicalAssignmentExpressionLeft(node), false);
-
-            if maybe_left { *operator } else { AssignmentOperator::Assign }
-          } else {
-            *operator
-          },
-          left,
+          left.unwrap(),
+          operator.to_binary_operator().unwrap(),
           right.unwrap(),
         ))
+      } else {
+        build_effect!(self.ast, *span, left, right)
       }
-      (None, Some(right)) => {
-        if need_val && *operator != AssignmentOperator::Assign {
-          if operator.is_logical() {
-            let (need_left_test_val, maybe_left, maybe_right) =
-              self.get_conditional_result(AstKind2::LogicalAssignmentExpressionLeft(node), false);
-
-            let maybe_left = (need_val && maybe_left) || need_left_test_val;
-            let left = self.transform_assignment_target_read(left, maybe_left);
-            let right = maybe_right.then_some(right);
-
-            if need_left_test_val {
-              let left = left.unwrap();
-              if let Some(right) = right {
-                Some(self.ast.expression_logical(
-                  *span,
-                  left,
-                  operator.to_logical_operator().unwrap(),
-                  right,
-                ))
-              } else {
-                Some(left)
-              }
-            } else {
-              build_effect!(self.ast, *span, left, right)
-            }
-          } else {
-            let left = self.transform_assignment_target_read(left, true).unwrap();
-            Some(self.ast.expression_binary(
-              *span,
-              left,
-              operator.to_binary_operator().unwrap(),
-              right,
-            ))
-          }
-        } else {
-          Some(right)
-        }
-      }
-      (None, None) => None,
     }
   }
 }

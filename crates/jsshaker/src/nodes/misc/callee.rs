@@ -40,13 +40,13 @@ impl<'a> Analyzer<'a> {
     let dep = AstKind2::Callee(node);
     if let Some((member_expr, same_chain)) = unwrap_to_member_expression(node) {
       if same_chain {
-        let (scope_count, callee, undefined, (object, _)) =
-          self.exec_member_expression_read_in_chain(member_expr, false)?;
+        let (scope_count, callee, undefined, object) =
+          self.exec_member_expression_read_in_chain(member_expr)?;
         Ok((scope_count, callee, undefined, self.factory.computed(object, dep)))
       } else {
-        let result = self.exec_member_expression_read_in_chain(member_expr, false);
+        let result = self.exec_member_expression_read_in_chain(member_expr);
         Ok(match result {
-          Ok((scope_count, value, undefined, (object, _))) => {
+          Ok((scope_count, value, undefined, object)) => {
             self.pop_multiple_cf_scopes(scope_count);
             (
               0,
