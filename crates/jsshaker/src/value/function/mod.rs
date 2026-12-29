@@ -209,7 +209,14 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
   }
 
   fn test_has_own(&self, key: PropertyKeyValue<'a>, check_proto: bool) -> Option<bool> {
-    self.statics.test_has_own(key, check_proto)
+    // Configurable own name and length are implicit. Absence from the
+    // tracked statics does not prove that they were deleted.
+    match (self.statics.test_has_own(key, check_proto), key) {
+      (Some(false), PropertyKeyValue::String(key)) if matches!(key.as_str(), "name" | "length") => {
+        None
+      }
+      (result, _) => result,
+    }
   }
 
   fn get_union_hint(&self) -> UnionHint {

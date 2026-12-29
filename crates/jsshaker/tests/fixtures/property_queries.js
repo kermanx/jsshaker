@@ -28,3 +28,8 @@ for (const key in source) {
 try { "x" in 0; } catch { console.log("invalid receiver"); }
 try { Object.keys(null); } catch { console.log("null receiver"); }
 Object.keys({ get x() { console.log("unused getter"); } });
+
+function named() {}
+console.log(Object.hasOwn(named, "name"), Object.hasOwn(() => {}, "length"));
+delete named.name;
+console.log(Object.hasOwn(named, "name"), "name" in named);
