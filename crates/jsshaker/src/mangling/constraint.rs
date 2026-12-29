@@ -129,20 +129,8 @@ impl<'a> Mangler<'a> {
   }
 
   pub fn mark_atom_non_mangable(&mut self, atom: MangleAtom) {
-    let state = &mut self.states[atom];
-    if let AtomState::Constrained(s, _, _) = state {
-      let s = *s;
-      let AtomState::Constrained(_, identity_group, _) =
-        mem::replace(state, AtomState::Constant(s))
-      else {
-        unreachable!()
-      };
-
-      if let Some(index) = identity_group {
-        for atom in mem::take(&mut self.identity_groups[index].0) {
-          self.mark_atom_constant(true, atom, s);
-        }
-      }
+    if let AtomState::Constrained(name, _, _) = self.states[atom] {
+      self.mark_atom_constant(true, atom, name);
     }
   }
 
@@ -168,21 +156,28 @@ impl<'a> Mangler<'a> {
   }
 
   fn mark_atom_constant(&mut self, eq: bool, atom: MangleAtom, value: &'a str) {
-    let Mangler { identity_groups, states, .. } = self;
-
-    if matches!(states[atom], AtomState::Builtin) {
+    if matches!(self.states[atom], AtomState::Builtin) {
       return;
     }
 
     if eq {
-      let atom = mem::replace(&mut states[atom], AtomState::Constant(value));
-      if let AtomState::Constrained(s, Some(identity_group), _) = atom {
-        assert_eq!(s, value);
-        for atom in mem::take(&mut identity_groups[identity_group].0) {
-          states[atom] = AtomState::Constant(value);
+      // Pinning after joining a uniqueness group must reserve the same
+      // spelling as joining the group with an already constant key.
+      let old = mem::replace(&mut self.states[atom], AtomState::Constant(value));
+      if let AtomState::Constrained(s, identity, constraints) = old {
+        for constraint in &constraints {
+          if let UniquenessConstraint::Group(group) = constraint {
+            self.uniqueness_groups[*group].2.insert(value);
+          }
+        }
+        if let Some(group) = identity {
+          assert_eq!(s, value);
+          for member in mem::take(&mut self.identity_groups[group].0) {
+            self.mark_atom_constant(true, member, value);
+          }
         }
       }
-    } else if let AtomState::Constrained(s, _, uniqueness_groups) = &mut states[atom] {
+    } else if let AtomState::Constrained(s, _, uniqueness_groups) = &mut self.states[atom] {
       assert_ne!(s, &value);
       uniqueness_groups.insert(UniquenessConstraint::Constant(value));
     }
