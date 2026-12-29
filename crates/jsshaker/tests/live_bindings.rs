@@ -329,6 +329,25 @@ fn lazy_siblings_can_read_before_or_without_the_writer() {
 }
 
 #[test]
+fn lazy_imports_can_reach_already_initialized_static_dependencies() {
+  let result = shake(
+    "export { set } from './state.mjs'; export const load = () => import('./read.mjs')",
+    &[
+      (
+        "state.mjs",
+        "import { initial } from './init.mjs'; export let v = initial; export const set = x => v = x",
+      ),
+      ("init.mjs", "export const initial = 1"),
+      ("read.mjs", "import { v } from './state.mjs'; log(v)"),
+    ],
+  );
+  assert_snapshot!(result.codegen_return["read.mjs"].code, @r#"
+    import { v } from "./state.mjs";
+    log(v);
+    "#);
+}
+
+#[test]
 fn dynamically_discovered_suspension_preserves_shared_bindings() {
   let result = shake(
     "await Promise.all([import('./a.mjs'), import('./b.mjs')])",
