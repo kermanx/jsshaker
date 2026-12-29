@@ -1,0 +1,12 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/computed_key_receiver.js
+---
+const empty = {};
+const __unused_5D65 = empty[readKey()];
+function library() {}
+function has(key) {
+	if (library[key]) use(key);
+}
+has(input);
