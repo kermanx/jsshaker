@@ -1,6 +1,6 @@
 #![deny(clippy::all)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use jsshaker::{
   JsShakerOptions, TreeShakeConfig, TreeShakeJsxPreset,
@@ -235,7 +235,7 @@ pub fn shake_single_module(source_text: String, options: Options) -> Result<Sing
 
 #[napi(object)]
 pub struct MultiModuleResult {
-  pub output: HashMap<String, Chunk>,
+  pub output: BTreeMap<String, Chunk>,
   pub diagnostics: Vec<String>,
   pub stat: Stat,
 }
