@@ -29,7 +29,6 @@ impl Builtins<'_> {
       "undefined" => factory.undefined,
       "Infinity" => factory.number(f64::INFINITY),
       "NaN" => factory.nan,
-      "globalThis" => factory.unknown_truthy,
 
       // // Function properties
       // "eval" => builtin_function,

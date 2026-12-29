@@ -190,7 +190,7 @@ fn writable_global_namespaces() {
     "const m=Math, read=()=>typeof m.abs(-1); log(read()); register(()=>log(read()));
      m.abs=()=>false; log(read())"
   ), @r#"
-    hits: 1
+    hits: 2
     const m = Math, read = () => typeof m.abs(-1);
     log("number");
     register(() => log(read()));
@@ -226,4 +226,20 @@ Object.defineProperty(Math, "abs", { get() {
 	return () => false;
 } });
 log(typeof Math.abs(-1));"#);
+}
+
+#[test]
+fn global_replacement_invalidates_deferred_reads() {
+  assert_snapshot!(cached(
+    "const initial=Math, read=()=>typeof Math.abs(-1);
+     log(read()); register(()=>log(read()));
+     if(flag) Math={abs:()=>false}; log(read(),initial.abs(-1))"
+  ), @r#"
+    hits: 2
+    const initial = Math, read = () => typeof Math.abs(-1);
+    log("number");
+    register(() => log(read()));
+    if (flag) Math = { abs: () => false };
+    log(read(), initial.abs(-1));
+    "#);
 }

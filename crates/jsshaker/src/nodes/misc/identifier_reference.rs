@@ -30,8 +30,11 @@ impl<'a> Analyzer<'a> {
       self.call_scope_mut().need_include_arguments = !arguments_included;
       self.factory.unknown
     } else if let Some(global) = self.builtins.globals.get(node.name.as_str()) {
-      // Known global
-      *global
+      if matches!(node.name.as_str(), "undefined" | "Infinity" | "NaN") {
+        return *global;
+      }
+      let object = self.builtins.globals["globalThis"];
+      object.get_property(self, dep, self.factory.unmangable_string(&node.name))
     } else {
       // Unknown global
       if self.config.unknown_global_side_effects {
@@ -57,9 +60,8 @@ impl<'a> Analyzer<'a> {
     if let Some(symbol) = symbol {
       self.write_symbol(symbol, value);
     } else if self.builtins.globals.contains_key(node.name.as_str()) {
-      self.add_diagnostic(
-        "Should not write to builtin object, it may cause unexpected tree-shaking behavior",
-      );
+      let object = self.builtins.globals["globalThis"];
+      object.set_property(self, dep, self.factory.unmangable_string(&node.name), value);
     } else {
       self.include(dep);
       self.include(value);
