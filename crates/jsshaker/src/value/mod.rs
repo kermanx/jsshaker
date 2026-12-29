@@ -203,7 +203,21 @@ pub trait ValueTrait<'a>: Debug {
     length: usize,
     need_rest: bool,
   ) -> (Vec<Entity<'a>>, Option<Entity<'a>>, Dep<'a>) {
-    let (mut elements, rest, dep, _) = self.iterate(analyzer, dep);
+    let (mut elements, rest, dep) =
+      if let Some(LiteralValue::String(value, atom)) = self.get_literal(analyzer) {
+        let dep = analyzer.dep((self, dep, atom));
+        if value.len() > analyzer.config.max_folding_string_length {
+          // Destructuring can read past the end of the string.
+          (vec![], Some(analyzer.factory.unknown), dep)
+        } else {
+          let elements =
+            value.chars().map(|ch| analyzer.factory.unmangable_string(ch.to_string())).collect();
+          (elements, None, dep)
+        }
+      } else {
+        let (elements, rest, dep, _) = self.iterate(analyzer, dep);
+        (elements, rest, dep)
+      };
     let iterated_len = elements.len();
     let extras = match iterated_len.cmp(&length) {
       Ordering::Equal => Vec::new(),

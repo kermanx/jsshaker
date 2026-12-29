@@ -52,6 +52,7 @@ pub struct DerivedConstructor<'a> {
 
 pub struct VariableScope<'a> {
   pub variables: allocator::HashMap<'a, SymbolId, &'a RefCell<Variable<'a>>>,
+  pub for_head_tdz: Option<DepAtom>,
   pub this: Option<Entity<'a>>,
   pub arguments: Option<(ArgumentsValue<'a>, allocator::Vec<'a, SymbolId>)>,
   pub super_class: Option<Entity<'a>>,
@@ -75,6 +76,7 @@ impl<'a> VariableScope<'a> {
   pub fn new_in(allocator: &'a allocator::Allocator) -> Self {
     VariableScope {
       variables: allocator::HashMap::new_in(allocator),
+      for_head_tdz: None,
       this: None,
       arguments: None,
       super_class: None,
@@ -158,7 +160,9 @@ impl<'a> Analyzer<'a> {
         // Re-declaration
       }
     } else {
-      let exhausted = fn_value.is_none() && self.call_scope().exhausted_variables.contains(&symbol);
+      let exhausted = fn_value.is_none()
+        && self.scoping.variable.get(scope).for_head_tdz.is_none()
+        && self.call_scope().exhausted_variables.contains(&symbol);
 
       let variable = self.allocator.alloc(RefCell::new(Variable {
         kind,
@@ -273,7 +277,7 @@ impl<'a> Analyzer<'a> {
 
     if value.is_none() {
       // TDZ
-      self.include(decl_node);
+      self.include((decl_node, self.scoping.variable.get(scope).for_head_tdz));
       self.handle_tdz();
     }
 
@@ -292,7 +296,11 @@ impl<'a> Analyzer<'a> {
     let variable = variable_cell.borrow();
     let kind = variable.kind;
     let decl_node = variable.decl_node;
-    if kind.is_untracked() {
+    if let Some(tdz_dep) = self.scoping.variable.get(scope).for_head_tdz {
+      drop(variable);
+      self.include((decl_node, tdz_dep, new_val));
+      self.handle_tdz();
+    } else if kind.is_untracked() {
       drop(variable);
       self.include(new_val);
     } else if kind == DeclarationKind::Import {

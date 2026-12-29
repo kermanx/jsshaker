@@ -1,0 +1,40 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/for_in_lexical_bindings.js
+---
+{
+	console.log("outer", "😀", "😀");
+}
+{
+	let first;
+	for (const [head, ,] in {
+		ab: 0,
+		z: 0
+	}) {
+		if (!first) first = () => head;
+	}
+	console.log(first(), "z");
+}
+for (const [, , , , tail = "fallback"] in { ["💡💡💡💡"]: 0 }) {
+	console.log(tail);
+}
+export function captureForInHead() {
+	let closure;
+	for (let key in closure = () => typeof key, {});
+	return closure;
+}
+function readForInHead(flag) {
+	const object = {};
+	for (const value in flag ? { value } : object);
+	console.log("finished");
+}
+readForInHead(false);
+try {
+	readForInHead(true);
+} catch (error) {
+	console.log(error.name);
+}
+export function writeForInHead() {
+	for (let key in key = "too early", {});
+}

@@ -93,3 +93,9 @@ export function continue_through_try(xs, x) {
     }
   }
 }
+
+export function captureForOfHead() {
+  let closure;
+  for (const { key } of (closure = () => key, [])) {}
+  return closure;
+}

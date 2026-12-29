@@ -7,16 +7,17 @@ use crate::{analyzer::Analyzer, ast::AstKind2, scope::CfScopeKind, transformer::
 
 impl<'a> Analyzer<'a> {
   pub fn exec_for_of_statement(&mut self, node: &'a ForOfStatement<'a>) {
-    let right = self.exec_expression(&node.right);
+    let loop_node = AstKind2::ForOfStatement(node);
+    let right = self.exec_for_statement_right(&node.left, &node.right, loop_node);
     let right = if node.r#await {
       right.include(self);
-      self.include_atom(AstKind2::ForOfStatement(node));
+      self.include_atom(loop_node);
       self.factory.unknown
     } else {
       right
     };
 
-    let (elements, mut rest, dep, arrays) = right.iterate(self, AstKind2::ForOfStatement(node));
+    let (elements, mut rest, dep, arrays) = right.iterate(self, loop_node);
 
     self.add_assoc_dep(AstKind2::ForOfStatement(node), dep);
 
@@ -30,13 +31,7 @@ impl<'a> Analyzer<'a> {
         false,
       );
 
-      self.push_variable_scope();
-      self.declare_for_statement_left(&node.left);
-      self.init_for_statement_left(&node.left, element);
-
-      self.exec_statement(&node.body);
-
-      self.pop_variable_scope();
+      self.exec_for_statement_iteration(&node.left, &node.body, element);
       self.pop_cf_scope();
 
       for (&array, original_version) in arrays.iter().zip(&original_versions) {
@@ -62,10 +57,7 @@ impl<'a> Analyzer<'a> {
           true,
         );
 
-        analyzer.declare_for_statement_left(&node.left);
-        analyzer.init_for_statement_left(&node.left, rest);
-
-        analyzer.exec_statement(&node.body);
+        analyzer.exec_for_statement_iteration(&node.left, &node.body, rest);
 
         analyzer.pop_cf_scope();
       });
