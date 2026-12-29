@@ -1,12 +1,9 @@
 name: Release
 
 on:
-  pull_request:
   push:
-    branches:
-      - "**"
-    tags:
-      - "!**"
+    branches: [main]
+    paths: [packages/napi/package.json]
 
 env:
   DEBUG: napi:*
@@ -16,6 +13,8 @@ env:
 
 jobs:
   build:
+    if: >-
+      startsWith(github.event.head_commit.message, 'chore: release')
     strategy:
       fail-fast: false
       matrix:
@@ -135,7 +134,6 @@ jobs:
         working-directory: ./packages/napi
 
       - name: Publish to NPM
-        continue-on-error: true
         run: |
           pnpm -r --filter "./packages/napi/npm/**" publish --access public --no-git-checks
           pnpm publish ./packages/napi --access public --no-git-checks
