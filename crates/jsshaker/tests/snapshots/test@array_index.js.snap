@@ -1,0 +1,20 @@
+---
+source: crates/jsshaker/tests/mod.rs
+assertion_line: 41
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/array_index.js
+---
+console.log(false, false);
+console.log(false, false);
+console.log(true, true);
+console.log(false);
+console.log(true);
+console.log(3, false, void 0);
+console.log(3, false, true);
+const resized = [1, 2];
+resized.length = globalThis.parseInt("0");
+console.log(resized.length, Object.hasOwn(resized, "0"), resized[0]);
+const named = [1];
+named["00"] = 2;
+named[4294967295] = 3;
+console.log(named[0], named["00"], named[4294967295], named.length);
