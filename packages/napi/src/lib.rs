@@ -6,6 +6,7 @@ use jsshaker::{
   JsShakerOptions, TreeShakeConfig, TreeShakeJsxPreset,
   vfs::{MultiModuleFs, SingleFileFs, StdFs, Vfs},
 };
+use napi::{Error, Result};
 use napi_derive::napi;
 use oxc::{codegen::CodegenOptions, minifier::MinifierOptions};
 
@@ -80,7 +81,7 @@ impl From<oxc::codegen::CodegenReturn> for Chunk {
   }
 }
 
-fn resolve_options<F: Vfs>(vfs: F, options: Options) -> JsShakerOptions<F> {
+fn resolve_options<F: Vfs>(vfs: F, options: Options) -> Result<JsShakerOptions<F>> {
   let preset = options.preset.as_deref().unwrap_or("recommended");
 
   let mut config = match preset {
@@ -88,9 +89,12 @@ fn resolve_options<F: Vfs>(vfs: F, options: Options) -> JsShakerOptions<F> {
     "recommended" => TreeShakeConfig::recommended(),
     "smallest" => TreeShakeConfig::smallest(),
     "disabled" => TreeShakeConfig::disabled(),
-    _ => panic!("Invalid tree shake option {:?}", preset),
+    _ => return Err(Error::from_reason(format!("Invalid tree shake option {:?}", preset))),
   };
-  if options.jsx.as_deref() == Some("react") {
+  if let Some(jsx) = options.jsx {
+    if jsx != "react" {
+      return Err(Error::from_reason(format!("Invalid JSX preset {jsx:?}")));
+    }
     config.jsx = TreeShakeJsxPreset::React;
   }
 
@@ -100,7 +104,12 @@ fn resolve_options<F: Vfs>(vfs: F, options: Options) -> JsShakerOptions<F> {
       "enabled" => {}
       "disabled" => config.folding = false,
       "all" => config.max_folding_string_length = usize::MAX,
-      _ => panic!("Invalid constant_folding option {:?}", constant_folding),
+      _ => {
+        return Err(Error::from_reason(format!(
+          "Invalid constant_folding option {:?}",
+          constant_folding
+        )));
+      }
     };
   }
   if let Some(property_mangling) = options.property_mangling.as_deref() {
@@ -108,7 +117,12 @@ fn resolve_options<F: Vfs>(vfs: F, options: Options) -> JsShakerOptions<F> {
       "enabled" => Some(false),
       "disabled" => None,
       "only" => Some(true),
-      _ => panic!("Invalid property_mangling option {:?}", property_mangling),
+      _ => {
+        return Err(Error::from_reason(format!(
+          "Invalid property_mangling option {:?}",
+          property_mangling
+        )));
+      }
     };
   }
   if let Some(branch_folding) = options.branch_folding {
@@ -138,13 +152,13 @@ fn resolve_options<F: Vfs>(vfs: F, options: Options) -> JsShakerOptions<F> {
   let minify_options =
     if minify { Some(MinifierOptions { mangle: None, ..Default::default() }) } else { None };
 
-  JsShakerOptions {
+  Ok(JsShakerOptions {
     vfs,
     config,
     minify_options,
     codegen_options: CodegenOptions { minify, ..Default::default() },
     source_map: options.source_map.unwrap_or(false),
-  }
+  })
 }
 
 fn convert_stats(
@@ -186,17 +200,30 @@ pub struct SingleModuleResult {
   pub stat: Stat,
 }
 
+fn shake<F: Vfs + 'static>(
+  vfs: F,
+  entry: String,
+  options: Options,
+) -> Result<jsshaker::JsShakerReturn> {
+  let result = jsshaker::tree_shake(resolve_options(vfs, options)?, entry);
+  if result.codegen_return.is_empty() {
+    return Err(Error::from_reason(result.diagnostics.into_iter().collect::<Vec<_>>().join("\n")));
+  }
+  Ok(result)
+}
+
 #[napi]
-pub fn shake_single_module(source_text: String, options: Options) -> SingleModuleResult {
-  let mut result = jsshaker::tree_shake(
-    resolve_options(SingleFileFs(source_text), options),
-    SingleFileFs::ENTRY_PATH.to_string(),
-  );
-  SingleModuleResult {
-    output: result.codegen_return.remove(SingleFileFs::ENTRY_PATH).unwrap().into(),
+pub fn shake_single_module(source_text: String, options: Options) -> Result<SingleModuleResult> {
+  let mut result = shake(SingleFileFs(source_text), SingleFileFs::ENTRY_PATH.into(), options)?;
+  Ok(SingleModuleResult {
+    output: result
+      .codegen_return
+      .remove(SingleFileFs::ENTRY_PATH)
+      .ok_or_else(|| Error::from_reason("Missing entry output"))?
+      .into(),
     diagnostics: result.diagnostics.into_iter().collect(),
     stat: convert_stats(result.fn_stats, result.mangling_stats),
-  }
+  })
 }
 
 #[napi(object)]
@@ -206,34 +233,26 @@ pub struct MultiModuleResult {
   pub stat: Stat,
 }
 
+impl From<jsshaker::JsShakerReturn> for MultiModuleResult {
+  fn from(result: jsshaker::JsShakerReturn) -> Self {
+    Self {
+      output: result.codegen_return.into_iter().map(|(path, chunk)| (path, chunk.into())).collect(),
+      diagnostics: result.diagnostics.into_iter().collect(),
+      stat: convert_stats(result.fn_stats, result.mangling_stats),
+    }
+  }
+}
+
 #[napi]
 pub fn shake_multi_module(
   sources: HashMap<String, String>,
   entry: String,
   options: Options,
-) -> MultiModuleResult {
-  let result = jsshaker::tree_shake(resolve_options(MultiModuleFs(sources), options), entry);
-  let mut output = HashMap::default();
-  for (entry, codegen_result) in result.codegen_return {
-    output.insert(entry, codegen_result.into());
-  }
-  MultiModuleResult {
-    output,
-    diagnostics: result.diagnostics.into_iter().collect(),
-    stat: convert_stats(result.fn_stats, result.mangling_stats),
-  }
+) -> Result<MultiModuleResult> {
+  shake(MultiModuleFs(sources), entry, options).map(Into::into)
 }
 
 #[napi]
-pub fn shake_fs_module(entry_path: String, options: Options) -> MultiModuleResult {
-  let result = jsshaker::tree_shake(resolve_options(StdFs, options), entry_path.clone());
-  let mut output = HashMap::default();
-  for (entry, codegen_result) in result.codegen_return {
-    output.insert(entry, codegen_result.into());
-  }
-  MultiModuleResult {
-    output,
-    diagnostics: result.diagnostics.into_iter().collect(),
-    stat: convert_stats(result.fn_stats, result.mangling_stats),
-  }
+pub fn shake_fs_module(entry_path: String, options: Options) -> Result<MultiModuleResult> {
+  shake(StdFs, entry_path, options).map(Into::into)
 }
