@@ -73,6 +73,10 @@ pub enum UnionHint {
 }
 
 pub trait ValueTrait<'a>: Debug {
+  fn union_values(&self) -> Option<Vec<Entity<'a>>> {
+    None
+  }
+
   fn include(&'a self, analyzer: &mut Analyzer<'a>);
   /// Returns true if the entity is completely included
   fn include_mangable(&'a self, analyzer: &mut Analyzer<'a>) -> bool {

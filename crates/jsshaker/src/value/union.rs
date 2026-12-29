@@ -26,6 +26,10 @@ pub struct UnionValue<'a, V: UnionValues<'a> + Debug + 'a> {
 }
 
 impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
+  fn union_values(&self) -> Option<Vec<Entity<'a>>> {
+    Some(self.values.iter().collect())
+  }
+
   fn include(&'a self, analyzer: &mut Analyzer<'a>) {
     use_included_flag!(self);
 
@@ -486,15 +490,25 @@ impl<'a> UnionMerger<'a> {
 
     let mut results = factory.vec();
 
-    for value in values.iter() {
+    let mut pending: Vec<_> = values.iter().collect();
+    while let Some(value) = pending.pop() {
       if let Some(cacheable) = value.as_cacheable(factory) {
         merger.add(cacheable, value, factory);
-      } else if matches!(value.get_union_hint(), UnionHint::Object)
-        && let Some(previous) = results.last_mut()
-        && value.value_eq(*previous)
-      {
-        // Two branches may return the same object even if it cannot be cached.
-        *previous = factory.computed(*previous, value.get_shallow_dep(factory));
+      } else if let Some(union_values) = value.value.union_values() {
+        // Flatten non-cacheable nested unions so their object identities participate
+        // in the same merge as direct branches. Preserve the outer branch dependency.
+        pending.extend(
+          union_values
+            .into_iter()
+            .map(|member| factory.computed(member, value.get_shallow_dep(factory))),
+        );
+      } else if matches!(value.get_union_hint(), UnionHint::Object) {
+        if let Some(previous) = results.iter_mut().find(|previous| value.value_eq(**previous)) {
+          // Two branches may return the same object even when it cannot be cached.
+          *previous = factory.computed(*previous, value.get_shallow_dep(factory));
+        } else {
+          results.push(value);
+        }
       } else {
         results.push(value);
       }
@@ -628,20 +642,59 @@ distinct keys: 3"
     let factory = analyzer.factory;
     let element = factory.react_element(factory.unknown, factory.unknown);
     let other = factory.react_element(factory.unknown, factory.unknown);
-    let source = DepAtom::from_counter();
-    let joined = factory.union((element, factory.computed(element, source)));
-    analyzer.include(joined.get_shallow_dep(factory));
+    let source_atoms: Vec<_> = (0..9).map(|_| DepAtom::from_counter()).collect();
+    let [s0, s1, s2, s3, s4, s5, s6, s7, s8] = source_atoms.clone().try_into().unwrap();
+    let a0 = factory.computed(element, s0);
+    let a1 = factory.computed(element, s2);
+    let a2 = factory.computed(element, s4);
+    let b0 = factory.computed(other, s1);
+    let b1 = factory.computed(other, s3);
+    let b2 = factory.computed(other, s5);
+    let union3 = |a, b, c| {
+      let mut values = factory.vec();
+      values.extend([a, b, c]);
+      factory.union(values)
+    };
+    let direct = union3(a0, b0, a1);
+    let swapped = union3(a1, a0, b1);
+    let nested = factory.union((factory.union((a2, b2)), factory.computed(element, s6)));
+    let distinct = factory.union((factory.computed(element, s7), factory.computed(other, s8)));
 
-    assert_snapshot!(
-      format!(
-        "same identity merged: {}\ndifferent identity merged: {}\nsource included: {}",
-        joined.value_eq(element),
-        factory.union((element, other)).value_eq(element),
-        analyzer.is_included(source)
-      ),
-      @"same identity merged: true
-different identity merged: false
-source included: true"
+    fn union_members<'a>(value: Entity<'a>) -> Vec<Entity<'a>> {
+      value.value.union_values().unwrap_or_else(|| vec![value])
+    }
+    fn identity_counts<'a>(
+      value: Entity<'a>,
+      element: Entity<'a>,
+      other: Entity<'a>,
+    ) -> (usize, usize) {
+      let members = union_members(value);
+      (
+        members.iter().filter(|member| member.value_eq(element)).count(),
+        members.iter().filter(|member| member.value_eq(other)).count(),
+      )
+    }
+    let nested_members_are_direct =
+      union_members(nested).iter().all(|member| member.value.union_values().is_none());
+    let mut report = format!(
+      "non-adjacent A,B,A identities: {:?}\nswapped A,A,B identities: {:?}\nnested (A,B),A identities: {:?}\nnested members flattened: {}\ndistinct A,B identities: {:?}\n",
+      identity_counts(direct, element, other),
+      identity_counts(swapped, element, other),
+      identity_counts(nested, element, other),
+      nested_members_are_direct,
+      identity_counts(distinct, element, other),
     );
+    for value in [direct, swapped, nested, distinct] {
+      analyzer.include(value.get_shallow_dep(factory));
+    }
+    let all_sources_included = source_atoms.iter().all(|source| analyzer.is_included(*source));
+    report.push_str(&format!("all branch sources included: {all_sources_included}"));
+
+    assert_snapshot!(report, @"non-adjacent A,B,A identities: (1, 1)
+swapped A,A,B identities: (1, 1)
+nested (A,B),A identities: (1, 1)
+nested members flattened: true
+distinct A,B identities: (1, 1)
+all branch sources included: true");
   }
 }
