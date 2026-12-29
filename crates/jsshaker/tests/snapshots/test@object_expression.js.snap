@@ -1,8 +1,7 @@
 ---
-source: crates/jsshaker/tests/mod.rs
-assertion_line: 52
-expression: do_tree_shake(input)
-input_file: crates/jsshaker/tests/fixtures/object_expression.js
+source: src/tests/mod.rs
+expression: tree_shake(input)
+input_file: src/tests/fixtures/object_expression.js
 ---
 export function main() {
 	effect(1, 3);

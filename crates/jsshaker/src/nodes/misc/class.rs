@@ -354,7 +354,7 @@ impl<'a> Analyzer<'a> {
         && !node.r#static
       {
         let value = self.exec_property_definition(node);
-        let key = self.factory.computed(key.unwrap(), value.get_shallow_dep(self.factory));
+        let key = self.factory.computed(key.unwrap(), AstKind2::PropertyDefinition(node));
         this.set_property(self, self.factory.no_dep, key, value);
       }
     }

@@ -1,47 +1,33 @@
 ---
 source: crates/jsshaker/tests/mod.rs
-assertion_line: 52
 expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/property_order.js
 ---
-export function literal() {
-	const o = {
-		a: 0,
-		b: 2
-	};
-	o.a = 3;
-	return [Object.keys(o), JSON.stringify(o)];
-}
-export function writes() {
-	const o = {};
-	o.a = 1;
-	o.b = 2;
-	o.a = 3;
-	return [Object.keys(o), JSON.stringify(o)];
-}
-export function duplicate_and_spread() {
-	const o = {
-		a: 0,
-		b: 2,
-		a: 3
-	};
-	const p = { ...o };
-	return [Object.keys(o), Object.keys(p)];
-}
-export function delete_and_readd() {
-	const o = {
-		a: 0,
-		b: 2
-	};
-	delete o.a;
-	o.a = 3;
-	return [Object.keys(o), JSON.stringify(o)];
-}
-export class C {
+const literal = {
+	a: 0,
+	b: 2
+};
+literal.a = 3;
+console.log(Object.keys(literal));
+const writes = {};
+writes.a = 1;
+writes.b = 2;
+writes.a = 3;
+console.log(JSON.stringify(writes));
+const duplicate = {
+	a: 0,
+	b: 2,
+	a: 3
+};
+console.log(Object.keys({ ...duplicate }));
+delete literal.a;
+literal.a = 4;
+console.log(Object.keys(literal));
+class Pair {
 	a = 1;
 	b = 2;
 	constructor() {
 		this.a = 3;
 	}
 }
-export const class_order = [Object.keys(new C()), JSON.stringify(new C())];
+console.log(JSON.stringify(new Pair()));

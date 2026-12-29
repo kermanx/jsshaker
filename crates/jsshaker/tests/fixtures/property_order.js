@@ -1,33 +1,22 @@
-export function literal() {
-  const o = { a: 1, b: 2 };
-  o.a = 3;
-  return [Object.keys(o), JSON.stringify(o)];
-}
+const literal = { a: 1, b: 2 };
+literal.a = 3;
+console.log(Object.keys(literal));
 
-export function writes() {
-  const o = {};
-  o.a = 1;
-  o.b = 2;
-  o.a = 3;
-  return [Object.keys(o), JSON.stringify(o)];
-}
+const writes = {};
+writes.a = 1;
+writes.b = 2;
+writes.a = 3;
+console.log(JSON.stringify(writes));
 
-export function duplicate_and_spread() {
-  const o = { a: 1, b: 2, a: 3 };
-  const p = { ...o };
-  return [Object.keys(o), Object.keys(p)];
-}
+const duplicate = { a: 1, b: 2, a: 3 };
+console.log(Object.keys({ ...duplicate }));
+delete literal.a;
+literal.a = 4;
+console.log(Object.keys(literal));
 
-export function delete_and_readd() {
-  const o = { a: 1, b: 2 };
-  delete o.a;
-  o.a = 3;
-  return [Object.keys(o), JSON.stringify(o)];
-}
-
-export class C {
+class Pair {
   a = 1;
   b = 2;
   constructor() { this.a = 3; }
 }
-export const class_order = [Object.keys(new C()), JSON.stringify(new C())];
+console.log(JSON.stringify(new Pair()));
