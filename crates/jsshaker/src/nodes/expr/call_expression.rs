@@ -28,9 +28,9 @@ impl<'a> Analyzer<'a> {
     if node.callee.is_super() {
       let args = self.exec_arguments(&node.arguments);
       let callsite = AstKind2::CallExpression(node);
-      self.scoping.current_callsite = callsite;
+      let previous = std::mem::replace(&mut self.scoping.current_callsite, callsite);
       let this = self.call_super_constructor(callsite, args);
-      self.scoping.current_callsite = AstKind2::ENVIRONMENT;
+      self.scoping.current_callsite = previous;
       return Ok((0, this, None));
     }
 
@@ -70,9 +70,10 @@ impl<'a> Analyzer<'a> {
 
     let args = self.exec_arguments(&node.arguments);
 
-    self.scoping.current_callsite = callsite;
+    // An inner invocation can return to a different candidate of the same call.
+    let previous = std::mem::replace(&mut self.scoping.current_callsite, callsite);
     let ret_val = callee.call(self, callsite, this, args);
-    self.scoping.current_callsite = AstKind2::ENVIRONMENT;
+    self.scoping.current_callsite = previous;
 
     Ok((scope_count, ret_val, undefined))
   }

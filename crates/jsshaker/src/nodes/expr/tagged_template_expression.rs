@@ -29,10 +29,10 @@ impl<'a> Analyzer<'a> {
     }
 
     let callsite = AstKind2::TaggedTemplateExpression(node);
-    self.scoping.current_callsite = callsite;
+    let previous = std::mem::replace(&mut self.scoping.current_callsite, callsite);
     let result =
       tag.call(self, callsite, this, self.factory.arguments(arguments.into_bump_slice(), None));
-    self.scoping.current_callsite = AstKind2::ENVIRONMENT;
+    self.scoping.current_callsite = previous;
     result
   }
 }
