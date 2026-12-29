@@ -136,8 +136,10 @@ export default function rollupPluginJsShaker(
               selectedNames.has(dependency) !== selectedNames.has(chunk.fileName),
           ),
         );
-        if (crossesFilter) {
-          // Code on either side of the filter may use the other side's exports at runtime.
+        const entries = selected.filter((chunk) => chunk.isEntry || chunk.isImplicitEntry);
+        // Independent entries can execute in either order. A synthetic root
+        // would make writes from the first entry appear definite in the next.
+        if (crossesFilter || entries.length !== 1) {
           for (const chunk of selected) {
             chunk.code = shakeChunk(chunk.code, outputOptions, (diagnostic) =>
               this.warn(diagnostic),
@@ -146,34 +148,14 @@ export default function rollupPluginJsShaker(
           return;
         }
 
-        const roots = new Set<string>();
         const sources = Object.fromEntries(
-          selected.map((chunk) => {
-            const { fileName, isEntry, isDynamicEntry, isImplicitEntry } = chunk;
-            if (isEntry || isDynamicEntry || isImplicitEntry) roots.add(fileName);
-            for (const target of chunk.dynamicImports) {
-              if (selectedNames.has(target)) roots.add(target);
-            }
-            return [normalize(fileName), chunk.code];
-          }),
+          selected.map((chunk) => [normalize(chunk.fileName), chunk.code]),
         );
-        if (roots.size === 0) return;
-
-        let entryFileName = "___entry___.js";
-        while (Object.hasOwn(sources, entryFileName)) {
-          entryFileName = `_${entryFileName}`;
-        }
-        sources[entryFileName] = Array.from(
-          roots,
-          (fileName, index) =>
-            `export * as e${index} from ${JSON.stringify(`./${fileName}`)};`,
-        ).join("\n");
-
         let shaken: ReturnType<typeof shakeMultiModule>;
         try {
           shaken = shakeMultiModule(
             sources,
-            entryFileName,
+            normalize(entries[0].fileName),
             options(outputOptions),
           );
         } catch (error) {

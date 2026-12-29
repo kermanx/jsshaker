@@ -17,8 +17,9 @@ export default {
 };
 ```
 
-JsShaker optimizes ES output across chunks when the build uses fixed names and
-disables source maps. With source maps or hash-based names, it optimizes each
-chunk during rendering so the bundler can produce accurate mappings and hashes.
+For a single ES entry with fixed filenames and no source maps, JsShaker can
+optimize across chunks. Independent entries and chunks that import across a
+filename filter are optimized separately. With source maps or hash-based names,
+JsShaker runs during rendering so the bundler can compose maps and hashes.
 Set fixed `entryFileNames` and `chunkFileNames` to use filename filters on outputs
 that would otherwise use hash-based names.

@@ -61,27 +61,45 @@ test("preserves both entry interfaces with an escaped filename and a virtual nam
   });
 });
 
+test("keeps independent entries free to read shared state before or after a write", async () => {
+  const output = await generate(
+    {
+      a: "import { set } from 'shared'; set(3)",
+      b: "import { v } from 'shared'; console.log(v)",
+      shared: "export let v = 1; export function set(x) { v = x }",
+    },
+    ["a", "b"],
+    jsShaker({ advanced: true }),
+    { manualChunks: { shared: ["shared"] } },
+  );
+  assert.deepEqual(codeByName(output), {
+    "a.js": 'import { s as set } from "./shared.js";\nset(3);\n',
+    "b.js": 'import { v } from "./shared.js";\nconsole.log(v);\n',
+    "shared.js": 'let v = 1;\nfunction set(x) {\n\tv = x;\n}\nexport { set as s, v };\n',
+  });
+});
+
 test("shakes a complete graph and preserves shared and lazy bindings across a filter boundary", async () => {
   const sources = {
-    entry: "import { seed } from 'shared'; import { skipped } from 'skip'; console.log(seed + 2, skipped);",
+    entry: "import { seed } from 'shared'; import { skipped } from 'skip'; console.log(seed + 2, skipped); export { late } from 'skip';",
     skip: "import { seed } from 'shared'; export const skipped = seed + 2; export const late = () => import('lazy')",
     shared: "export const seed = 40",
     lazy: "export default 6 * 7; export const live = 'la' + 'zy'",
   };
-  const names = { manualChunks: { shared: ["shared"] }, hoistTransitiveImports: false };
-  const input = ["entry", "skip"];
+  const names = { manualChunks: { shared: ["shared"], skip: ["skip"] }, hoistTransitiveImports: false };
+  const input = "entry";
   const complete = await generate(sources, input, jsShaker({ advanced: true }), names);
   const filtered = await generate(sources, input, jsShaker({ advanced: true, exclude: "skip.js" }), names);
   assert.deepEqual(codeByName(complete), {
-    "entry.js": 'import {} from "./shared.js";\nimport {} from "./skip.js";\nconsole.log(42, 42);\n',
-    "skip.js": 'import {} from "./shared.js";\nconst skipped = 42;\nconst late = () => import("./lazy.js");\nexport { late, skipped };\n',
-    "shared.js": "",
+    "entry.js": 'import {} from "./shared.js";\nimport {} from "./skip.js";\nexport { l as late } from "./skip.js";\nconsole.log(42, 42);\n',
+    "shared.js": '',
+    "skip.js": 'import {} from "./shared.js";\nconst late = () => import("./lazy.js");\nexport { late as l };\n',
     "lazy.js": 'var lazy = 42;\nconst live = "lazy";\nexport { lazy as default, live };\n',
   });
   assert.deepEqual(codeByName(filtered), {
-    "entry.js": 'import { s as seed } from "./shared.js";\nimport { skipped } from "./skip.js";\nconsole.log(seed + 2, skipped);\n',
-    "skip.js": "import { s as seed } from './shared.js';\n\nconst skipped = seed + 2; const late = () => import('./lazy.js');\n\nexport { late, skipped };\n",
-    "shared.js": "const seed = 40;\nexport { seed as s };\n",
+    "entry.js": 'import { s as seed } from "./shared.js";\nimport { s as skipped } from "./skip.js";\nexport { l as late } from "./skip.js";\nconsole.log(seed + 2, skipped);\n',
+    "shared.js": 'const seed = 40;\nexport { seed as s };\n',
+    "skip.js": "import { s as seed } from './shared.js';\n\nconst skipped = seed + 2; const late = () => import('./lazy.js');\n\nexport { late as l, skipped as s };\n",
     "lazy.js": 'var lazy = 42;\nconst live = "lazy";\nexport { lazy as default, live };\n',
   });
 });
