@@ -372,7 +372,7 @@ impl<'a> ObjectValue<'a> {
     if let Some(rest) = &self.rest {
       rest.borrow().include(analyzer, &mut suspended);
     }
-    analyzer.include(suspended);
+    analyzer.with_deferred_calls(|analyzer| analyzer.include(suspended));
   }
 
   pub fn is_mangable(&self) -> bool {

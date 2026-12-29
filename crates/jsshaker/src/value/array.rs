@@ -39,9 +39,11 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     use_included_flag!(self);
 
     self.version.untrack();
-    self.deps.borrow().include_all(analyzer);
-    self.elements.borrow().include(analyzer);
-    self.rest.borrow().include(analyzer);
+    analyzer.with_deferred_calls(|analyzer| {
+      self.deps.borrow().include_all(analyzer);
+      self.elements.borrow().include(analyzer);
+      self.rest.borrow().include(analyzer);
+    });
 
     let target_depth = analyzer.find_first_different_cf_scope(self.cf_scope.0);
     analyzer.track_write(target_depth, ReadWriteTarget::Array(self.id));

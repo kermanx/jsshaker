@@ -56,14 +56,16 @@ impl<'a> Analyzer<'a> {
     }
   }
 
-  pub(crate) fn with_deferred_export_calls(&mut self, register: impl FnOnce(&mut Self)) {
-    if self.deferred_export_calls.is_some() {
+  // A group of values escapes together. Register all of its callable bodies
+  // before any one of them can specialize a call to another member.
+  pub(crate) fn with_deferred_calls(&mut self, register: impl FnOnce(&mut Self)) {
+    if self.deferred_calls.is_some() {
       return register(self);
     }
-    self.deferred_export_calls = Some(vec![]);
+    self.deferred_calls = Some(vec![]);
     register(self);
-    for runner in self.deferred_export_calls.take().unwrap() {
-      self.exec_exhaustively("export", true, true, runner);
+    for runner in self.deferred_calls.take().unwrap() {
+      self.exec_exhaustively("included", true, true, runner);
     }
   }
 
@@ -78,7 +80,7 @@ impl<'a> Analyzer<'a> {
       analyzer.include(ret_val);
       ret_val
     });
-    if let Some(batch) = &mut self.deferred_export_calls {
+    if let Some(batch) = &mut self.deferred_calls {
       batch.push(runner);
       self.factory.unknown
     } else {
