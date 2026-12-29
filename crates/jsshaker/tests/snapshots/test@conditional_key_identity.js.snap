@@ -1,0 +1,14 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/conditional_key_identity.js
+---
+const fields = {};
+if (early) fields.a = 1;
+fields.b = 2;
+if (late) fields.a = 3;
+log(Object.values(fields), fields.a);
+const publicFields = {};
+if (early) publicFields.ready = 1;
+if (late) publicFields.ready = 2;
+log(publicFields);
