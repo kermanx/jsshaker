@@ -7,7 +7,6 @@ pub mod effect_builder;
 mod f64_with_eq;
 mod found;
 mod get_two_mut;
-pub mod private_identifier_name;
 pub mod skip_hash_eq;
 pub mod snapshot_vec;
 mod symbol_id;

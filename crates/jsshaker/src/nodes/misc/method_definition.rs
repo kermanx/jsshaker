@@ -1,12 +1,15 @@
 use oxc::{
   ast::{
     NONE,
-    ast::{ClassElement, Function, MethodDefinition, MethodDefinitionKind, PropertyDefinitionType},
+    ast::{
+      ClassElement, Function, MethodDefinition, MethodDefinitionKind, PropertyDefinitionType,
+      PropertyKey,
+    },
   },
   span::GetSpan,
 };
 
-use crate::transformer::Transformer;
+use crate::{ast::AstKind2, transformer::Transformer};
 
 impl<'a> Transformer<'a> {
   pub fn transform_method_definition(
@@ -29,7 +32,10 @@ impl<'a> Transformer<'a> {
     } = node;
 
     self.has_super_class.borrow_mut().push(node.kind.is_constructor() && has_super_class);
-    let value = self.transform_function(value, false);
+    // Keep an observed private brand as a method. A field would conflict
+    // with the other half of a retained getter/setter pair.
+    let need_brand = matches!(key, PropertyKey::PrivateIdentifier(id) if self.is_included(AstKind2::PrivateIdentifier(id)));
+    let value = self.transform_function(value, need_brand);
     self.has_super_class.borrow_mut().pop();
 
     if let Some(mut transformed_value) = value {

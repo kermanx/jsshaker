@@ -1,0 +1,17 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/class/private_scope_retained.js
+---
+class Pair {
+	get #value() {}
+	set #value(__unused_6668) {
+		log(8);
+	}
+	check(other) {
+		this.#value = 8;
+		return #value in other;
+	}
+}
+const pair = new Pair();
+log(pair.check({ ...pair }));

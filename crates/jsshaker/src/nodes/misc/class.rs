@@ -50,6 +50,21 @@ impl<'a> Analyzer<'a> {
       .super_class
       .as_ref()
       .map(|node| self.factory.computed(self.exec_expression(node), AstKind2::SuperExpr(node)));
+    // Heritage expressions see the outer private environment. Each evaluation
+    // of the class body introduces fresh names, even for the same AST node.
+    let mut names = allocator::HashMap::new_in(self.allocator);
+    for element in &node.body.body {
+      if let Some(PropertyKey::PrivateIdentifier(key)) = element.property_key() {
+        names.entry(key.name.as_str()).or_insert_with(|| {
+          let name = self.factory.symbol(self.symbol_registry.alloc_private_name());
+          self.factory.computed(name, AstKind2::PrivateIdentifier(key))
+        });
+      }
+    }
+    if !names.is_empty() {
+      self.variable_scope_mut().private_names = Some(self.allocator.alloc(names));
+    }
+
     if let Some(super_class) = &data.super_class {
       // Because we can't re-define the "prototype" property, this should be side-effect free
       if let Some((prototype_dep, super_statics, super_prototype)) =
