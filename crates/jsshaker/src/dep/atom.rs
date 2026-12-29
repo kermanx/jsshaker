@@ -1,26 +1,42 @@
 use std::{
-  fmt::Debug,
-  hash::Hash,
+  fmt,
+  hash::{Hash, Hasher},
   sync::atomic::{AtomicUsize, Ordering},
 };
 
 use oxc::span::{GetSpan, Span};
 use rustc_hash::FxHashSet;
 
-use crate::{analyzer::Analyzer, ast::AstKind2, dep::CustomDepTrait, transformer::Transformer};
+use crate::{
+  analyzer::Analyzer,
+  ast::{AstKind2, AstKindTag},
+  dep::CustomDepTrait,
+  transformer::Transformer,
+};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct DepAtom((u8, usize));
+#[derive(Clone, Copy)]
+pub struct DepAtom {
+  identity: (AstKindTag, usize),
+  // Function statistics can outlive the AST arena.
+  span: Span,
+}
 
-impl Debug for DepAtom {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    AstKind2::from(*self).fmt(f)
+impl fmt::Debug for DepAtom {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self.identity {
+      (AstKindTag::Index, index) => write!(f, "Index({index})"),
+      (kind, _) => write!(f, "{kind:?}({}-{})", self.span.start, self.span.end),
+    }
   }
 }
 
 impl DepAtom {
   pub fn placeholder() -> Self {
     AstKind2::ENVIRONMENT.into()
+  }
+
+  pub(crate) fn kind(self) -> AstKindTag {
+    self.identity.0
   }
 }
 
@@ -30,34 +46,29 @@ impl<'a> CustomDepTrait<'a> for DepAtom {
   }
 }
 
-impl<'a> From<AstKind2<'a>> for DepAtom {
-  fn from(node: AstKind2<'a>) -> Self {
-    DepAtom(unsafe { std::mem::transmute(node) })
-  }
-}
-
-impl From<DepAtom> for AstKind2<'_> {
-  fn from(val: DepAtom) -> Self {
-    unsafe { std::mem::transmute(val.0) }
+impl From<AstKind2<'_>> for DepAtom {
+  fn from(node: AstKind2<'_>) -> Self {
+    Self { identity: node.identity(), span: node.span() }
   }
 }
 
 impl GetSpan for DepAtom {
   fn span(&self) -> Span {
-    let ast_kind: AstKind2<'_> = (*self).into();
-    ast_kind.span()
+    self.span
   }
 }
 
-impl PartialEq for AstKind2<'_> {
+impl PartialEq for DepAtom {
   fn eq(&self, other: &Self) -> bool {
-    DepAtom::from(*self) == DepAtom::from(*other)
+    self.identity == other.identity
   }
 }
-impl Eq for AstKind2<'_> {}
-impl Hash for AstKind2<'_> {
-  fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-    DepAtom::from(*self).hash(state);
+
+impl Eq for DepAtom {}
+
+impl Hash for DepAtom {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.identity.hash(state);
   }
 }
 
@@ -108,5 +119,39 @@ impl Transformer<'_> {
       return true;
     }
     self.included_atoms.is_included(dep)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use oxc::{
+    allocator::{Allocator, Vec},
+    ast::AstBuilder,
+  };
+
+  use super::*;
+
+  #[test]
+  fn node_identity_and_diagnostics() {
+    let span = Span::new(10, 20);
+    let atom = {
+      let allocator = Allocator::default();
+      let ast = AstBuilder::new(&allocator);
+      let first = ast.alloc_block_statement(span, Vec::new_in(&allocator));
+      let second = ast.alloc_block_statement(span, Vec::new_in(&allocator));
+
+      let atoms = FxHashSet::from_iter([
+        DepAtom::from(AstKind2::BlockStatement(&first)),
+        DepAtom::from(AstKind2::FinallyClause(&first)),
+        DepAtom::from(AstKind2::BlockStatement(&second)),
+      ]);
+      let atom = DepAtom::from(AstKind2::BlockStatement(&first));
+      assert!(atoms.contains(&atom));
+      assert_eq!(atoms.len(), 3);
+      atom
+    };
+
+    assert_eq!(atom.span(), span);
+    assert_eq!(format!("{atom:?}"), "BlockStatement(10-20)");
   }
 }
