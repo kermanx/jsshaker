@@ -193,7 +193,7 @@ impl<'a> Transformer<'a> {
       };
 
       return Ok(if need_optional {
-        Some(self.build_chain_expression_mock(node.span(), object.unwrap(), key_effect.unwrap()))
+        Some(self.build_chain_expression_mock(node.span(), object.unwrap(), key_effect))
       } else {
         build_effect!(&self.ast, node.span(), object, key_effect)
       });

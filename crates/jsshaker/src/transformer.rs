@@ -327,20 +327,19 @@ impl<'a> Transformer<'a> {
     &self,
     span: Span,
     left: Expression<'a>,
-    right: Expression<'a>,
+    right: Option<Expression<'a>>,
   ) -> Expression<'a> {
     self.need_non_nullish_helper.set(true);
-    self.ast.expression_logical(
-      span,
-      self.ast.expression_call(
-        left.span(),
-        self.ast.expression_identifier(span, "__non_nullish__"),
-        NONE,
-        self.ast.vec1(left.into()),
-        false,
-      ),
-      LogicalOperator::And,
-      right,
-    )
+    let non_nullish = self.ast.expression_call(
+      left.span(),
+      self.ast.expression_identifier(span, "__non_nullish__"),
+      NONE,
+      self.ast.vec1(left.into()),
+      false,
+    );
+    match right {
+      Some(right) => self.ast.expression_logical(span, non_nullish, LogicalOperator::And, right),
+      None => non_nullish,
+    }
   }
 }

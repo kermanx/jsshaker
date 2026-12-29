@@ -116,7 +116,7 @@ impl<'a> Transformer<'a> {
         Some(self.build_chain_expression_mock(
           *span,
           callee.unwrap(),
-          build_effect!(&self.ast, args_span, args_effect).unwrap(),
+          build_effect!(&self.ast, args_span, args_effect),
         ))
       } else {
         build_effect!(&self.ast, *span, callee, args_effect)
