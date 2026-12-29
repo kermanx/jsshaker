@@ -12,6 +12,6 @@ function pair(a, b = 2) {
 pair(...values);
 log(Object.is(...values));
 function receiver() {
-	log(this === void 0);
+	return this;
 }
-receiver.call(..."x");
+log(receiver.call(..."x"), receiver.bind(...values)());
