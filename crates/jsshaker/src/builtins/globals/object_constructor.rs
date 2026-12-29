@@ -6,7 +6,10 @@ use crate::{
   entity::{Entity, PropertyQuery},
   init_object,
   scope::CfScopeKind,
-  value::{ObjectPropertyValue, ObjectPrototype, TypeofResult, escaped},
+  value::{
+    ObjectPropertyValue, ObjectPrototype, PropertyKeyValue, TypeofResult, array::array_index,
+    escaped,
+  },
 };
 
 impl<'a> Builtins<'a> {
@@ -114,8 +117,16 @@ impl<'a> Builtins<'a> {
 
       let array = analyzer.new_empty_array();
 
-      for (_, _, value) in enumerated.known.into_values() {
-        array.init_rest(value);
+      for (name, (_, key, value)) in enumerated.known {
+        // Keep the original insertion slot across overwrites. Only index
+        // keys need their spelling since they sort ahead of other strings.
+        let PropertyKeyValue::String(name) = name else { continue };
+        let slot = if array_index(name).is_some() {
+          analyzer.dep(key)
+        } else {
+          analyzer.factory.always_mangable_dep(key)
+        };
+        array.init_rest(analyzer.factory.computed(value, slot));
       }
 
       if let Some(unknown) = enumerated.unknown {
