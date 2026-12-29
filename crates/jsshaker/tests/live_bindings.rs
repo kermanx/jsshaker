@@ -181,3 +181,24 @@ fn assigning_to_an_import_retains_the_runtime_throw() {
     result.codegen_return["dep.mjs"].code,
   ));
 }
+
+#[test]
+fn evaluate_diamond_once_in_source_order_and_keep_namespace_effects() {
+  let result = shake(
+    "import './a.mjs'; import './b.mjs'; import {n} from './state.mjs'; console.log(n);",
+    &[
+      ("a.mjs", "export * as child from './child.mjs'; import {add} from './state.mjs'; add(1)"),
+      ("b.mjs", "import {add} from './sub/../state.mjs'; add(2)"),
+      ("child.mjs", "import {add} from './state.mjs'; add(3); console.log('child')"),
+      ("state.mjs", "export let n = 0; export const add = p => { n = n * 10 + p }"),
+    ],
+  );
+  assert_snapshot!(format!("{}{}", result.codegen_return["a.mjs"].code, result.codegen_return["entry.mjs"].code), @r#"
+    import "./child.mjs";
+    import {} from "./state.mjs";
+    import "./a.mjs";
+    import "./b.mjs";
+    import {} from "./state.mjs";
+    console.log(312);
+  "#);
+}

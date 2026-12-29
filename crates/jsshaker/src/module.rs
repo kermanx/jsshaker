@@ -88,7 +88,8 @@ pub struct ModuleInfo<'a> {
 
   pub readonly_symbol_cache: FxHashMap<SymbolId, bool>,
 
-  pub resolved_imports: FxHashMap<Atom<'a>, ModuleId>,
+  resolutions: FxHashMap<Atom<'a>, Option<ModuleId>>,
+  dependencies: Vec<ModuleId>,
   pub named_exports: FxHashMap<Atom<'a>, ExportedValue<'a>>,
   pub imports: FxHashMap<SymbolId, ExportedValue<'a>>,
   pub reexport_all: FxHashSet<ModuleId>,
@@ -97,9 +98,22 @@ pub struct ModuleInfo<'a> {
 
   pub import_meta: Entity<'a>,
   pub module_object: Entity<'a>,
-  pub initializing: bool,
-  pub initialized: bool,
+  evaluation: Evaluation,
+  dynamic: bool,
   pub variable_scope: VariableScopeId,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Evaluation {
+  Pending,
+  Evaluating,
+  Evaluated,
+}
+
+impl ModuleInfo<'_> {
+  pub(crate) fn resolved(&self, specifier: &str) -> Option<ModuleId> {
+    self.resolutions.get(specifier).copied().flatten()
+  }
 }
 
 define_index_type! {
@@ -141,21 +155,42 @@ impl<'a> Analyzer<'a> {
       .or_insert_with(|| !semantic.symbol_references(symbol_id).any(|r| r.is_write()))
   }
 
-  pub fn resolve_and_parse_module(&mut self, specifier: &str) -> Option<ModuleId> {
-    if self.analysis_aborted() {
-      return None;
+  fn resolve_import(&mut self, importer: ModuleId, name: Atom<'a>) -> Option<ModuleId> {
+    let module = &self.modules.modules[importer];
+    if let Some(id) = module.resolutions.get(&name) {
+      return *id;
     }
-    match self.vfs.resolve_module(&self.module_info().path, specifier) {
-      Ok(Some(path)) => self.parse_module(path),
+    let resolved = match self.vfs.resolve_module(&module.path, &name) {
+      Ok(Some(path)) => self.load_module(path),
       Ok(None) => None,
       Err(error) => {
         self.abort_analysis(error.to_string());
         None
       }
-    }
+    };
+    self.modules.modules[importer].resolutions.insert(name, resolved);
+    resolved
   }
 
   pub fn parse_module(&mut self, path: String) -> Option<ModuleId> {
+    let first = self.modules.modules.len();
+    let id = self.load_module(path)?;
+    self.link_modules(first);
+    (!self.analysis_aborted()).then_some(id)
+  }
+
+  pub(crate) fn queue_dynamic_import(&mut self, name: Atom<'a>) {
+    let first = self.modules.modules.len();
+    let Some(id) = self.resolve_import(self.current_module, name) else { return };
+    self.link_modules(first);
+    let module = &mut self.modules.modules[id];
+    if !module.dynamic {
+      module.dynamic = true;
+      self.modules.dynamic_imports.push(id);
+    }
+  }
+
+  fn load_module(&mut self, path: String) -> Option<ModuleId> {
     if let Some(module_id) = self.modules.paths.get(path.as_str()) {
       return Some(*module_id);
     }
@@ -169,8 +204,12 @@ impl<'a> Analyzer<'a> {
       checked_semantic(&path, program).map_err(|error| self.abort_analysis(error)).ok()?;
     let line_index = LineIndex::new(program.source_text);
     let module_id = ModuleId::from_usize(self.modules.modules.len());
+    // A module has no lexical parent, including when import() is inside a function.
+    let caller = self.replace_variable_scope(None);
     let variable_scope = self.push_variable_scope();
     self.variable_scope_mut().this = Some(self.factory.unknown);
+    self.pop_variable_scope();
+    self.replace_variable_scope(caller);
     let import_meta = self.create_import_meta();
     let callee = CalleeInfo {
       module_id,
@@ -178,8 +217,6 @@ impl<'a> Analyzer<'a> {
       instance_id: self.factory.alloc_instance_id(),
       debug_name: "<Module>",
     };
-    let cf_scope_depth =
-      self.push_cf_scope_with_deps(CfScopeKind::Module, self.factory.vec(), false);
     self.modules.modules.push(ModuleInfo {
       id: module_id,
       path: Atom::from_in(path.clone(), self.allocator),
@@ -189,7 +226,8 @@ impl<'a> Analyzer<'a> {
       callee,
       call_id: DepAtom::from_counter(),
       readonly_symbol_cache: Default::default(),
-      resolved_imports: Default::default(),
+      resolutions: Default::default(),
+      dependencies: vec![],
       named_exports: Default::default(),
       imports: Default::default(),
       reexport_all: Default::default(),
@@ -197,96 +235,95 @@ impl<'a> Analyzer<'a> {
       exports_included: false,
       import_meta,
       module_object: self.factory.alloc(ModuleObjectValue::new(module_id)).into(),
-      initializing: false,
-      initialized: false,
+      evaluation: Evaluation::Pending,
+      dynamic: false,
       variable_scope,
     });
-    self.modules.paths.insert(path.clone(), module_id);
-
-    let old_module = self.set_current_module(module_id);
-    for specifier in parsed.module_record.requested_modules.keys() {
-      if let Some(id) = self.resolve_and_parse_module(specifier) {
-        self.module_info_mut().resolved_imports.insert(*specifier, id);
-      }
-    }
-
-    self.scoping.call.push(CallScope::new_in(
-      AstKind2::ENVIRONMENT,
-      callee,
-      old_module,
-      None,
-      cf_scope_depth,
-      variable_scope,
-      true,
-      false,
-    ));
-    if !self.analysis_aborted() {
-      for node in &program.body {
-        self.declare_statement(node);
-      }
-      self.declare_module_hoisted_vars(program, variable_scope);
-    }
-    self.scoping.call.pop();
-    self.pop_variable_scope();
-    self.pop_cf_scope();
-    self.set_current_module(old_module);
-
-    (!self.analysis_aborted()).then_some(module_id)
+    self.modules.paths.insert(path, module_id);
+    Some(module_id)
   }
 
-  pub fn exec_module(&mut self, module_id: ModuleId) {
-    let module = &mut self.modules.modules[module_id];
-    if module.initialized || module.initializing {
-      return;
+  // Grow the table in place. Every new module gets exactly one declaration pass,
+  // including when a cyclic dependency reaches a module that is still being linked.
+  fn link_modules(&mut self, mut next: usize) {
+    while next < self.modules.modules.len() && !self.analysis_aborted() {
+      let id = ModuleId::from_usize(next);
+      next += 1;
+      let program = self.modules.modules[id].program;
+      let mut seen = FxHashSet::default();
+      for node in &program.body {
+        let source = match node {
+          Statement::ImportDeclaration(node) => &node.source,
+          Statement::ExportAllDeclaration(node) => &node.source,
+          Statement::ExportNamedDeclaration(node) => {
+            let Some(source) = &node.source else { continue };
+            source
+          }
+          _ => continue,
+        };
+        if let Some(target) = self.resolve_import(id, source.value)
+          && seen.insert(target)
+        {
+          self.modules.modules[id].dependencies.push(target);
+        }
+        if self.analysis_aborted() {
+          return;
+        }
+      }
+      self.in_module(id, |analyzer, program| {
+        for node in &program.body {
+          analyzer.declare_statement(node);
+        }
+        analyzer.declare_module_hoisted_vars(program, analyzer.module_info().variable_scope);
+      });
     }
-    module.initializing = true;
-    let variable_scope = module.variable_scope;
-    let callee = module.callee;
-    let program = module.program;
+  }
 
-    let old_module = self.set_current_module(module_id);
-    let old_variable_scope = self.replace_variable_scope(Some(variable_scope));
-    let cf_scope_depth = self.scoping.cf.current_depth();
+  fn in_module(&mut self, id: ModuleId, run: impl FnOnce(&mut Self, &'a Program<'a>)) {
+    let module = &self.modules.modules[id];
+    let (scope, callee, program) = (module.variable_scope, module.callee, module.program);
+    let caller = self.set_current_module(id);
+    let previous = self.replace_variable_scope(Some(scope));
+    let depth = self.push_cf_scope(CfScopeKind::Module, false);
     self.scoping.call.push(CallScope::new_in(
       AstKind2::ENVIRONMENT,
       callee,
-      old_module,
-      None,
-      cf_scope_depth,
-      variable_scope,
+      caller,
+      previous,
+      depth,
+      scope,
       true,
       false,
     ));
+    run(self, program);
+    self.scoping.call.pop();
+    self.pop_cf_scope();
+    self.replace_variable_scope(previous);
+    self.set_current_module(caller);
+  }
 
-    // First pass: handle imports and exports
-    for node in &program.body {
-      let source = match node {
-        Statement::ImportDeclaration(node) => &node.source,
-        Statement::ExportAllDeclaration(node) => &node.source,
-        Statement::ExportNamedDeclaration(node) => {
-          let Some(source) = &node.source else { continue };
-          source
-        }
-        _ => continue,
-      };
-      if let Some(&resolved) = self.module_info().resolved_imports.get(&source.value) {
-        self.exec_module(resolved);
+  pub fn exec_module(&mut self, entry: ModuleId) {
+    // Depth first, in source order. An edge to an active module is a cycle,
+    // not a second request to initialize that module.
+    let mut stack = vec![(entry, false)];
+    while let Some((id, finish)) = stack.pop() {
+      if self.analysis_aborted() {
+        return;
+      }
+      let module = &mut self.modules.modules[id];
+      if finish {
+        self.in_module(id, |analyzer, program| {
+          for node in &program.body {
+            analyzer.init_statement(node);
+          }
+        });
+        self.modules.modules[id].evaluation = Evaluation::Evaluated;
+      } else if module.evaluation == Evaluation::Pending {
+        module.evaluation = Evaluation::Evaluating;
+        stack.push((id, true));
+        stack.extend(module.dependencies.iter().rev().map(|dep| (*dep, false)));
       }
     }
-
-    // Second pass: initialize statements
-    for node in &program.body {
-      self.init_statement(node);
-    }
-
-    self.scoping.call.pop();
-
-    let module = self.module_info_mut();
-    module.initializing = false;
-    module.initialized = true;
-
-    self.replace_variable_scope(old_variable_scope);
-    self.set_current_module(old_module);
   }
 
   pub fn include_exports(&mut self, module_id: ModuleId) {
@@ -324,7 +361,10 @@ impl<'a> Analyzer<'a> {
           self.read_export(module_id, import, escaping, searched)
         } else {
           let scope = module.variable_scope;
-          if escaping && (!module.initialized || !self.is_readonly_symbol(module_id, symbol)) {
+          if escaping
+            && (module.evaluation != Evaluation::Evaluated
+              || !self.is_readonly_symbol(module_id, symbol))
+          {
             // External consumers can observe future writes as well as the current value.
             self.include_on_scope(scope, symbol);
             Some(self.factory.unknown)
@@ -443,5 +483,36 @@ impl<'a> Analyzer<'a> {
 impl CustomDepTrait<'_> for ModuleId {
   fn include(&self, analyzer: &mut Analyzer) {
     analyzer.include_exports(*self);
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::{TreeShakeConfig, vfs::MultiModuleFs};
+
+  #[test]
+  fn repeated_imports_share_one_evaluation() {
+    let files = MultiModuleFs(
+      [
+        (
+          "e.js".into(),
+          "import './d.js'; import('./d.js'); import('./d.js'); import('./a/../d.js')".into(),
+        ),
+        ("d.js".into(), "export const value = 1".into()),
+      ]
+      .into(),
+    );
+    let allocator = Allocator::default();
+    let config = TreeShakeConfig::recommended();
+    let mut analyzer = Analyzer::new_in(Box::new(files), &config, &allocator);
+    let entry = analyzer.parse_module("e.js".into()).unwrap();
+    analyzer.exec_module(entry);
+    let graph = &analyzer.modules;
+    insta::assert_snapshot!(format!(
+      "modules={}, specifiers={}, dependencies={}, queued={}",
+      graph.modules.len(), graph.modules[entry].resolutions.len(),
+      graph.modules[entry].dependencies.len(), graph.dynamic_imports.len()
+    ), @"modules=2, specifiers=2, dependencies=1, queued=1");
   }
 }
