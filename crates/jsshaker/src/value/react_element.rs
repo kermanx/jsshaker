@@ -1,16 +1,68 @@
 use std::cell::{Cell, RefCell};
 
 use super::{
-  AbstractIterator, ArgumentsValue, EnumeratedProperties, TypeofResult, ValueTrait,
+  AbstractIterator, ArgumentsValue, EnumeratedProperties, TypeofResult, Value, ValueTrait,
   cacheable::Cacheable, escaped,
 };
 use crate::{
   analyzer::{Analyzer, Factory},
-  dep::{Dep, DepVec},
+  builtin_string,
+  dep::{CustomDepTrait, Dep, DepVec},
   entity::Entity,
   use_included_flag,
-  value::ObjectPrototype,
+  utils::CalleeInfo,
+  value::{ObjectId, ObjectPrototype},
 };
+
+#[derive(Debug, Clone, Copy)]
+pub struct ComponentFrame<'a> {
+  pub id: ObjectId,
+  pub callee: Option<&'a CalleeInfo<'a>>,
+}
+
+#[derive(Debug)]
+struct ComponentResult<'a> {
+  frame: ComponentFrame<'a>,
+  result: Entity<'a>,
+}
+
+impl<'a> CustomDepTrait<'a> for ComponentResult<'a> {
+  fn include(&self, analyzer: &mut Analyzer<'a>) {
+    // The call scope is gone by the time React renders the returned children.
+    // Track each component separately, even when the tag is a union.
+    analyzer.builtins.react_data.render_stack.push(self.frame);
+    analyzer.include(self.result);
+    analyzer.builtins.react_data.render_stack.pop();
+  }
+}
+
+impl<'a> Analyzer<'a> {
+  pub(super) fn render_component(
+    &mut self,
+    component: Value<'a>,
+    frame: Option<ComponentFrame<'a>>,
+    props: Entity<'a>,
+  ) -> Entity<'a> {
+    // The function object identifies a closure, unlike the JSX site or function declaration.
+    if let Some(frame) = frame {
+      let stack = &self.builtins.react_data.render_stack;
+      let depth = stack.iter().filter(|active| active.id == frame.id).count();
+      if depth >= self.config.max_recursion_depth.max(1) {
+        return escaped::jsx(component, self, props);
+      }
+    }
+    let result = component.call(
+      self,
+      self.factory.no_dep,
+      self.factory.unknown,
+      self.factory.arguments(self.factory.alloc([props]), None),
+    );
+    match frame {
+      Some(frame) => self.factory.computed_unknown(ComponentResult { frame, result }),
+      None => result,
+    }
+  }
+}
 
 #[derive(Debug)]
 pub struct ReactElementValue<'a> {
@@ -38,7 +90,15 @@ impl<'a> ValueTrait<'a> for ReactElementValue<'a> {
         Some(group_id),
       );
       copied_props.init_spread(analyzer, analyzer.factory.no_dep, props);
-      tag.jsx(analyzer, copied_props.into())
+      // React consumes the key even when the component reads no props.
+      // Read special props from the copy so getters in the input run only once.
+      let props = Entity::from(&*copied_props);
+      let key = builtin_string!("key");
+      let value = props.get_property(analyzer, analyzer.factory.no_dep, key);
+      let reference = props.get_property(analyzer, analyzer.factory.no_dep, builtin_string!("ref"));
+      analyzer.include((value, reference));
+      copied_props.delete_property(analyzer, analyzer.factory.no_dep, key);
+      tag.jsx(analyzer, props)
     });
   }
 

@@ -23,6 +23,7 @@ use crate::{
   value::{
     UnionHint,
     cache::{FnCache, FnCacheTrackDeps},
+    react_element::ComponentFrame,
   },
 };
 pub use arguments::*;
@@ -132,12 +133,9 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
   }
 
   fn jsx(&'a self, analyzer: &mut Analyzer<'a>, props: Entity<'a>) -> Entity<'a> {
-    self.call(
-      analyzer,
-      analyzer.factory.no_dep,
-      analyzer.factory.unknown,
-      analyzer.factory.arguments(analyzer.factory.alloc([props]), None),
-    )
+    let frame = (!self.finite_recursion)
+      .then(|| ComponentFrame { id: self.statics.object_id(), callee: Some(&self.callee) });
+    analyzer.render_component(self, frame, props)
   }
 
   fn r#await(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) -> Entity<'a> {
@@ -296,18 +294,14 @@ impl<'a> Analyzer<'a> {
       cache: FnCache::new_in(self.allocator),
     });
 
-    let mut created_in_self = false;
-    for scope in self.scoping.call.iter().rev() {
-      if scope.callee.node == node {
-        if created_in_self {
-          return (function, None);
-        }
-        created_in_self = true;
-        break;
-      }
-    }
-
-    if created_in_self {
+    // A component can recursively create a fresh closure on every render.
+    let calls = self.scoping.call.iter().rev().map(|scope| &scope.callee);
+    let renders =
+      self.builtins.react_data.render_stack.iter().rev().filter_map(|frame| frame.callee);
+    if calls
+      .chain(renders)
+      .any(|callee| callee.module_id == self.current_module && callee.node == node)
+    {
       function.include_body(self, self.factory.unknown, self.factory.unknown_arguments);
     }
 

@@ -1,0 +1,56 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/react/children.js
+---
+// @react-jsx
+import React from "react";
+import { jsx as runtime } from "react/jsx-runtime";
+function Render({ children }) {
+	return children();
+}
+function Numeric() {
+	return 4;
+}
+function Pair() {
+	return <div>{"1"}{"2"}</div>;
+}
+export function create() {
+	const config = { children: () => "config" };
+	return [
+		React.createElement(Render, config, () => "single"),
+		React.createElement(Render, config),
+		React.createElement(Numeric),
+		React.createElement(Pair)
+	];
+}
+export function jsx() {
+	return [
+		<Render>
+      {() => "single"}
+    </Render>,
+		<Render children={() => "config"}>{		/* empty */}</Render>,
+ <Render children={() => "config"} />,
+		<Numeric>{0}</Numeric>,
+		<Pair>{0}{0}</Pair>
+	];
+}
+function First({ children }) {
+	return children[0];
+}
+function Second({ children }) {
+	return children[1];
+}
+export function partial(value) {
+	return [React.createElement(First, 0, value, 2), <Second>{0}{value}{sideEffect()}</Second>];
+}
+export function keyed(id, ref) {
+	return [
+		React.createElement(First, {
+			key: id,
+			ref
+		}, "A", "_"),
+		<First key={id}>{"A"}{"_"}</First>,
+		runtime(Second, { children: [, "B"] }, id)
+	];
+}

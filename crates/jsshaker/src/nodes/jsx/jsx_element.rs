@@ -2,22 +2,21 @@ use oxc::{
   allocator,
   ast::{
     NONE,
-    ast::{Expression, JSXClosingElement, JSXElement, JSXOpeningElement, PropertyKind},
+    ast::{Expression, JSXClosingElement, JSXElement, JSXOpeningElement},
   },
 };
 
 use crate::{
-  analyzer::Analyzer, build_effect, builtin_string, entity::Entity, transformer::Transformer,
+  analyzer::Analyzer, build_effect, entity::Entity, transformer::Transformer, value::TypeofResult,
 };
 
 impl<'a> Analyzer<'a> {
   pub fn exec_jsx_element(&mut self, node: &'a JSXElement<'a>) -> Entity<'a> {
     let tag = self.exec_jsx_element_name(&node.opening_element.name);
-    let attributes = self.exec_jsx_attributes(&node.opening_element);
-    let children = self.exec_jsx_children(&node.children);
-    let key_children =
-      *self.builtins.react_data.key_children.get_or_insert_with(|| builtin_string!("children"));
-    attributes.init_property(self, PropertyKind::Init, key_children, children, true);
+    let attributes = &*self.exec_jsx_attributes(&node.opening_element);
+    let children =
+      self.exec_jsx_children(&node.children, tag.test_typeof() == TypeofResult::String);
+    self.init_react_children(attributes, children);
     self.factory.react_element(tag, attributes.into())
   }
 }
