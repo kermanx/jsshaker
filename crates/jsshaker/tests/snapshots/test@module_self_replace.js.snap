@@ -1,0 +1,7 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/module_self_replace.js
+---
+if (skip) throw 1;
+log("string", "number");

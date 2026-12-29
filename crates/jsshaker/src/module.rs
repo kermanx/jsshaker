@@ -322,6 +322,12 @@ impl<'a> Analyzer<'a> {
       let module = &mut self.modules.modules[id];
       if finish {
         self.in_module(id, |analyzer, program| {
+          // Declaration and evaluation use separate temporary control-flow frames.
+          // Module locals belong to the active frame for the duration of evaluation.
+          let current = analyzer.scoping.cf.current_id();
+          for variable in analyzer.variable_scope().variables.values() {
+            variable.borrow_mut().cf_scope = current;
+          }
           for node in &program.body {
             analyzer.init_statement(node);
           }
