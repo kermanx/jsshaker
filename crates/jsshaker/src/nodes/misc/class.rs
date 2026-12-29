@@ -355,7 +355,14 @@ impl<'a> Analyzer<'a> {
       {
         let value = self.exec_property_definition(node);
         let key = self.factory.computed(key.unwrap(), value.get_shallow_dep(self.factory));
-        this.set_property(self, self.factory.no_dep, key, value);
+        // Public class fields use DefineField semantics: they create an own data
+        // property and never invoke an inherited setter. Model that as property
+        // initialization instead of an ordinary assignment.
+        if let Some(object) = this.value.as_object() {
+          object.init_property(self, PropertyKind::Init, key, value, true);
+        } else {
+          this.set_property(self, self.factory.no_dep, key, value);
+        }
       }
     }
   }
