@@ -8,6 +8,7 @@ use crate::{analyzer::Analyzer, ast::AstKind2, scope::CfScopeKind, transformer::
 impl<'a> Analyzer<'a> {
   pub fn exec_if_statement(&mut self, node: &'a IfStatement) {
     let factory = self.factory;
+    let callsite = self.call_scope().callsite;
 
     let test = self.exec_expression_no_fold(&node.test).coerce_primitive(self);
 
@@ -17,6 +18,8 @@ impl<'a> Analyzer<'a> {
       None => (true, true),
     };
 
+    // Keep exits in retained calls that can skip statements reached in other calls.
+    let track_exit = self.config.branch_folding && (maybe_consequent != maybe_alternate);
     let mut both_exit = true;
     let mut exit_target_inner = 0;
     let mut exit_target_outer = self.scoping.cf.stack_len();
@@ -24,7 +27,7 @@ impl<'a> Analyzer<'a> {
     let mut acc_dep_2 = None;
 
     if maybe_consequent {
-      self.push_if_like_branch_cf_scope(
+      let branch_dep = self.push_if_like_branch_cf_scope(
         AstKind2::IfStatement(node),
         CfScopeKind::ExitBlocker(None),
         test,
@@ -35,6 +38,12 @@ impl<'a> Analyzer<'a> {
       );
       self.exec_statement(&node.consequent);
       let mut conditional_scope = self.pop_cf_scope();
+      if track_exit
+        && conditional_scope.must_exited()
+        && let Some(dep) = branch_dep
+      {
+        self.add_assoc_dep(callsite, dep);
+      }
       if let CfScopeKind::ExitBlocker(Some(stopped_exit)) = &conditional_scope.kind {
         exit_target_inner = exit_target_inner.max(*stopped_exit);
         exit_target_outer = exit_target_outer.min(*stopped_exit);
@@ -44,7 +53,7 @@ impl<'a> Analyzer<'a> {
       acc_dep_1 = conditional_scope.deps.collect(factory);
     }
     if maybe_alternate {
-      self.push_if_like_branch_cf_scope(
+      let branch_dep = self.push_if_like_branch_cf_scope(
         AstKind2::IfStatement(node),
         CfScopeKind::ExitBlocker(None),
         test,
@@ -56,6 +65,12 @@ impl<'a> Analyzer<'a> {
       if let Some(alternate) = &node.alternate {
         self.exec_statement(alternate);
         let mut conditional_scope = self.pop_cf_scope();
+        if track_exit
+          && conditional_scope.must_exited()
+          && let Some(dep) = branch_dep
+        {
+          self.add_assoc_dep(callsite, dep);
+        }
         if let CfScopeKind::ExitBlocker(Some(stopped_exit)) = &conditional_scope.kind {
           exit_target_inner = exit_target_inner.max(*stopped_exit);
           exit_target_outer = exit_target_outer.min(*stopped_exit);
