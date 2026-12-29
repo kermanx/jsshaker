@@ -298,11 +298,14 @@ impl<'a> FunctionValue<'a> {
     if active || local {
       analyzer.widening_base = calls.len();
     }
-    let result = analyzer.exec_included_fn(name, move |analyzer| {
+    analyzer.exec_included_fn(name, move |analyzer| {
       self.call_impl::<false>(analyzer, analyzer.factory.no_dep, this, args, true)
     });
     analyzer.widening_base = previous;
-    result
+
+    // Inclusion consumes the return dependencies. The call that triggered
+    // widening can still return, just like subsequent calls to this body.
+    analyzer.factory.unknown
   }
 }
 
