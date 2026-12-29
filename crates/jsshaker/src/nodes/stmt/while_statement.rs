@@ -12,6 +12,7 @@ impl<'a> Analyzer<'a> {
     // `a: while(() => { break a }) { }` is illegal.
     let test = self.exec_expression(&node.test).coerce_primitive(self);
 
+    self.add_assoc_dep(AstKind2::WhileStatement(node), self.dep(test));
     if test.test_truthy() == Some(false) {
       return;
     }
@@ -28,6 +29,7 @@ impl<'a> Analyzer<'a> {
 
       let test = analyzer.exec_expression(&node.test).coerce_primitive(analyzer);
       let dep = analyzer.dep(test);
+      analyzer.add_assoc_dep(AstKind2::WhileStatement(node), dep);
       analyzer.cf_scope_mut().push_dep(dep);
       let truthy = test.test_truthy();
       if truthy != Some(true) {

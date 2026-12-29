@@ -18,6 +18,8 @@ impl<'a> Analyzer<'a> {
 
     let (elements, mut rest, dep, arrays) = right.iterate(self, AstKind2::ForOfStatement(node));
 
+    self.add_assoc_dep(AstKind2::ForOfStatement(node), dep);
+
     let original_versions = arrays.iter().map(|array| array.version.get()).collect::<Vec<_>>();
 
     self.push_cf_scope_with_deps(CfScopeKind::LoopBreak, self.factory.vec1(dep), false);

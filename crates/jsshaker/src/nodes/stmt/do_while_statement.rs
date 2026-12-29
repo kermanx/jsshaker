@@ -29,9 +29,11 @@ impl<'a> Analyzer<'a> {
 
     // The rest is the same as while statement.
     if !need_loop {
+      self.add_assoc_dep(AstKind2::DoWhileStatement(node), self.dep(test));
       self.pop_cf_scope();
       return;
     }
+    self.include_atom(AstKind2::DoWhileStatement(node));
     test.include(self);
 
     self.exec_loop(move |analyzer| {
