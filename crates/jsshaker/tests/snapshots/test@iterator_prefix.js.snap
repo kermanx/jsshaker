@@ -1,0 +1,16 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/iterator_prefix.js
+---
+const source = flag ? [,] : [, 2];
+const copy = [...source, 9];
+log(copy.length, copy[1]);
+function rest(head, ...tail) {
+	log(1, tail.length, tail[0]);
+}
+rest(...source, 3);
+let count = 0;
+for (__unused__ of flag ? [] : [1]) count++;
+log(count);
+var __unused__;
