@@ -25,7 +25,7 @@ attempt(() => delete [,].length);
 effect(true);
 attempt(() => delete (void 0)._);
 attempt(() => delete { a: null }.a[effect("key"), "_"]);
-const proxy = new Proxy({}, { deleteProperty(__unused_0086, key) {
+const proxy = new Proxy({}, { deleteProperty(_, key) {
 	effect("delete trap", key);
 	return false;
 } });

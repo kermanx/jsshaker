@@ -86,6 +86,11 @@ impl<'a> Analyzer<'a> {
     for element in &node.body.body {
       let key = element.property_key().map(|key| self.exec_property_key(key, None));
       data.keys.push(key);
+      if let ClassElement::PropertyDefinition(property) = element
+        && let Some(value) = &property.value
+      {
+        self.link_inferred_name(value, key.unwrap());
+      }
 
       if let ClassElement::MethodDefinition(method) = element
         && method.kind.is_constructor()
@@ -132,6 +137,7 @@ impl<'a> Analyzer<'a> {
           instance_scope
         }));
         let value = self.exec_function(&node.value);
+        self.add_assoc_dep(AstKind2::FormalParameters(&node.value.params), self.dep(key.unwrap()));
         self.replace_variable_scope(Some(class_scope));
         if node.r#static {
           class.statics.init_property(self, kind, key.unwrap(), value, true);

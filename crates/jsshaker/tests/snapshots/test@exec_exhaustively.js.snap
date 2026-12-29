@@ -14,7 +14,7 @@ export function f1() {
 		effect(y);
 	}
 }
-export function f2() {
+export function f2(q) {
 	let a = true;
 	while (sth()) {
 		a = true;

@@ -18,7 +18,7 @@ export function f2(a) {
 		effect4();
 	}
 }
-export function f3() {
+export function f3(a) {
 	{
 		effect2();
 	}
@@ -68,7 +68,7 @@ export function nested_throw_through_finally(x) {
 	}
 }
 // Nothing observable: may still be removed entirely.
-export function throw_caught_without_effects() {}
+export function throw_caught_without_effects(x) {}
 // A throw inside a loop body still propagates out of the loop.
 export function throw_in_try_in_loop(x, y) {
 	for (__unused__ of x) {

@@ -9,10 +9,10 @@ export const fn1 = () => {
 export const fn2 = (a) => {
 	return a;
 };
-export const fn3 = () => {
+export const fn3 = (a) => {
 	return "2a" + b;
 };
-export const fn4 = () => 4;
+export const fn4 = (a) => 4;
 const f5 = () => effect;
 f5();
 t = 1;

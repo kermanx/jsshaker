@@ -28,6 +28,7 @@ impl<'a> Analyzer<'a> {
             });
             object.add_extra_dep(dep);
           } else {
+            self.link_inferred_name(&node.value, key);
             let key = self.factory.computed(key, AstKind2::ObjectPropertyKey(node));
             let value = self.factory.computed(value, AstKind2::ObjectProperty(node));
             object.init_property(self, node.kind, key, value, true);

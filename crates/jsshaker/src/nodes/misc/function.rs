@@ -2,7 +2,7 @@ use oxc::{
   allocator,
   ast::{
     NONE,
-    ast::{Function, FunctionType},
+    ast::{Expression, Function, FunctionType},
   },
 };
 
@@ -17,6 +17,17 @@ use crate::{
 };
 
 impl<'a> Analyzer<'a> {
+  // A property's spelling can be observed through the name inferred for its value.
+  pub fn link_inferred_name(&mut self, expr: &'a Expression<'a>, key: Entity<'a>) {
+    let signature = match expr.without_parentheses() {
+      Expression::FunctionExpression(f) if f.id.is_none() => AstKind2::FormalParameters(&f.params),
+      Expression::ArrowFunctionExpression(f) => AstKind2::FormalParameters(&f.params),
+      Expression::ClassExpression(c) if c.id.is_none() => AstKind2::ClassConstructor(c),
+      _ => return,
+    };
+    self.add_assoc_dep(signature, self.dep(key));
+  }
+
   pub fn exec_function(&mut self, node: &'a Function<'a>) -> Entity<'a> {
     if self.has_no_shake_notation(node.span) {
       return self.factory.computed_unknown(AstKind2::FunctionNoShake(node));

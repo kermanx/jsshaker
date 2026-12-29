@@ -183,7 +183,7 @@ export function with_effect_3() {
 	}
 	f();
 }
-export function conditional_exits() {
+export function conditional_exits(unknown) {
 	function run(skip) {
 		do {
 			if (skip) break;

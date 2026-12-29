@@ -27,7 +27,7 @@ export function property_via_destructuring(aaa, bbb) {
 	console.log(foo);
 	console.log(bar);
 }
-export function with_rest(__unused_7A33, bbb) {
+export function with_rest(aaa, bbb) {
 	const { ...rest } = { bar: bbb };
 	console.log(rest.bar);
 }
