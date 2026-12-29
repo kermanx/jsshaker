@@ -535,3 +535,31 @@ fn escaping_binding_invalidates_earlier_callback_reads() {
     export const adjust = () => value = 2;
     "#);
 }
+
+#[test]
+fn expose_all_exports_before_analyzing_their_bodies() {
+  let result = shake(
+    "export * as helpers from './lib.mjs'",
+    &[("lib.mjs", "export const f=()=>1; export const g=()=>f()")],
+  );
+  assert_snapshot!(result.codegen_return["lib.mjs"].code, @r#"
+    export const f = () => 1;
+    export const g = () => f();
+    "#);
+
+  let result = shake(
+    "export * from './lib.mjs'; await tick()",
+    &[(
+      "lib.mjs",
+      "export function __values(x){return x}
+       export function __asyncValues(x){return typeof __values==='function'?__values(x):x.fallback()}",
+    )],
+  );
+  assert_snapshot!(result.codegen_return["lib.mjs"].code, @r#"export function __values(x) {
+	return x;
+}
+export function __asyncValues(x) {
+	return typeof __values === "function" ? __values(x) : x.fallback();
+}
+"#);
+}

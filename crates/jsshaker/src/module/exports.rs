@@ -258,6 +258,12 @@ impl<'a> Analyzer<'a> {
   }
 
   pub fn include_exports(&mut self, id: ModuleId) {
+    // Exposing a namespace makes all its bindings observable at once. Do not
+    // execute an exported function against a partially exposed namespace.
+    self.with_deferred_export_calls(|analyzer| analyzer.register_exports(id));
+  }
+
+  fn register_exports(&mut self, id: ModuleId) {
     let mut pending = vec![id];
     while let Some(id) = pending.pop() {
       let module = &mut self.modules.modules[id];
