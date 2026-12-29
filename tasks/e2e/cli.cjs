@@ -82,6 +82,7 @@ for (const [name, command, singleOutput] of cases) {
     write("early.js", 'console.log("before"); value; let value; console.log("after");');
     assert.equal(cli("-s", "-m", "early.js", "-o", "early.min.js").status, 0);
     const early = run(process.execPath, ["early.min.js"]);
+    assert.equal(read("early.min.js").includes("let value"), name === "Node");
     assert.deepEqual([early.status, early.stdout, /ReferenceError/.test(early.stderr)], [
       1, "before\n", true,
     ]);
