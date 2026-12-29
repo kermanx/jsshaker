@@ -2,7 +2,10 @@ use oxc::allocator;
 
 use super::ObjectValue;
 use crate::{
-  analyzer::{Analyzer, rw_tracking::ReadWriteTarget},
+  analyzer::{
+    Analyzer,
+    rw_tracking::{ReadWriteTarget, TrackReadCacheable},
+  },
   dep::{Dep, DepVec},
   entity::Entity,
   mangling::MangleAtom,
@@ -64,6 +67,11 @@ impl<'a> ObjectValue<'a> {
     }
 
     if check_rest {
+      // Host globals may be accessors. A read alone does not expose the global object.
+      if self.global_namespace && analyzer.config.unknown_property_read_side_effects {
+        analyzer.include((dep, key));
+        analyzer.global_effect();
+      }
       if let Some(rest) = &self.rest {
         rest.borrow_mut().get_value(analyzer, &mut context);
         exhaustive_deps = None;
@@ -103,7 +111,8 @@ impl<'a> ObjectValue<'a> {
         );
       }
     } else if !self.immutable {
-      analyzer.track_read(self.cf_scope.0, ReadWriteTarget::ObjectAll(self.object_id()), None);
+      let cacheable = self.global_namespace.then_some(TrackReadCacheable::Builtin(&self.included));
+      analyzer.track_read(self.cf_scope.0, ReadWriteTarget::ObjectAll(self.object_id()), cacheable);
     }
 
     let value = analyzer

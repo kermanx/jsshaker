@@ -30,7 +30,7 @@ fn linked_input<'a>(analyzer: &Analyzer<'a>, entity: Entity<'a>) -> Entity<'a> {
   }
 }
 
-type BuiltinReads<'a> = allocator::Vec<'a, (&'static str, &'a Cell<bool>)>;
+type BuiltinReads<'a> = allocator::Vec<'a, (ReadWriteTarget<'a>, &'a Cell<bool>)>;
 
 type FnReads<'a> =
   allocator::HashMap<'a, (VariableScopeId, SymbolId), (Entity<'a>, EntityTrackerDep)>;
@@ -77,9 +77,9 @@ impl<'a> FnCacheTrackingData<'a> {
     };
     match (target, cacheable) {
       (_, Some(TrackReadCacheable::Immutable)) => {}
-      (ReadWriteTarget::BuiltinProperties(name), Some(TrackReadCacheable::Builtin(changed))) => {
+      (target, Some(TrackReadCacheable::Builtin(changed))) => {
         if !builtins.iter().any(|&(_, flag)| std::ptr::eq(flag, changed)) {
-          builtins.push((name, changed));
+          builtins.push((target, changed));
         }
       }
       (
@@ -304,10 +304,10 @@ impl<'a> FnCache<'a> {
 
     // Register reads only after validating the entire entry. A hit is still a
     // read for enclosing summaries and loops, even if its value is unchanged.
-    for &(name, changed) in &cached.builtins {
+    for &(target, changed) in &cached.builtins {
       analyzer.track_read(
         analyzer.factory.root_cf_scope.unwrap(),
-        ReadWriteTarget::BuiltinProperties(name),
+        target,
         Some(TrackReadCacheable::Builtin(changed)),
       );
     }
