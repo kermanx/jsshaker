@@ -65,7 +65,12 @@ impl<'a> Transformer<'a> {
             let need_value = self.is_included(AstKind2::ObjectProperty(node));
             let need_key = need_value || self.is_included(AstKind2::ObjectPropertyKey(node));
 
-            let transformed_value = self.transform_expression(value, need_value);
+            let transformed_value = if *kind == PropertyKind::Init && !method {
+              self
+                .prevent_inferred_function_name(value, self.transform_expression(value, need_value))
+            } else {
+              self.transform_expression(value, need_value)
+            };
 
             if let Some(mut transformed_value) = transformed_value {
               if *kind == PropertyKind::Set {

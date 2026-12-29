@@ -1,0 +1,30 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/inferred_name_wrappers.js
+---
+const viaSequence = (0, function() {});
+const viaConditional = (0, function() {});
+const viaAnd = (0, function() {});
+const viaOr = (0, function() {});
+const viaNullish = (0, function() {});
+const direct = function() {};
+const parenthesized = function() {};
+const arrowSequence = (0, () => 0);
+const arrowOr = (0, () => 0);
+const Cls = (0, class {});
+const classOr = (0, class {});
+const directArrow = () => 0;
+const directClass = class {};
+let assigned;
+assigned = (0, function() {});
+const members = {
+	a: (0, function() {}),
+	b: (0, function() {}),
+	c: (0, function() {})
+};
+class Fields {
+	a = (0, function() {});
+	b = (0, function() {});
+}
+console.log(viaSequence.name, viaConditional.name, viaAnd.name, viaOr.name, viaNullish.name, direct.name, parenthesized.name, arrowSequence.name, arrowOr.name, Cls.name, classOr.name, directArrow.name, directClass.name, assigned.name, members.a.name, members.b.name, members.c.name, new Fields().a.name, new Fields().b.name);

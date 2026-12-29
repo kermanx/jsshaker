@@ -109,6 +109,7 @@ impl<'a> Transformer<'a> {
     need_val: bool,
   ) -> Option<Expression<'a>> {
     let AssignmentExpression { span, operator, left, right } = node;
+    let source_right = right;
 
     let Some(left) = left.as_simple_assignment_target() else {
       let left = self.transform_assignment_target_pattern(left.to_assignment_target_pattern());
@@ -128,10 +129,20 @@ impl<'a> Transformer<'a> {
 
     if maybe_right && let Some(left) = self.transform_simple_assignment_target_write(left, false) {
       let right = self.transform_expression(right, true).unwrap();
+      let right = if *operator == AssignmentOperator::Assign {
+        self.prevent_inferred_function_name(source_right, Some(right)).unwrap()
+      } else {
+        right
+      };
       return Some(self.ast.expression_assignment(*span, *operator, left.into(), right));
     }
 
     let right = maybe_right.then(|| self.transform_expression(right, need_val)).flatten();
+    let right = if *operator == AssignmentOperator::Assign {
+      self.prevent_inferred_function_name(source_right, right)
+    } else {
+      right
+    };
     if *operator == AssignmentOperator::Assign {
       let left = self.transform_simple_assignment_reference_effect(left);
       build_effect!(self.ast, *span, left, right)

@@ -63,7 +63,10 @@ impl<'a> Transformer<'a> {
       None
     } else {
       init.as_ref().and_then(|init| {
-        self.transform_expression(init, self.is_included(AstKind2::VariableDeclarator(node)))
+        self.prevent_inferred_function_name(
+          init,
+          self.transform_expression(init, self.is_included(AstKind2::VariableDeclarator(node))),
+        )
       })
     };
 
