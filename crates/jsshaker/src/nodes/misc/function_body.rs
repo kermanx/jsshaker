@@ -3,13 +3,11 @@ use oxc::{
   semantic::ScopeId,
 };
 
-use crate::{analyzer::Analyzer, ast::AstKind2, transformer::Transformer, utils::StatementVecData};
+use crate::{analyzer::Analyzer, ast::AstKind2, transformer::Transformer};
 
 impl<'a> Analyzer<'a> {
   pub fn exec_function_body(&mut self, node: &'a FunctionBody<'a>) {
-    let data = self.load_data::<StatementVecData>(AstKind2::FunctionBody(node));
-
-    self.exec_statement_vec(data, &node.statements);
+    self.exec_statement_vec(AstKind2::FunctionBody(node), &node.statements);
 
     if !self.cf_scope().must_exited() {
       let factory = self.factory;
@@ -37,11 +35,9 @@ impl<'a> Transformer<'a> {
     scope_id: ScopeId,
     node: &'a FunctionBody<'a>,
   ) -> FunctionBody<'a> {
-    let data = self.get_data::<StatementVecData>(AstKind2::FunctionBody(node));
-
     let FunctionBody { span, directives, statements } = node;
 
-    let mut statements = self.transform_statement_vec(data, statements);
+    let mut statements = self.transform_statement_vec(AstKind2::FunctionBody(node), statements);
 
     self.patch_var_declarations(scope_id, &mut statements);
 

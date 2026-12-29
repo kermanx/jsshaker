@@ -3,10 +3,7 @@ use oxc::{
   span::Span,
 };
 
-use crate::{
-  analyzer::Analyzer, ast::AstKind2, scope::CfScopeKind, transformer::Transformer,
-  utils::StatementVecData,
-};
+use crate::{analyzer::Analyzer, ast::AstKind2, scope::CfScopeKind, transformer::Transformer};
 
 impl<'a> Analyzer<'a> {
   pub fn exec_switch_statement(&mut self, node: &'a SwitchStatement<'a>) {
@@ -87,12 +84,10 @@ impl<'a> Analyzer<'a> {
       if entered != Some(false) {
         self.include(AstKind2::SwitchCase(case));
 
-        let data = self.load_data::<StatementVecData>(AstKind2::SwitchCase(case));
-
         if entered.is_none() {
           self.push_non_det_cf_scope();
         }
-        self.exec_statement_vec(data, &case.consequent);
+        self.exec_statement_vec(AstKind2::SwitchCase(case), &case.consequent);
         if entered.is_none() {
           self.pop_cf_scope();
         }
@@ -117,8 +112,6 @@ impl<'a> Transformer<'a> {
       let need_test = self.is_included(AstKind2::SwitchCaseTest(case));
       let need_consequent = self.is_included(AstKind2::SwitchCase(case));
 
-      let data = self.get_data::<StatementVecData>(AstKind2::SwitchCase(case));
-
       let SwitchCase { test, consequent, .. } = case;
 
       let test = test.as_ref().map(|test| {
@@ -130,7 +123,7 @@ impl<'a> Transformer<'a> {
       });
 
       let consequent = if need_consequent {
-        self.transform_statement_vec(data, consequent)
+        self.transform_statement_vec(AstKind2::SwitchCase(case), consequent)
       } else {
         self.ast.vec()
       };

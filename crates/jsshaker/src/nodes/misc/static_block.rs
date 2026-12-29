@@ -1,12 +1,10 @@
 use oxc::{allocator, ast::ast::StaticBlock};
 
-use crate::{analyzer::Analyzer, ast::AstKind2, transformer::Transformer, utils::StatementVecData};
+use crate::{analyzer::Analyzer, ast::AstKind2, transformer::Transformer};
 
 impl<'a> Analyzer<'a> {
   pub fn exec_static_block(&mut self, node: &'a StaticBlock<'a>) {
-    let data = self.load_data::<StatementVecData>(AstKind2::StaticBlock(node));
-
-    self.exec_statement_vec(data, &node.body);
+    self.exec_statement_vec(AstKind2::StaticBlock(node), &node.body);
   }
 }
 
@@ -15,11 +13,9 @@ impl<'a> Transformer<'a> {
     &self,
     node: &'a StaticBlock<'a>,
   ) -> Option<allocator::Box<'a, StaticBlock<'a>>> {
-    let data = self.get_data::<StatementVecData>(AstKind2::StaticBlock(node));
-
     let StaticBlock { span, body, .. } = node;
 
-    let body = self.transform_statement_vec(data, body);
+    let body = self.transform_statement_vec(AstKind2::StaticBlock(node), body);
 
     (!body.is_empty()).then(|| self.ast.alloc_static_block(*span, body))
   }
