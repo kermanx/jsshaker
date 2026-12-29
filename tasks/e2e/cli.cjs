@@ -62,6 +62,11 @@ for (const [name, command, singleOutput] of cases) {
       [false, false, source],
     );
 
+    write("entry.js", 'import "./missing.js";');
+    const invalid = cli("entry.js", "-o", "incomplete");
+    assert.deepEqual([invalid.status, fs.existsSync(join(cwd, "incomplete"))], [1, false]);
+    assert.match(invalid.stderr, /Cannot resolve module/);
+
     write("entry.js", source);
     assert.equal(cli("-s", "entry.js").status, 0);
     assert.equal(run(process.execPath, [singleOutput]).stdout, "kept\n");

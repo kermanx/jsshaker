@@ -25,8 +25,6 @@ use oxc::{
   allocator::Allocator,
   codegen::{Codegen, CodegenOptions, CodegenReturn},
   minifier::{Minifier, MinifierOptions},
-  parser::Parser,
-  span::SourceType,
 };
 use rustc_hash::FxHashMap;
 use transformer::Transformer;
@@ -44,7 +42,9 @@ pub struct JsShakerOptions<F: Vfs> {
   pub source_map: bool,
 }
 
+#[derive(Default)]
 pub struct JsShakerReturn {
+  /// Empty on failure. In that case diagnostics contains the cause.
   pub codegen_return: FxHashMap<String, CodegenReturn>,
   pub diagnostics: BTreeSet<String>,
   pub fn_stats: Option<FnStats>,
@@ -54,11 +54,24 @@ pub struct JsShakerReturn {
 pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) -> JsShakerReturn {
   let JsShakerOptions { vfs, config, minify_options, codegen_options, source_map } = options;
 
-  if config.enabled {
-    let allocator = Allocator::default();
-    let config = allocator.alloc(config);
-    config.normalize();
+  let entry = normalize_path::normalize_str(&entry);
+  let allocator = Allocator::default();
+  let config = allocator.alloc(config);
+  config.normalize();
+  let generate = |path: &str, mut program| {
+    let minified =
+      minify_options.clone().map(|options| Minifier::new(options).dce(&allocator, &mut program));
+    let mut options = codegen_options.clone();
+    if source_map {
+      options.source_map_path = Some(path.into());
+    }
+    Codegen::new()
+      .with_options(options)
+      .with_scoping(minified.and_then(|r| r.scoping))
+      .build(&program)
+  };
 
+  if config.enabled {
     // Step 1: Analyze
     let Analyzer {
       modules,
@@ -72,9 +85,13 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
       ..
     } = {
       let mut analyzer = Analyzer::new_in(Box::new(vfs), config, &allocator);
-      let module_id = analyzer.parse_module(normalize_path::normalize_str(&entry));
-      analyzer.exec_module(module_id);
-      analyzer.post_analysis();
+      if let Some(module_id) = analyzer.parse_module(entry) {
+        analyzer.exec_module(module_id);
+        analyzer.post_analysis();
+      }
+      if analyzer.analysis_aborted() {
+        return JsShakerReturn { diagnostics: analyzer.diagnostics, ..Default::default() };
+      }
       analyzer
     };
     let mangler = Rc::new(RefCell::new(&mut mangler));
@@ -96,26 +113,13 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
         semantic,
         mangling_stats.clone(),
       );
-      let mut program = if config.mangling == Some(true) {
+      let program = if config.mangling == Some(true) {
         ManglerTransformer::transform(transformer, program)
       } else {
         transformer.transform_program(program)
       };
 
-      // Step 3: Minify
-      let minifier_return = minify_options.clone().map(|options| {
-        let minifier = Minifier::new(options);
-        minifier.dce(&allocator, &mut program)
-      });
-
-      // Step 4: Generate output
-      let codegen = Codegen::new()
-        .with_options(CodegenOptions {
-          source_map_path: source_map.then(|| std::path::PathBuf::from(path.as_str())),
-          ..codegen_options.clone()
-        })
-        .with_scoping(minifier_return.and_then(|r| r.scoping));
-      codegen_return.insert(path.to_string(), codegen.build(&program));
+      codegen_return.insert(path.to_string(), generate(&path, program));
     }
     JsShakerReturn {
       codegen_return,
@@ -124,28 +128,18 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
       mangling_stats: mangling_stats.as_ref().map(|s| s.borrow().clone()),
     }
   } else {
-    let allocator = Allocator::default();
-    let config = allocator.alloc(config);
-    config.normalize();
-
-    let source_text = vfs.read_file(&entry);
-    let parser =
-      Parser::new(&allocator, &source_text, SourceType::mjs().with_jsx(config.jsx.is_enabled()));
-    let parsed = parser.parse();
-    let mut program = parsed.program;
-    let minifier_return = minify_options.map(|options| {
-      let minifier = Minifier::new(options);
-      minifier.dce(&allocator, &mut program)
-    });
-    let codegen = Codegen::new()
-      .with_options(codegen_options.clone())
-      .with_scoping(minifier_return.and_then(|r| r.scoping));
-    let mut codegen_return = FxHashMap::default();
-    codegen_return.insert(entry, codegen.build(&program));
-    let mut diagnostics = BTreeSet::<String>::default();
-    for error in parsed.errors {
-      diagnostics.insert(error.to_string());
+    let failed =
+      |error| JsShakerReturn { diagnostics: BTreeSet::from([error]), ..Default::default() };
+    let program = match module::parse_source(&allocator, &vfs, &entry, config, true) {
+      Ok(parsed) => parsed.program,
+      Err(error) => return failed(error),
+    };
+    if let Err(error) = module::checked_semantic(&entry, &program) {
+      return failed(error);
     }
-    JsShakerReturn { codegen_return, diagnostics, fn_stats: None, mangling_stats: None }
+    let mut codegen_return = FxHashMap::default();
+    let output = generate(&entry, program);
+    codegen_return.insert(entry, output);
+    JsShakerReturn { codegen_return, ..Default::default() }
   }
 }

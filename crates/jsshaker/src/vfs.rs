@@ -1,58 +1,66 @@
-use std::collections::HashMap;
+use std::{
+  collections::HashMap,
+  fs,
+  io::{self, ErrorKind},
+  path::{Component, Path, PathBuf},
+};
 
 pub trait Vfs {
-  fn resolve_module(&self, importer: &str, specifier: &str) -> Option<String>;
-  fn read_file(&self, path: &str) -> String;
+  /// Returns a module path, `Ok(None)` for an external module, or an error if resolution failed.
+  fn resolve_module(&self, importer: &str, specifier: &str) -> io::Result<Option<String>>;
+
+  /// Reads a module from a path returned by this filesystem or provided as the entry point.
+  fn read_file(&self, path: &str) -> io::Result<String>;
 }
 
 pub struct StdFs;
 
 impl Vfs for StdFs {
-  fn resolve_module(&self, importer: &str, specifier: &str) -> Option<String> {
-    let is_abs = specifier.starts_with("/");
-    if !is_abs && !specifier.starts_with(".") {
-      return None;
-    }
-
-    let mut path = if is_abs {
-      std::env::current_dir().unwrap().join(specifier.strip_prefix("/").unwrap())
+  fn resolve_module(&self, importer: &str, specifier: &str) -> io::Result<Option<String>> {
+    let path = if is_relative_specifier(specifier) {
+      relative_path(importer, specifier)
+    } else if let Some(root_relative) = specifier.strip_prefix('/').filter(|p| !p.starts_with('/'))
+    {
+      // A single leading slash refers to the working directory.
+      let root_relative = Path::new(root_relative);
+      if root_relative.has_root()
+        || matches!(root_relative.components().next(), Some(Component::Prefix(_)))
+      {
+        return Err(io::Error::new(ErrorKind::InvalidInput, "Invalid root-relative module path"));
+      }
+      if Path::new(importer).is_absolute() {
+        std::env::current_dir()?.join(root_relative)
+      } else {
+        root_relative.to_owned()
+      }
     } else {
-      let mut path = std::path::PathBuf::from(importer);
-      path.pop();
-      path.push(specifier);
-      path
+      return Ok(None);
     };
-    path = normalize_path::normalize(&path);
-    let result = path
-      .exists()
-      .then(|| path.to_string_lossy().into_owned())
-      .or_else(|| {
-        path.set_extension("js");
-        path.exists().then(|| path.to_string_lossy().into_owned())
-      })
-      .or_else(|| {
-        path.set_extension("mjs");
-        path.exists().then(|| path.to_string_lossy().into_owned())
-      })
-      .or_else(|| {
-        path.set_extension("cjs");
-        path.exists().then(|| path.to_string_lossy().into_owned())
-      });
 
-    if result.is_none() {
-      eprintln!(
-        "[Warning] Cannot resolve module: {} from {} ({})",
-        specifier,
-        importer,
-        path.to_string_lossy()
-      );
-    }
-
-    result
+    resolve_file(importer, specifier, &path, |path| match fs::metadata(path) {
+      Ok(metadata) => Ok(metadata.is_file()),
+      Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+      Err(error) => Err(error),
+    })
+    .map(Some)
   }
 
-  fn read_file(&self, path: &str) -> String {
-    std::fs::read_to_string(path).unwrap()
+  fn read_file(&self, path: &str) -> io::Result<String> {
+    validate_path(path)?;
+    let metadata = fs::metadata(path)?;
+    if metadata.is_dir() {
+      return Err(io::Error::new(
+        ErrorKind::IsADirectory,
+        format!("Module path {path:?} is a directory"),
+      ));
+    }
+    if !metadata.is_file() {
+      return Err(io::Error::new(
+        ErrorKind::InvalidInput,
+        format!("Module path {path:?} is not a regular file"),
+      ));
+    }
+    fs::read_to_string(path)
   }
 }
 
@@ -66,15 +74,15 @@ impl SingleFileFs {
 }
 
 impl Vfs for SingleFileFs {
-  fn resolve_module(&self, _importer: &str, _specifier: &str) -> Option<String> {
-    None
+  fn resolve_module(&self, _importer: &str, _specifier: &str) -> io::Result<Option<String>> {
+    Ok(None)
   }
 
-  fn read_file(&self, path: &str) -> String {
+  fn read_file(&self, path: &str) -> io::Result<String> {
     if path == Self::ENTRY_PATH {
-      self.0.clone()
+      Ok(self.0.clone())
     } else {
-      unreachable!("Unexpected path: {}", path);
+      Err(io::Error::new(ErrorKind::NotFound, format!("Module path {path:?} was not found")))
     }
   }
 }
@@ -82,134 +90,162 @@ impl Vfs for SingleFileFs {
 pub struct MultiModuleFs(pub HashMap<String, String>);
 
 impl MultiModuleFs {
-  fn exists(&self, path: &std::path::Path) -> bool {
-    self.0.contains_key(path.to_str().unwrap())
+  pub fn new(sources: HashMap<String, String>) -> io::Result<Self> {
+    let mut files = HashMap::with_capacity(sources.len());
+    for (path, source) in sources {
+      validate_path(&path)?;
+      let path = normalize_path::normalize_str(&path);
+      if files.insert(path.clone(), source).is_some() {
+        return Err(io::Error::new(
+          ErrorKind::InvalidInput,
+          format!("Duplicate module path {path:?}"),
+        ));
+      }
+    }
+    Ok(Self(files))
+  }
+
+  fn source(&self, path: &str) -> Option<&String> {
+    let source = self.0.get(path);
+    #[cfg(windows)]
+    let source = source.or_else(|| self.0.get(&path.replace('\\', "/")));
+    source
   }
 }
 
 impl Vfs for MultiModuleFs {
-  fn resolve_module(&self, importer: &str, specifier: &str) -> Option<String> {
-    if !specifier.starts_with(".") {
-      return None;
+  fn resolve_module(&self, importer: &str, specifier: &str) -> io::Result<Option<String>> {
+    if !is_relative_specifier(specifier) {
+      return Ok(None);
     }
 
-    let mut path = std::path::PathBuf::from(importer);
-    path.pop();
-    path.push(specifier);
-    path = normalize_path::normalize(&path);
-    Some(
-      self
-        .exists(&path)
-        .then(|| path.to_string_lossy().into_owned())
-        .or_else(|| {
-          path.set_extension("js");
-          self.exists(&path).then(|| path.to_string_lossy().into_owned())
-        })
-        .or_else(|| {
-          path.set_extension("mjs");
-          self.exists(&path).then(|| path.to_string_lossy().into_owned())
-        })
-        .or_else(|| {
-          path.set_extension("cjs");
-          self.exists(&path).then(|| path.to_string_lossy().into_owned())
-        })
-        .unwrap_or_else(|| {
-          panic!(
-            "Cannot resolve module: {} from {}. (concated path: {})",
-            specifier,
-            importer,
-            path.to_string_lossy()
-          );
-        }),
-    )
+    resolve_file(importer, specifier, &relative_path(importer, specifier), |path| {
+      Ok(self.source(path_as_str(path)?).is_some())
+    })
+    .map(Some)
   }
 
-  fn read_file(&self, path: &str) -> String {
-    self.0.get(path).cloned().unwrap()
+  fn read_file(&self, path: &str) -> io::Result<String> {
+    validate_path(path)?;
+    self.source(path).cloned().ok_or_else(|| {
+      io::Error::new(ErrorKind::NotFound, format!("Module path {path:?} was not found"))
+    })
   }
+}
+
+fn is_relative_specifier(specifier: &str) -> bool {
+  matches!(specifier.split(std::path::is_separator).next(), Some("." | ".."))
+}
+
+fn relative_path(importer: &str, specifier: &str) -> PathBuf {
+  let mut path = PathBuf::from(importer);
+  path.pop();
+  path.join(specifier)
+}
+
+fn resolve_file(
+  importer: &str,
+  specifier: &str,
+  path: &Path,
+  is_file: impl Fn(&Path) -> io::Result<bool>,
+) -> io::Result<String> {
+  validate_path(specifier)?;
+  // A colon in a relative Windows path can be interpreted as a drive prefix or a stream.
+  if cfg!(windows) && specifier.contains(':') {
+    return Err(io::Error::new(
+      ErrorKind::InvalidInput,
+      format!("Invalid module path {specifier:?}"),
+    ));
+  }
+  if matches!(specifier.rsplit(std::path::is_separator).next(), Some("" | "." | "..")) {
+    return Err(io::Error::new(
+      ErrorKind::IsADirectory,
+      format!("Module path {specifier:?} names a directory"),
+    ));
+  }
+
+  let path = normalize_path::normalize(path);
+  if is_file(&path)? {
+    return Ok(path_as_str(&path)?.to_owned());
+  }
+  if path.extension().is_none() {
+    for extension in ["js", "mjs", "cjs"] {
+      let candidate = path.with_extension(extension);
+      if is_file(&candidate)? {
+        return Ok(path_as_str(&candidate)?.to_owned());
+      }
+    }
+  }
+  Err(io::Error::new(
+    ErrorKind::NotFound,
+    format!("Cannot resolve module {specifier:?} from {importer:?}"),
+  ))
+}
+
+fn validate_path(path: &str) -> io::Result<()> {
+  if path.is_empty() || path.contains('\0') {
+    return Err(io::Error::new(ErrorKind::InvalidInput, format!("Invalid module path {path:?}")));
+  }
+  Ok(())
+}
+
+fn path_as_str(path: &Path) -> io::Result<&str> {
+  path.to_str().ok_or_else(|| {
+    io::Error::new(ErrorKind::InvalidData, format!("Module path {path:?} is not UTF-8"))
+  })
 }
 
 // Credit: https://github.com/rust-lang/rfcs/issues/2208#issuecomment-342679694
 pub mod normalize_path {
-  use std::path::Component;
-  use std::path::Path;
-  use std::path::PathBuf;
+  use std::path::{Component, Path, PathBuf};
 
   pub fn normalize_str(p: &str) -> String {
-    normalize(&PathBuf::from(p)).to_string_lossy().into_owned()
+    normalize(Path::new(p)).to_string_lossy().into_owned()
   }
 
   pub fn normalize(p: &Path) -> PathBuf {
-    let mut stack: Vec<Component> = vec![];
-
-    // We assume .components() removes redundant consecutive path separators.
-    // Note that .components() also does some normalization of '.' on its own anyways.
-    // This '.' normalization happens to be compatible with the approach below.
+    let mut stack = Vec::new();
     for component in p.components() {
       match component {
-        // Drop CurDir components, do not even push onto the stack.
         Component::CurDir => {}
-
-        // For ParentDir components, we need to use the contents of the stack.
-        Component::ParentDir => {
-          // Look at the top element of stack, if any.
-          let top = stack.last().cloned();
-
-          match top {
-            // A component is on the stack, need more pattern matching.
-            Some(c) => {
-              match c {
-                // Push the ParentDir on the stack.
-                Component::Prefix(_) => {
-                  stack.push(component);
-                }
-
-                // The parent of a RootDir is itself, so drop the ParentDir (no-op).
-                Component::RootDir => {}
-
-                // A CurDir should never be found on the stack, since they are dropped when seen.
-                Component::CurDir => {
-                  unreachable!();
-                }
-
-                // If a ParentDir is found, it must be due to it piling up at the start of a path.
-                // Push the new ParentDir onto the stack.
-                Component::ParentDir => {
-                  stack.push(component);
-                }
-
-                // If a Normal is found, pop it off.
-                Component::Normal(_) => {
-                  let _ = stack.pop();
-                }
-              }
-            }
-
-            // Stack is empty, so path is empty, just push.
-            None => {
-              stack.push(component);
-            }
+        Component::ParentDir => match stack.last() {
+          Some(Component::Normal(_)) => {
+            stack.pop();
           }
-        }
-
-        // All others, simply push onto the stack.
-        _ => {
-          stack.push(component);
-        }
+          Some(Component::RootDir) => {}
+          _ => stack.push(component),
+        },
+        _ => stack.push(component),
       }
     }
 
-    // If an empty PathBuf would be return, instead return CurDir ('.').
-    if stack.is_empty() {
-      return PathBuf::from(&Component::CurDir);
+    if stack.is_empty() { PathBuf::from(".") } else { stack.iter().collect() }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use insta::assert_snapshot;
+
+  #[test]
+  fn resolve_virtual_modules() -> io::Result<()> {
+    let fs = MultiModuleFs::new(
+      ["exact", "exact.js", "dep.js", "dep.mjs", "common.cjs"]
+        .map(|file| (format!("./src/{file}"), file.to_string()))
+        .into(),
+    )?;
+    let mut results = vec![];
+    for name in
+      ["../exact", "../sub/../dep", "../dep.mjs", "../common", "../dep.jsx", "../dep.js/", "pkg"]
+    {
+      results.push(match fs.resolve_module("src/app/main.js", name) {
+        Ok(Some(path)) => fs.read_file(&path)?,
+        Ok(None) => "external".to_owned(),
+        Err(error) => format!("{:?}", error.kind()),
+      });
     }
-
-    let mut norm_path = PathBuf::new();
-
-    for item in &stack {
-      norm_path.push(item);
-    }
-
-    norm_path
+    assert_snapshot!(results.join(", "), @"exact, dep.js, dep.mjs, common.cjs, NotFound, IsADirectory, external");
+    Ok(())
   }
 }

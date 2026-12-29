@@ -16,6 +16,9 @@ impl TreeShakeJsxPreset {
 pub struct TreeShakeConfig {
   pub enabled: bool,
   pub jsx: TreeShakeJsxPreset,
+  /// Parse the entry using the Script grammar. Dependencies are always modules.
+  #[serde(default)]
+  pub script: bool,
 
   pub max_recursion_depth: usize,
   pub remember_exhausted_variables: bool,
@@ -53,6 +56,7 @@ impl TreeShakeConfig {
     Self {
       enabled: true,
       jsx: TreeShakeJsxPreset::None,
+      script: false,
 
       max_recursion_depth: 2,
       remember_exhausted_variables: true,

@@ -57,6 +57,7 @@ pub struct Analyzer<'a> {
   pub mangler: Mangler<'a>,
   pub pending_deps: FxHashSet<ExhaustiveCallback<'a>>,
   pub diagnostics: BTreeSet<String>,
+  aborted: bool,
   pub fn_stats: Option<RefCell<FnStats>>,
   pub symbol_registry: SymbolRegistry<'a>,
 }
@@ -91,6 +92,7 @@ impl<'a> Analyzer<'a> {
       mangler,
       pending_deps: Default::default(),
       diagnostics: Default::default(),
+      aborted: false,
       fn_stats: config.enable_fn_stats.then(|| RefCell::new(FnStats::new())),
     }
   }
@@ -99,6 +101,15 @@ impl<'a> Analyzer<'a> {
     if self.exit_by_throw(false) == 0 {
       self.add_diagnostic(message);
     }
+  }
+
+  pub(crate) fn abort_analysis(&mut self, message: impl Into<String>) {
+    self.aborted = true;
+    self.diagnostics.insert(message.into());
+  }
+
+  pub(crate) fn analysis_aborted(&self) -> bool {
+    self.aborted
   }
 
   pub fn add_diagnostic(&mut self, message: impl Into<String>) {
