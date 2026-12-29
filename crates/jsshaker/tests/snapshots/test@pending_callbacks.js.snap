@@ -1,0 +1,28 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/pending_callbacks.js
+---
+function each(fn) {
+	fn();
+}
+function count() {
+	let n = 0;
+	each(() => n++);
+	return n;
+}
+expose({
+	each,
+	count
+});
+function Run(fn) {
+	fn();
+}
+function check() {
+	let ready = false;
+	new Run(() => {
+		ready = true;
+	});
+	if (ready) done();
+}
+expose(check, Run);

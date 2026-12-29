@@ -22,7 +22,7 @@ pub struct ExhaustiveData<'a> {
   pub register_deps: Option<allocator::HashSet<'a, ReadWriteTarget<'a>>>,
 }
 
-pub(super) type Runner<'a> = Rc<dyn Fn(&mut Analyzer<'a>) -> Entity<'a> + 'a>;
+type Runner<'a> = Rc<dyn Fn(&mut Analyzer<'a>) -> Entity<'a> + 'a>;
 
 #[derive(Clone)]
 pub struct ExhaustiveCallback<'a> {
@@ -64,8 +64,8 @@ impl<'a> Analyzer<'a> {
     }
     self.deferred_calls = Some(vec![]);
     register(self);
-    for runner in self.deferred_calls.take().unwrap() {
-      self.exec_exhaustively("included", true, true, runner);
+    for function in self.deferred_calls.take().unwrap() {
+      function.flush_body(self);
     }
   }
 
@@ -80,12 +80,7 @@ impl<'a> Analyzer<'a> {
       analyzer.include(ret_val);
       ret_val
     });
-    if let Some(batch) = &mut self.deferred_calls {
-      batch.push(runner);
-      self.factory.unknown
-    } else {
-      self.exec_exhaustively(kind, true, true, runner)
-    }
+    self.exec_exhaustively(kind, true, true, runner)
   }
 
   pub fn exec_async_or_generator_fn(
