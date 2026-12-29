@@ -1,0 +1,23 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/reserved_property_names.js
+---
+function read() {
+	const first = {
+		["a"]: left,
+		b: right
+	};
+	const last = {
+		b: left,
+		a: right
+	};
+	log("a", first["a"], first.b, last.b, last["a"]);
+}
+read();
+const pair = {
+	a: 1,
+	b: 2
+};
+delete pair.c;
+log(Object.entries(pair));
