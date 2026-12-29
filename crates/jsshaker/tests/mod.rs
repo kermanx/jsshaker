@@ -9,6 +9,7 @@ use oxc::{
 
 fn do_tree_shake(input: String) -> String {
   let do_minify = input.contains("@minify");
+  let folding = !input.contains("@no-constant-folding");
   let branch_folding = !input.contains("@no-branch-folding");
   let smallest = input.contains("@smallest");
   let advanced = !input.contains("@no-advanced");
@@ -27,6 +28,7 @@ fn do_tree_shake(input: String) -> String {
           config.mangling = Some(true);
         }
         config.unknown_global_side_effects = true;
+        config.folding = folding;
         config.branch_folding = branch_folding;
         config.advanced = advanced;
         config
