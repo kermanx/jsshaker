@@ -26,6 +26,9 @@ impl<'a> Analyzer<'a> {
       self.push_non_det_cf_scope();
     }
 
+    // A simple catch parameter may share a SymbolId with a hoisted
+    // var of the same name. The parameter is local to this handler.
+    self.push_variable_scope();
     if let Some(param) = &node.param {
       self.declare_binding_pattern(&param.pattern, None, DeclarationKind::Caught);
       self.init_binding_pattern(&param.pattern, DeclarationKind::Caught, Some(value));
@@ -33,6 +36,7 @@ impl<'a> Analyzer<'a> {
 
     self.exec_block_statement(&node.body);
 
+    self.pop_variable_scope();
     self.pop_cf_scope();
   }
 }
