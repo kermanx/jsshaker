@@ -295,7 +295,15 @@ impl<'a> FnCache<'a> {
     let ret = analyzer.factory.computed(cached.ret, call_dep);
     let has_global_effects = cached.has_global_effects;
     drop(table);
-    track_deps.assoc(analyzer, call_dep, this, &args);
+    // A summarized call can become necessary after the summary is built.
+    // Keep the hit's control dependencies for that deferred inclusion too.
+    let assoc_dep = if has_global_effects {
+      call_dep
+    } else {
+      let (exec_deps, _) = analyzer.get_exec_dep(0);
+      analyzer.dep((call_dep, exec_deps))
+    };
+    track_deps.assoc(analyzer, assoc_dep, this, &args);
     if has_global_effects {
       analyzer.global_effect();
     }

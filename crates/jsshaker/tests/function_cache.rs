@@ -110,3 +110,35 @@ fn writes_can_recreate_deleted_properties() {
     assert!(code.contains("delete "), "{source} -> {code}");
   }
 }
+
+#[test]
+fn hits_preserve_control_dependencies_for_deferred_effects() {
+  for (scope, completion, observe) in [
+    ("function run()", "return 42", "const result = run(); console.log(result, value);"),
+    ("for (const item of [1])", "break", "console.log(value);"),
+    ("for (const item of [1])", "continue", "console.log(value);"),
+  ] {
+    let source = format!(
+      "
+      let value = 0;
+      function read() {{ return value; }}
+      function step() {{ value += 1; }}
+      console.log(read);
+      value = 0;
+      step();
+      {scope} {{
+        try {{
+          {completion};
+        }} finally {{
+          if (process.argv.length) step();
+        }}
+      }}
+      {observe}
+    "
+    );
+    let (code, hits) = shake(&source, true, true);
+    assert!(hits > 0, "{completion}");
+    assert!(code.contains("if (process.argv.length) step();"), "{code}");
+    assert_eq!(code, shake(&source, true, false).0, "{completion}");
+  }
+}
