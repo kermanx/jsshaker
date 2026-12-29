@@ -25,13 +25,13 @@ use oxc::{
   allocator::Allocator,
   ast::{
     AstKind,
-    ast::{BindingPattern, Expression},
+    ast::{BindingPattern, Expression, Program},
   },
   codegen::{Codegen, CodegenOptions, CodegenReturn},
-  minifier::{CompressOptions, Compressor, MinifierOptions, MinifierReturn},
-  semantic::SemanticBuilder,
+  mangler::Mangler,
+  minifier::{Minifier, MinifierOptions},
+  semantic::{Scoping, SemanticBuilder},
 };
-use oxc_mangler::Mangler;
 use rustc_hash::FxHashMap;
 use transformer::Transformer;
 use utils::ast;
@@ -65,17 +65,13 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
   let config = allocator.alloc(config);
   config.normalize();
   let generate = |path: &str, mut program| {
-    let minified = minify_options
-      .clone()
-      .map(|options| minify_dce_with_inferred_name_pins(&allocator, &mut program, options));
+    let scoping =
+      minify_options.clone().and_then(|options| minify(&allocator, &mut program, options));
     let mut options = codegen_options.clone();
     if source_map {
       options.source_map_path = Some(path.into());
     }
-    Codegen::new()
-      .with_options(options)
-      .with_scoping(minified.and_then(|r| r.scoping))
-      .build(&program)
+    Codegen::new().with_options(options).with_scoping(scoping).build(&program)
   };
 
   if config.enabled {
@@ -161,122 +157,47 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
   }
 }
 
-/// Run Oxc's DCE minifier pipeline while keeping parameter bindings whose
-/// anonymous defaults acquire their `.name` from the binding identifier.
-fn minify_dce_with_inferred_name_pins<'a>(
+fn minify<'a>(
   allocator: &'a Allocator,
-  program: &mut oxc::ast::ast::Program<'a>,
-  options: MinifierOptions,
-) -> MinifierReturn {
-  let (stats, iterations) = options
-    .compress
-    .map(|options| {
-      let semantic = SemanticBuilder::new().build(program).semantic;
-      let stats = semantic.stats();
-      let scoping = semantic.into_scoping();
-      let compressor = Compressor::new(allocator);
-      let options = CompressOptions {
-        target: options.target,
-        treeshake: options.treeshake,
-        ..CompressOptions::dce()
-      };
-      let iterations = compressor.dead_code_elimination_with_scoping(program, scoping, options);
-      (stats, iterations)
-    })
-    .unwrap_or_default();
+  program: &mut Program<'a>,
+  mut options: MinifierOptions,
+) -> Option<Scoping> {
+  let mangle =
+    options.mangle.take_if(|m| !m.top_level && (m.keep_names.function || m.keep_names.class));
+  let result = Minifier::new(options).dce(allocator, program);
+  let Some(mangle) = mangle else { return result.scoping };
 
-  let (scoping, class_private_mappings) = options
-    .mangle
-    .map(|options| {
-      let mut semantic = SemanticBuilder::new()
-        .with_stats(stats)
-        .with_scope_tree_child_ids(true)
-        .build(program)
-        .semantic;
-      preserve_inferred_parameter_name_bindings(&mut semantic, options.keep_names);
-      let result =
-        Mangler::default().with_options(options).build_with_semantic(&mut semantic, program);
-      (semantic.into_scoping(), result)
-    })
-    .map_or((None, None), |(scoping, mappings)| (Some(scoping), Some(mappings)));
-  MinifierReturn { scoping, class_private_mappings, iterations }
-}
-
-fn preserve_inferred_parameter_name_bindings(
-  semantic: &mut oxc::semantic::Semantic<'_>,
-  keep_names: oxc_mangler::MangleOptionsKeepNames,
-) {
-  let mut symbols = rustc_hash::FxHashSet::default();
-  for node in semantic.nodes().iter() {
-    let AstKind::FormalParameter(parameter) = node.kind() else { continue };
-    if let Some(initializer) = parameter.initializer.as_deref()
-      && inferred_name_is_kept(initializer, keep_names)
-      && let BindingPattern::BindingIdentifier(identifier) = &parameter.pattern
-    {
-      symbols.insert(identifier.symbol_id());
-    }
-    collect_inferred_binding_defaults(&parameter.pattern, keep_names, &mut symbols);
-  }
-
-  let scoping = semantic.scoping_mut();
-  let root_scope = scoping.root_scope_id();
-  for symbol in symbols {
-    let name = scoping.symbol_name(symbol).to_string();
-    let scope = scoping.symbol_scope_id(symbol);
-    if scope == root_scope {
-      continue;
-    }
-    scoping.remove_binding(scope, &name);
-    if scoping.get_binding(root_scope, &name).is_none() {
-      scoping.add_binding(root_scope, &name, symbol);
-    }
-    scoping.set_symbol_scope_id(symbol, root_scope);
-  }
-}
-
-fn collect_inferred_binding_defaults(
-  pattern: &BindingPattern<'_>,
-  keep_names: oxc_mangler::MangleOptionsKeepNames,
-  symbols: &mut rustc_hash::FxHashSet<oxc::semantic::SymbolId>,
-) {
-  match pattern {
-    BindingPattern::BindingIdentifier(_) => {}
-    BindingPattern::ObjectPattern(pattern) => {
-      for property in &pattern.properties {
-        collect_inferred_binding_defaults(&property.value, keep_names, symbols);
-      }
-      if let Some(rest) = &pattern.rest {
-        collect_inferred_binding_defaults(&rest.argument, keep_names, symbols);
-      }
-    }
-    BindingPattern::ArrayPattern(pattern) => {
-      for element in &pattern.elements {
-        if let Some(element) = element {
-          collect_inferred_binding_defaults(element, keep_names, symbols);
+  // Oxc 0.107's keep_names misses parameter defaults. In the mangler's
+  // private scope table, reserve their names like top-level bindings so
+  // neither the parameter nor a colliding local can change the inferred name.
+  let mut semantic = SemanticBuilder::new().with_scope_tree_child_ids(true).build(program).semantic;
+  let (scoping, nodes) = semantic.scoping_mut_and_nodes();
+  let root = scoping.root_scope_id();
+  for node in nodes.iter() {
+    let (pattern, init) = match node.kind() {
+      AstKind::FormalParameter(p) => (&p.pattern, p.initializer.as_deref()),
+      AstKind::AssignmentPattern(p) => (&p.left, Some(&p.right)),
+      _ => continue,
+    };
+    let (BindingPattern::BindingIdentifier(id), Some(init)) = (pattern, init) else { continue };
+    let keep = match init.without_parentheses() {
+      Expression::ClassExpression(c) => mangle.keep_names.class && c.id.is_none(),
+      Expression::FunctionExpression(f) => mangle.keep_names.function && f.id.is_none(),
+      Expression::ArrowFunctionExpression(_) => mangle.keep_names.function,
+      _ => false,
+    };
+    if keep {
+      let symbol = id.symbol_id();
+      let scope = scoping.symbol_scope_id(symbol);
+      if scope != root {
+        scoping.remove_binding(scope, id.name.as_str());
+        if scoping.get_binding(root, id.name.as_str()).is_none() {
+          scoping.add_binding(root, id.name.as_str(), symbol);
         }
-      }
-      if let Some(rest) = &pattern.rest {
-        collect_inferred_binding_defaults(&rest.argument, keep_names, symbols);
+        scoping.set_symbol_scope_id(symbol, root);
       }
     }
-    BindingPattern::AssignmentPattern(pattern) => {
-      if inferred_name_is_kept(&pattern.right, keep_names)
-        && let BindingPattern::BindingIdentifier(identifier) = &pattern.left
-      {
-        symbols.insert(identifier.symbol_id());
-      }
-      collect_inferred_binding_defaults(&pattern.left, keep_names, symbols);
-    }
   }
-}
-
-fn inferred_name_is_kept(
-  expression: &Expression<'_>,
-  keep_names: oxc_mangler::MangleOptionsKeepNames,
-) -> bool {
-  if !expression.is_anonymous_function_definition() {
-    return false;
-  }
-  let is_class = matches!(expression.without_parentheses(), Expression::ClassExpression(_));
-  (keep_names.class && is_class) || (keep_names.function && !is_class)
+  Mangler::default().with_options(mangle).build_with_semantic(&mut semantic, program);
+  Some(semantic.into_scoping())
 }

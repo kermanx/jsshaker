@@ -718,7 +718,6 @@ dependencies = [
  "oxc_ast_visit",
  "oxc_ecmascript",
  "oxc_index",
- "oxc_mangler",
  "oxc_syntax",
  "regex",
  "rustc-hash",
