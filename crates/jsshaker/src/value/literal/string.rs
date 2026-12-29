@@ -128,7 +128,7 @@ impl<'a> ValueTrait<'a> for Atom<'a> {
     if analyzer.config.preserve_exceptions {
       escaped::call(self, analyzer, dep, this, args)
     } else {
-      analyzer.factory.never
+      analyzer.factory.computed_never(dep)
     }
   }
 
@@ -142,7 +142,7 @@ impl<'a> ValueTrait<'a> for Atom<'a> {
     if analyzer.config.preserve_exceptions {
       escaped::construct(self, analyzer, dep, args)
     } else {
-      analyzer.factory.never
+      analyzer.factory.computed_never(dep)
     }
   }
 

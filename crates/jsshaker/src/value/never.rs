@@ -17,10 +17,10 @@ impl<'a> ValueTrait<'a> for NeverValue {
   fn get_property(
     &'a self,
     analyzer: &mut Analyzer<'a>,
-    _dep: Dep<'a>,
-    _key: Entity<'a>,
+    dep: Dep<'a>,
+    key: Entity<'a>,
   ) -> Entity<'a> {
-    analyzer.factory.never
+    analyzer.factory.computed_never((dep, key))
   }
   fn set_property(
     &'a self,
@@ -46,19 +46,19 @@ impl<'a> ValueTrait<'a> for NeverValue {
   fn call(
     &'a self,
     analyzer: &mut Analyzer<'a>,
-    _dep: Dep<'a>,
+    dep: Dep<'a>,
     _this: Entity<'a>,
     _args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
-    analyzer.factory.never
+    analyzer.factory.computed_never(dep)
   }
   fn construct(
     &'a self,
     analyzer: &mut Analyzer<'a>,
-    _dep: Dep<'a>,
+    dep: Dep<'a>,
     _args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
-    analyzer.factory.never
+    analyzer.factory.computed_never(dep)
   }
   fn jsx(&'a self, analyzer: &mut Analyzer<'a>, _props: Entity<'a>) -> Entity<'a> {
     analyzer.factory.never

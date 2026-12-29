@@ -255,6 +255,11 @@ impl<'a> Factory<'a> {
     self.computed(self.union(values), dep)
   }
 
+  /// Even an expression that cannot complete can be emitted as an operand.
+  pub fn computed_never(&self, dep: impl DepTrait<'a> + 'a) -> Entity<'a> {
+    self.computed(self.never, dep)
+  }
+
   pub fn computed_unknown(&self, dep: impl DepTrait<'a> + 'a) -> Entity<'a> {
     self.computed(self.unknown, dep)
   }
