@@ -142,4 +142,20 @@ export function throw_in_loop_in_try(sth, x) {
 		console.log(e);
 	}
 }
+export function caughtVar() {
+	try {
+		throw 1;
+	} catch {
+		consume(2);
+	}
+	return void 0;
+}
+export function caughtLoop(items) {
+	try {
+		throw 1;
+	} catch (item) {
+		for (var item of items) save(() => item);
+	}
+	return void 0;
+}
 var __unused__;

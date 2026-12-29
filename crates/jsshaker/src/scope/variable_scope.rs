@@ -196,7 +196,9 @@ impl<'a> Analyzer<'a> {
     if variable.kind.is_redeclarable() {
       if let Some(value) = value {
         drop(variable);
-        self.write_on_scope(scope, symbol, self.factory.computed(value, init_node));
+        // Only the declaration is hoisted. Its initializer assigns to
+        // the closest binding, which may be a catch parameter.
+        self.write_symbol(symbol, self.factory.computed(value, init_node));
       } else {
         // Do nothing
       }
