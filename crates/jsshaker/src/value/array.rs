@@ -398,6 +398,12 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     Some(false)
   }
 
+  fn track_shape_read(&'a self, analyzer: &mut Analyzer<'a>, _key: Option<PropertyKeyValue<'a>>) {
+    if !self.included.get() {
+      analyzer.track_read(self.cf_scope.0, ReadWriteTarget::Array(self.array_id()), None);
+    }
+  }
+
   fn test_has_own(&self, key: PropertyKeyValue<'a>, check_proto: bool) -> Option<bool> {
     if self.included.get() || !self.version.trackable() {
       return None;

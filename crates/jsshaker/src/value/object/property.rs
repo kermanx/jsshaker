@@ -57,7 +57,8 @@ impl<'a> ObjectProperty<'a> {
     for possible_value in &self.possible_values {
       match possible_value {
         ObjectPropertyValue::Consumed(_, _) => return false,
-        ObjectPropertyValue::Field(_, false) => return true,
+        // Deleting an accessor changes the result even if the getter was pure.
+        ObjectPropertyValue::Field(_, false) | ObjectPropertyValue::Property(..) => return true,
         _ => {}
       }
     }

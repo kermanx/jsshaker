@@ -76,3 +76,22 @@ fn exhausted_variables_can_still_change_dependencies() {
     assert_eq!(shake(source, true, true).0, shake(source, true, false).0, "{source}");
   }
 }
+
+#[test]
+fn property_queries_depend_on_mutable_receivers() {
+  for source in [
+    "const o={}; function has(){return Object.hasOwn(o,'x')} function outer(){return has()}
+     has(); outer(); o.x=1; if(outer()) log()",
+    "const o={}; function f(){return Object.keys(o).length} f(); o.x=1; if(f()) log()",
+    "const o={get x(){return 1}}; function f(){return o.x} f(); delete o.x; if(f()===undefined) log()",
+    "const a=[]; function f(){return Object.hasOwn(a,'0')} f(); a[0]=3; if(f()) log()",
+    "const o={x:1}; if(Number('0')) delete o.x; if(Object.hasOwn(o,'x')) log()",
+    "const o={}; if(Number('1')) o.x=2; if(Object.hasOwn(o,'x')) log()",
+    "const o={__proto__:null}; if(Number('1')) o.x=2; if('x' in o) log()",
+  ] {
+    for advanced in [false, true] {
+      let (code, _) = shake(source, advanced, true);
+      assert!(code.contains("log()"), "{source} -> {code}");
+    }
+  }
+}

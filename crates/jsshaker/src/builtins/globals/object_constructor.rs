@@ -305,7 +305,7 @@ impl<'a> Builtins<'a> {
       let key = args.get(analyzer, 1).coerce_property_key(analyzer);
       let result = key.get_literal(analyzer).and_then(|lkey| {
         let (pkey, _) = lkey.into();
-        obj.test_has_own(pkey, false)
+        obj.test_has_own(analyzer, pkey, false)
       });
       analyzer.factory.computed(analyzer.factory.boolean_maybe_unknown(result), (dep, obj, key))
     })

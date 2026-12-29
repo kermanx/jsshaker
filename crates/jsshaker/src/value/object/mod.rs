@@ -304,10 +304,9 @@ impl<'a> ValueTrait<'a> for ObjectValue<'a> {
 
     let keyed = self.keyed.borrow();
     if let Some(property) = keyed.get(&key)
-      && property.definite
       && !property.possible_values.is_empty()
     {
-      return Some(true);
+      return property.definite.then_some(true);
     }
 
     let unknown = self.unknown.borrow();
