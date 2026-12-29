@@ -223,7 +223,8 @@ pub trait ValueTrait<'a>: Debug {
       Ordering::Equal => Vec::new(),
       Ordering::Greater => elements.split_off(length),
       Ordering::Less => {
-        elements.resize(length, rest.unwrap_or(analyzer.factory.undefined));
+        // The tail describes values the iterator can yield, not its length.
+        elements.resize(length, analyzer.factory.optional_union(analyzer.factory.undefined, rest));
         Vec::new()
       }
     };

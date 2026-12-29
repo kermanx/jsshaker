@@ -29,7 +29,7 @@ impl<'a> Analyzer<'a> {
       self.exec_formal_parameter(param, kind, init);
     }
     if node.items.len() > args.elements.len() {
-      let value = args.rest.unwrap_or(self.factory.undefined);
+      let value = args.get(self, args.elements.len());
       for param in &node.items[args.elements.len()..] {
         self.exec_formal_parameter(param, kind, value);
       }

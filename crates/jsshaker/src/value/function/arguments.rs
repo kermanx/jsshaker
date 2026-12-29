@@ -42,10 +42,9 @@ impl<'a> ArgumentsValue<'a> {
   pub fn get(&self, analyzer: &mut Analyzer<'a>, nth: usize) -> Entity<'a> {
     if nth < self.elements.len() {
       self.elements[nth]
-    } else if let Some(rest) = self.rest {
-      rest
     } else {
-      analyzer.factory.undefined
+      // A spread may finish before any particular argument position.
+      analyzer.factory.optional_union(analyzer.factory.undefined, self.rest)
     }
   }
 
@@ -59,7 +58,7 @@ impl<'a> ArgumentsValue<'a> {
       (left.to_vec(), ArgumentsValue { elements: right, rest: self.rest })
     } else {
       let mut left = self.elements.to_vec();
-      left.resize(mid, analyzer.factory.undefined);
+      left.resize(mid, self.get(analyzer, self.elements.len()));
       (left, ArgumentsValue { elements: &[], rest: self.rest })
     }
   }
