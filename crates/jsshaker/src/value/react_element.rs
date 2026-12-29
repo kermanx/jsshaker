@@ -1,8 +1,8 @@
 use std::cell::{Cell, RefCell};
 
 use super::{
-  AbstractIterator, ArgumentsValue, EnumeratedProperties, TypeofResult, UnionHint, Value, ValueTrait,
-  cacheable::Cacheable, escaped,
+  AbstractIterator, ArgumentsValue, EnumeratedProperties, TypeofResult, UnionHint, Value,
+  ValueTrait, cacheable::Cacheable, escaped,
 };
 use crate::{
   analyzer::{Analyzer, Factory},
