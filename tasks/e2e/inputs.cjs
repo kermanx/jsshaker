@@ -142,3 +142,50 @@ test("a cache hit keeps renamed property keys aligned with the receiver", () => 
   for (const flag of [true, false]) run(flag, flag, (...values) => calls.push(values));
   assert.deepEqual([stat.fnCache.cacheHits, calls], [1, [["alpha", "bravo"], ["bravo", "alpha"]]]);
 });
+
+test("a branching call graph keeps the ordered effects of fresh arguments", () => {
+  const layers = Array.from({ length: 14 }, (_, i) =>
+    `function f${i + 1}(x) { f${i}({n:x.n*2}); f${i}({n:x.n*2+1}) }`
+  );
+  const { output, diagnostics } = single(`
+    function f0(x, cache) { if (cache) unexpected(); visit(x.n) }
+    ${layers.join("\n")}
+    f14({n:0});
+  `, { advanced: true, minify: true });
+  let visits = 0;
+  runInNewContext(output.code, { visit: n => assert.equal(n, visits++) });
+  assert.deepEqual([diagnostics, visits, output.code.includes("unexpected")], [[], 16384, false]);
+});
+
+test("escaping callbacks cannot reset the recursion limit at every step", () => {
+  // Each escaping closure re-enters the same dispatch and invoke pair.
+  const steps = Array.from({ length: 45 }, (_, i) =>
+    `function step${i}() { dispatch(() => later(() => step${i + 1}())) }`
+  );
+  const { output, diagnostics } = single(`
+    function invoke(cb) { cb() }
+    function dispatch(cb) { invoke(cb) }
+    ${steps.join("\n")}
+    function step45() { done() }
+    step0();
+  `, { advanced: true, minify: true });
+  const pending = [];
+  let finishes = 0;
+  runInNewContext(output.code, { later: fn => pending.push(fn), done: () => finishes++ });
+  for (const fn of pending) fn();
+  assert.deepEqual([diagnostics, pending.length, finishes], [[], 45, 1]);
+});
+
+test("widening a recursive call still permits later callers to pass more arguments", () => {
+  const { output } = single(`
+    function render(n, emit, cache) {
+      if (n) render(n - 1, emit);
+      else emit(cache);
+    }
+    render(2, log);
+    render(0, log, 42);
+  `, { advanced: true, minify: true });
+  const seen = [];
+  runInNewContext(output.code, { log: value => seen.push(value) });
+  assert.deepEqual(seen, [undefined, 42]);
+});

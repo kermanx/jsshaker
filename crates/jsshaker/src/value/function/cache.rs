@@ -135,10 +135,6 @@ impl<'a> FnCacheTrackDeps<'a> {
         factory.computed(*rest, rest_dep)
       };
       Some(rest_dep)
-    } else if UNKNOWN {
-      let rest_dep = analyzer.assoc_deps.alloc_entity_tracker();
-      args.rest = Some(factory.computed_unknown(rest_dep));
-      Some(rest_dep)
     } else {
       None
     };

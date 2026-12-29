@@ -54,17 +54,17 @@ impl<'a> FunctionValue<'a> {
     let call_dep = analyzer.dep((self.callee.into_node(), dep, call_id));
 
     let cache_key = FnCache::get_key::<IS_CTOR>(analyzer, this, args, fn_name);
-    let track_deps = if let Some(cache_key) = cache_key {
-      if let Some(cached_ret) =
-        self.cache.retrieve(analyzer, &cache_key, call_dep, this, args, fn_name)
-      {
-        return cached_ret;
-      } else {
-        Some(FnCacheTrackDeps::wrap::<false>(analyzer, call_id, &mut this, &mut args))
-      }
-    } else {
-      None
-    };
+    if let Some(key) = cache_key
+      && let Some(ret) = self.cache.retrieve(analyzer, &key, call_dep, this, args, fn_name)
+    {
+      return ret;
+    }
+
+    if !include && self.widen_repeated_call(analyzer, dep, this, args) {
+      return analyzer.factory.unknown;
+    }
+    let track_deps =
+      cache_key.map(|_| FnCacheTrackDeps::wrap::<false>(analyzer, call_id, &mut this, &mut args));
 
     let info = FnCallInfo { func: self, call_id, call_dep, cache_key, this, args, include };
 
@@ -106,6 +106,64 @@ impl<'a> FunctionValue<'a> {
     }
 
     analyzer.factory.computed(ret_val, call_dep)
+  }
+
+  // Fan-out can exhaust the graph budget even when the stack is shallow.
+  // Charge only cache misses to the outer activation. A hot helper in one
+  // exported callback must not make it imprecise in another callback.
+  fn widen_repeated_call(
+    &'a self,
+    analyzer: &mut Analyzer<'a>,
+    dep: Dep<'a>,
+    mut this: Entity<'a>,
+    mut args: ArgumentsValue<'a>,
+  ) -> bool {
+    const MAX_SPECIALIZATIONS: u8 = 8;
+    let start = analyzer.callback_base.unwrap_or(0);
+    let calls = &analyzer.scoping.call[start..];
+    let Some(first) = calls
+      .iter()
+      .position(|scope| !matches!(scope.callee.node, CalleeNode::Module | CalleeNode::Root))
+    else {
+      return false;
+    };
+    let root = start + first;
+    // Active recursion has its own depth policy. Only widen sibling calls.
+    if analyzer.scoping.call[root..]
+      .iter()
+      .any(|scope| scope.callee.instance_id == self.callee.instance_id)
+    {
+      return false;
+    }
+    // A missing argument remains undefined. A spread can supply more.
+    let key = (
+      self.callee.instance_id,
+      analyzer.scoping.current_callsite.into(),
+      args.elements.len(),
+      args.rest.is_some(),
+    );
+    let site = analyzer.scoping.call[root].specializations.entry(key).or_default();
+    if site.count < MAX_SPECIALIZATIONS {
+      site.count += 1;
+      return false;
+    }
+    let summary = site.summary;
+    if summary.is_none() {
+      // Both the receiver and positional arguments may differ on later calls.
+      this = analyzer.factory.computed_unknown(this);
+      let tracker =
+        FnCacheTrackDeps::wrap::<true>(analyzer, DepAtom::placeholder(), &mut this, &mut args);
+      analyzer.scoping.call[root].specializations.get_mut(&key).unwrap().summary =
+        Some(analyzer.allocator.alloc(tracker));
+    }
+    analyzer.global_effect();
+    analyzer.include(dep);
+    if let Some(tracker) = summary {
+      tracker.assoc::<false>(analyzer, dep, this, &args);
+    } else {
+      self.run_included_body(analyzer, this, args);
+    }
+    true
   }
 
   pub fn construct_impl(
