@@ -12,9 +12,12 @@ function dispatch(fn) {
 	return fn.length > 1 ? 1 : 0;
 }
 console.log(dispatch((value, context) => value));
-const api = { process(input, options) {} };
+const api = {
+	process(input, options) {},
+	listener: () => {}
+};
 const bound = api.process.bind(0, 1);
-console.log(bound.name, bound.length);
+console.log(bound.name, bound.length, api.listener.name);
 const C = class Task {
 	constructor(id) {}
 	run() {}

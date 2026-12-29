@@ -49,7 +49,6 @@ built-ins/String/prototype/localeCompare/15.5.4.9_CE.js
 staging/sm/Array/toLocaleString-01.js
 staging/sm/async-functions/await-in-arrow-parameters.js
 staging/sm/async-functions/await-in-parameters-of-async-func.js
-staging/sm/async-functions/property.js
 staging/sm/AsyncGenerators/for-await-bad-syntax.js
 staging/sm/Atomics/cross-compartment.js
 staging/sm/Atomics/detached-buffers.js
