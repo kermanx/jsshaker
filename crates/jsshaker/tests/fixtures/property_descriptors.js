@@ -52,3 +52,9 @@ const fixed = {};
 Object.defineProperty(fixed, "x", { value: 7 });
 try { fixed.x = 3; } catch { console.log("readonly"); }
 console.log(fixed.x);
+
+const middle = Object.create(proto);
+Object.defineProperty(middle, "x", { value: 1, writable: true });
+const leaf = Object.create(middle);
+leaf.x = 8;
+console.log(leaf.x, middle.x);

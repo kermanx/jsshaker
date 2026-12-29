@@ -71,4 +71,5 @@ try {
 	console.log("readonly");
 }
 console.log(fixed.x);
+console.log(8, 1);
 var __unused__;
