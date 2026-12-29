@@ -11,9 +11,14 @@ impl Analyzer<'_> {
 
     self.include_exports(ModuleId::new(0));
 
+    let mut grouped = false;
     while self.analysis_step() {
       // Each module enters the queue at most once. Drain newly discovered
       // targets in request order without charging graph depth as replay rounds.
+      if !grouped && !self.modules.dynamic_imports.is_empty() {
+        self.modules.group_lazy_dependencies();
+        grouped = true;
+      }
       while let Some(id) = self.modules.dynamic_imports.pop_front() {
         if !self.analysis_step() {
           return;

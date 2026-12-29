@@ -158,7 +158,13 @@ impl<'a> Analyzer<'a> {
     // A lazy root can run before, after, or without any of its siblings.
     // Its imports may already have been mutated, even if we discover the
     // sibling later. Only immutable primitive values cross this boundary.
-    let deferred = !escaping && self.module_info().deferred;
+    let deferred = !escaping
+      && self.module_info().lazy_root.is_some_and(|root| match link.binding {
+        Binding::Local(id, _) | Binding::Default(id) | Binding::Namespace(id) => {
+          self.modules.modules[id].lazy_root != Some(root)
+        }
+        _ => false,
+      });
     let value = match link.binding {
       Binding::Local(id, symbol) => {
         let module = &self.modules.modules[id];

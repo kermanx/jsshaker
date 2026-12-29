@@ -307,8 +307,10 @@ fn lazy_siblings_can_read_before_or_without_the_writer() {
     &[
       (
         "state.mjs",
-        "export let v = 1; export function set(n) { v = n } export default { n: 1 }; export const k = 2",
+        "import { double } from './helper.mjs';
+         export let v = 1; export function set(n) { v = n } export default { n: 1 }; export const k = double(1)",
       ),
+      ("helper.mjs", "export const double = n => n * 2"),
       ("write.mjs", "import box, { set } from './state.mjs'; set(3); box.n = 6"),
       ("read.mjs", "import box, { v, k } from './state.mjs'; log(v, box.n, k + 1)"),
     ],
