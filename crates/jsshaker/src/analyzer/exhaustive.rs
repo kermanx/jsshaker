@@ -95,7 +95,7 @@ impl<'a> Analyzer<'a> {
     let mut first_ret = None;
     #[cfg(feature = "flame")]
     let mut round_counter = 0;
-    while self.analysis_step() {
+    while !self.analysis_aborted() {
       #[cfg(feature = "flame")]
       {
         round_counter += 1;
@@ -166,10 +166,10 @@ impl<'a> Analyzer<'a> {
     self.callback_base = Some(self.scoping.call.len());
     let old_callsite = self.scoping.current_callsite;
     let old_try_catch_depth = self.scoping.try_catch_depth.take();
-    while !self.pending_deps.is_empty() && self.analysis_step() {
+    while !self.pending_deps.is_empty() && !self.analysis_aborted() {
       for ExhaustiveCallback { drain, handler } in mem::take(&mut self.pending_deps) {
         self.scoping.current_callsite = AstKind2::ENVIRONMENT;
-        self.exec_exhaustively("dep", drain, true, handler.clone());
+        self.exec_exhaustively("dep", drain, true, handler);
         if self.analysis_aborted() {
           break;
         }

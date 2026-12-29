@@ -81,11 +81,10 @@ mod tests {
 
   #[test]
   fn recursive_calls_unwind_all_scopes() {
-    insta::allow_duplicates! {
-    for source in [
+    let [mutual, builtin] = [
       "function a(){return b()} function b(){return a()} a()",
       "const apply = (() => {}).apply, args = [apply, null]; args[1] = args; apply.apply(apply, args)",
-    ] {
+    ].map(|source| {
       let allocator = Allocator::default();
       let mut analyzer = analyzer(&allocator, source);
       let module = analyzer.parse_module(SingleFileFs::ENTRY_PATH.into()).unwrap();
@@ -93,14 +92,15 @@ mod tests {
       analyzer.post_analysis();
 
       assert!(analyzer.analysis_aborted());
-      assert_snapshot!(analyzer.diagnostics.first().unwrap(), @"Analysis exceeded the maximum call depth of 256");
       assert_eq!(analyzer.budget.depth, 0);
       assert!(analyzer.scoping.call.is_empty());
       assert!(analyzer.scoping.variable.top().is_none());
       assert_eq!(analyzer.scoping.cf.current_depth(), 0);
       assert!(analyzer.span_stack.is_empty());
-    }
-    }
+      analyzer.diagnostics.pop_first().unwrap()
+    });
+    assert_eq!(mutual, builtin);
+    assert_snapshot!(mutual, @"Analysis exceeded the maximum call depth of 256");
   }
 
   #[test]
