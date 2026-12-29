@@ -64,7 +64,7 @@ impl<'a> Transformer<'a> {
         expression @ (match_member_expression!(Expression) | Expression::CallExpression(_)),
       )) => Some(self.ast.expression_chain(node.span, expression.into_chain_element().unwrap())),
       Err(effects) if need_val => {
-        Some(build_effect!(self.ast, node.span, effects; self.build_undefined(node.span)))
+        Some(build_effect!(self.ast, node.span, effects; self.ast.void_0(node.span)))
       }
       Ok(expression) | Err(expression) => expression,
     }
