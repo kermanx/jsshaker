@@ -12,7 +12,7 @@ use crate::{
 };
 
 impl<'a> ObjectValue<'a> {
-  /// Define an unconditional new own property without invoking inherited
+  /// Define a new own property without invoking inherited
   /// setters. Defer redefinitions and observable descriptor reads to runtime.
   pub fn try_define_property(
     &'a self,
@@ -81,7 +81,7 @@ impl<'a> ObjectValue<'a> {
     }
 
     let (depth, exhaustive, non_det, deps) = self.prepare_mutation(analyzer, dep);
-    if exhaustive || non_det {
+    if exhaustive {
       return false;
     }
     analyzer.track_read(fields.cf_scope.0, ReadWriteTarget::ObjectAll(fields.object_id()), None);
@@ -91,7 +91,7 @@ impl<'a> ObjectValue<'a> {
       [(PropertyKind::Init, value), (PropertyKind::Get, get), (PropertyKind::Set, set)]
     {
       if let Some(field) = field {
-        self.init_property(analyzer, kind, key, analyzer.factory.computed(field, dep), true);
+        self.init_property(analyzer, kind, key, analyzer.factory.computed(field, dep), !non_det);
       }
     }
     {
