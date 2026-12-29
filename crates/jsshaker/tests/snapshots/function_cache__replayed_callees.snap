@@ -1,0 +1,20 @@
+---
+source: crates/jsshaker/tests/function_cache.rs
+expression: "cached(\"let n=0; var a=x=>{if(!x)n++;log(x)}, b=x=>{if(!x)n--;log(x)};\n            function both(){a(1);b(2)} function outer(){both()}\n            both(); outer(); log(n)\")"
+---
+hits: 1
+var a = () => {
+	log(1);
+}, b = () => {
+	log(2);
+};
+function both() {
+	a();
+	b();
+}
+function outer() {
+	both();
+}
+both();
+outer();
+log(0);
