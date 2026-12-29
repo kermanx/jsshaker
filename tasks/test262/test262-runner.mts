@@ -73,7 +73,6 @@ const workersToStart = Math.max(
     ? Number.parseInt(process.env.NUM_WORKERS, 10)
     : cpus().length - 2,
 );
-const workers = Array.from({ length: workersToStart }, (_, index) => createWorker(index));
 /**
  * Do not replace this with reporter.workers.
  * This variable maintains the state in the main thread, but reporter.workers is updated asynchronously based on the feedback from workers.
@@ -86,10 +85,10 @@ const [
   skipList,
   assertToBeFailedList,
 ] = await Promise.all([
-  readListPaths(inputs.SlowList, false),
-  readListPaths(inputs.SlowListCI, true),
-  readListPaths(inputs.SkipList, false),
-  readListPaths(inputs.AssertToBeFailedList, false),
+  readListPaths(inputs.SlowList),
+  readListPaths(inputs.SlowListCI),
+  readListPaths(inputs.SkipList),
+  readListPaths(inputs.AssertToBeFailedList),
 ]);
 
 if (outputStreams.AssertToBeFailedList) {
@@ -113,11 +112,12 @@ if (outputStreams.SlowList) {
 
 // ------ Added Start
 const ignoredJsonPath = resolve(import.meta.dirname, 'ignored.json');
-const ignoredTests: Set<string> = new Set(JSON.parse(readFileSync(ignoredJsonPath, 'utf-8')));
+const ignoredEntries: string[] = JSON.parse(readFileSync(ignoredJsonPath, 'utf-8'));
+const ignoredTests = new Set(ignoredEntries);
 const ignored2Path = resolve(import.meta.dirname, 'ignored2.txt');
-const ignored2Tests: Set<string> = new Set(
-  (await readFile(ignored2Path, { encoding: 'utf-8' })).split('\n').map(l => l.split('\t')[0].trim()).filter(l => l)
-);
+const ignored2Lines = (await readFile(ignored2Path, { encoding: 'utf-8' })).split('\n');
+const ignored2PathFromLine = (line: string) => line.split('\t')[0].trim();
+const ignored2Tests = new Set(ignored2Lines.map(ignored2PathFromLine).filter(Boolean));
 const UPDATE_MODE = !!process.env.UPDATE_MODE;
 
 const JSSHAKER_SKIP_FEATURES = new Set([
@@ -186,6 +186,7 @@ function distributeTest() {
 }
 
 const visited = new Set<string>();
+const workers = Array.from({ length: workersToStart }, (_, index) => createWorker(index));
 reporter.start();
 reporter.addEventListener('exit', () => {
   workers.forEach((worker) => worker.kill());
@@ -274,8 +275,8 @@ reporter.onExit.promise.then(() => {
   }
 
   const totalTests = reporter.tests.size;
-  const totalSkipped = skippedTests.length;
-  const pct = (n: number) => ((n / totalTests) * 100).toFixed(2);
+  const totalSkipped = reporter.getStats().skipped;
+  const pct = (n: number) => (totalTests ? (n / totalTests) * 100 : 0).toFixed(2);
 
   const printMap = (title: string, map: Map<string, number>) => {
     if (map.size === 0) {
@@ -289,9 +290,9 @@ reporter.onExit.promise.then(() => {
 
   const classifiedSkipTotal = engineSkipCount + jsshakerSkipCount;
   console.log(styleText('yellow', `Skip summary: total=${totalSkipped} (${pct(totalSkipped)}% of ${totalTests} tests). Unskipped: ${totalTests - totalSkipped} (${pct(totalTests - totalSkipped)}%)`));
-  console.log(`- engine262 unsupported: ${engineSkipCount} (${pct(engineSkipCount)}%)`);
+  console.log(`- engine262 skips: ${engineSkipCount} (${pct(engineSkipCount)}%)`);
   printMap('  engine262 by reason:', engineSkipByReason);
-  console.log(`- jsshaker unsupported: ${jsshakerSkipCount} (${pct(jsshakerSkipCount)}%)`);
+  console.log(`- jsshaker skips: ${jsshakerSkipCount} (${pct(jsshakerSkipCount)}%)`);
   printMap('  jsshaker by reason:', jsshakerSkipByReason);
 
   if (classifiedSkipTotal !== totalSkipped) {
@@ -299,28 +300,25 @@ reporter.onExit.promise.then(() => {
     console.error(styleText('red', `Skip classification mismatch: engine(${engineSkipCount}) + jsshaker(${jsshakerSkipCount}) != total(${totalSkipped})`));
   }
 
-  if (UPDATE_MODE) {
-    const newPassed: string[] = [];
+  if (UPDATE_MODE && allTestsDiscovered && !pendingTests.length && !workerHasPendingTask.some(Boolean)) {
+    const passedByFile = new Map<string, boolean>();
     for (const test of reporter.tests.values()) {
-      if ((test.status === 'passed'||test.status=== 'skipped') && (ignoredTests.has(test.file) || ignored2Tests.has(test.file))) {
-        newPassed.push(test.file);
+      if (ignoredTests.has(test.file) || ignored2Tests.has(test.file)) {
+        const passed = test.status === 'passed' && passedByFile.get(test.file) !== false;
+        passedByFile.set(test.file, passed);
       }
     }
-    let removed = 0;
-    function filter(l: string) {
-      for (const p of newPassed) {
-        if (l.includes(p)) {
-          removed++;
-          return false;
-        }
-      }
-      return true;
+    const keptEntries = ignoredEntries.filter((file) => !passedByFile.get(file));
+    if (keptEntries.length !== ignoredEntries.length) {
+      const entries = keptEntries.map((file) => JSON.stringify(file)).join(',\n');
+      writeFileSync(ignoredJsonPath, entries ? `[\n${entries}\n]\n` : '[]\n', 'utf-8');
     }
-    const ignored1 = readFileSync(ignoredJsonPath, 'utf-8').split('\n').map(l => l.trim()).filter(l => filter(l));
-    writeFileSync(ignoredJsonPath, ignored1.join('\n'), 'utf-8');
-    const ignored2 = (readFileSync(ignored2Path, 'utf-8')).split('\n').map(l => l.trim()).filter(l => filter(l));
-    writeFileSync(ignored2Path, ignored2.join('\n'), 'utf-8');
-    console.log(`Updated ignored tests, removed ${removed} tests.`);
+    const keptLines = ignored2Lines.filter((line) => !passedByFile.get(ignored2PathFromLine(line)));
+    if (keptLines.length !== ignored2Lines.length) {
+      writeFileSync(ignored2Path, keptLines.join('\n'), 'utf-8');
+    }
+    const removed = ignoredEntries.length - keptEntries.length + ignored2Lines.length - keptLines.length;
+    console.log(`Updated ignored tests, removed ${removed} entries.`);
   }
 });
 
@@ -358,7 +356,7 @@ for await (const file of parsePositionals(args.positionals, true)) {
       }
 
       if (!test.attrs.flags.noStrict && !test.attrs.flags.raw) {
-        discoverTest(test.withDifferentTestFlag('strict', `'use strict';${test.content}`));
+        discoverTest(test.withDifferentTestFlag('strict', `'use strict';${contents}`));
       }
     }
   }));
@@ -372,10 +370,10 @@ allTestsDiscovered = true;
 reporter.allTestsDiscovered();
 distributeTest();
 
-async function readListPaths(file: string, defaults: boolean) {
+async function readListPaths(file: string) {
   const list = readList(file);
   const files = new Set<string>();
-  for await (const file of parsePositionals(list, defaults)) {
+  for await (const file of parsePositionals(list, false)) {
     files.add(relative(inputs.Test262TestsPath, file));
   }
   return files;
@@ -446,55 +444,56 @@ async function* parsePositionals(pattern: string[], defaults: boolean): AsyncGen
 function createWorker(workerId: number) {
   const c = fork(resolve(import.meta.dirname, './test262-worker.mts'));
   c.on('message', (message: WorkerToSupervisor) => {
+    if (reporter.exited) {
+      return;
+    }
     switch (message.status) {
       case 'RUNNING':
         return reporter.updateWorker(workerId, message.testId);
       case 'PASS':
-        workerHasPendingTask[workerId] = false;
-        reporter.updateWorker(workerId, null);
-        distributeTest();
+        if (!assertToBeFailedList.has(message.file)) {
+          reporter.finishTest(message.testId, 'passed');
+        } else if (currentRunFailedTestFiles.has(message.file)) {
+          reporter.finishTest(message.testId, 'failed');
+        } else {
+          currentRunFailedTestFiles.add(message.file);
+          fail({
+            file: message.file,
+            description: 'The test is declared to be failed, but passed.',
+            error: '',
+            flags: message.flags,
+            status: 'FAIL',
+            testId: message.testId,
+            stack: [],
+          }, false);
+        }
+        break;
+      case 'FAIL':
         if (assertToBeFailedList.has(message.file)) {
-          if (currentRunFailedTestFiles.has(message.file)) {
-            return reporter.testFailed(message.testId);
-          } else {
-            currentRunFailedTestFiles.add(message.file);
-            return fail({
-              file: message.file,
-              description: 'The test is declared to be failed, but passed.',
-              error: '',
-              flags: message.flags,
-              status: 'FAIL',
-              testId: message.testId,
-              stack: [],
-            }, false);
+          reporter.finishTest(message.testId, 'xfailed');
+        } else if (currentRunFailedTestFiles.has(message.file)) {
+          reporter.finishTest(message.testId, 'failed');
+        } else {
+          currentRunFailedTestFiles.add(message.file);
+          outputStreams.LastRunFailedList.write(`${message.file}\n`);
+          if (outputStreams.AssertToBeFailedList) {
+            outputStreams.AssertToBeFailedList.write(`${message.file}\n`);
           }
+          fail(message, true);
         }
-        return reporter.testPassed(message.testId);
-      case 'FAIL': {
-        workerHasPendingTask[workerId] = false;
-        reporter.updateWorker(workerId, null);
-        distributeTest();
-        if (assertToBeFailedList.has(message.file)) {
-          return reporter.assertFailedTestFails(message.testId);
-        }
-        if (currentRunFailedTestFiles.has(message.file)) {
-          return reporter.testFailed(message.testId);
-        }
-        currentRunFailedTestFiles.add(message.file);
-        outputStreams.LastRunFailedList.write(`${message.file}\n`);
-        if (outputStreams.AssertToBeFailedList) {
-          outputStreams.AssertToBeFailedList.write(`${message.file}\n`);
-        }
-        return fail(message, true);
-      }
+        break;
       default:
         console.error(message);
         throw new RangeError('Unknown message from worker');
     }
+    workerHasPendingTask[workerId] = false;
+    reporter.updateWorker(workerId, null);
+    distributeTest();
   });
-  c.on('exit', (code) => {
-    if (code !== 0 && code !== null) {
-      fatal_exit(`Worker ${workerId} exited with code ${code}`);
+  c.on('exit', (code, signal) => {
+    if (!reporter.exited) {
+      const reason = signal ? `signal ${signal}` : `code ${code}`;
+      fatal_exit(`Worker ${workerId} exited unexpectedly with ${reason}`);
     }
   });
   return c;
@@ -521,7 +520,7 @@ function fail(message: WorkerToSupervisor_Failed, showSource: boolean) {
   const output = line1 + line2 + line3 + line4;
   reporter.stdout(output, line5);
   outputStreams.CurrentRunFailureLog.write(stripVTControlCharacters(output));
-  reporter.testFailed(testId);
+  reporter.finishTest(testId, 'failed');
 }
 
 function indent(string: string, space: string) {

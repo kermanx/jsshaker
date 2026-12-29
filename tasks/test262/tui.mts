@@ -84,13 +84,13 @@ function ProgressBar({ runner, running, exiting }: { runner: TestReporter, runni
     return null;
   }
   const {
-    failed, passed, pending, skipped, total, ready,
+    failed, passed, pending, skipped, total, ready, xfailed,
   } = stats;
   if (!ready && running) {
     return h(
       Text,
       null,
-      `Discovering tests... ${total} found so far. ${passed} passed, ${skipped} skipped, ${failed} failed, ${pending} pending. `,
+      `Discovering tests... ${total} found so far. ${passed} passed, ${skipped} skipped, ${failed} failed, ${xfailed} XFAIL, ${pending} pending. `,
       exiting ? '' : quitMessage,
     );
   }
@@ -103,6 +103,7 @@ function ProgressBar({ runner, running, exiting }: { runner: TestReporter, runni
           { label: `${passed} passed`, value: passed, color: 'green' },
           { label: `${skipped} skipped`, value: skipped, color: 'yellow' },
           { label: `${failed} failed`, value: failed, color: 'red' },
+          xfailed ? { label: `${xfailed} XFAIL`, value: xfailed, color: 'magenta' } : null!,
           running || pending ? { label: `${pending} pending`, value: pending, color: 'cyan' } : null!,
         ].filter(Boolean),
         width: 'full',
@@ -192,6 +193,8 @@ export abstract class TestReporter extends EventTarget {
 
   protected failed = 0;
 
+  protected xfailed = 0;
+
   protected ready = false;
 
   setSlowTestReporting(threshold: number, stream: WriteStream) {
@@ -203,7 +206,7 @@ export abstract class TestReporter extends EventTarget {
 
   protected slowStream: WriteStream | null = null;
 
-  protected stats: { total: number; pending: number; passed: number; failed: number; skipped: number; ready: boolean } = this.getStats();
+  protected stats: { total: number; pending: number; passed: number; failed: number; skipped: number; ready: boolean; xfailed: number } = this.getStats();
 
   protected statsStale = false;
 
@@ -214,11 +217,12 @@ export abstract class TestReporter extends EventTarget {
     this.statsStale = false;
     this.stats = {
       total: this.tests.size,
-      pending: this.tests.size - this.passed - this.failed - this.skipped,
+      pending: this.tests.size - this.passed - this.failed - this.skipped - this.xfailed,
       passed: this.passed,
       failed: this.failed,
       skipped: this.skipped,
       ready: this.ready,
+      xfailed: this.xfailed,
     };
     return this.stats;
   }
@@ -302,26 +306,12 @@ export abstract class TestReporter extends EventTarget {
     this.dispatchEvent(new Event('stats'));
   }
 
-  testFailed(testId: number) {
+  finishTest(testId: number, status: 'passed' | 'failed' | 'xfailed') {
     const test = this.tests.get(testId)!;
-    test.status = 'failed';
+    test.status = status;
     test.endTime = Date.now();
     test.content = '';
-    this.failed += 1;
-    this.statsStale = true;
-    this.dispatchEvent(new Event('stats'));
-  }
-
-  assertFailedTestFails(testId: number) {
-    this.testPassed(testId);
-  }
-
-  testPassed(testId: number) {
-    const test = this.tests.get(testId)!;
-    test.status = 'passed';
-    test.endTime = Date.now();
-    test.content = '';
-    this.passed += 1;
+    this[status] += 1;
     this.statsStale = true;
     this.dispatchEvent(new Event('stats'));
   }
@@ -335,12 +325,12 @@ class BasicReporter extends TestReporter {
   start(): void {
     this.timer = setInterval(() => {
       const {
-        failed, passed, pending, ready, skipped, total,
+        failed, passed, pending, ready, skipped, total, xfailed,
       } = this.getStats();
       if (ready) {
-        console.log(`Total ${total}, ${passed} passed, ${skipped} skipped, ${failed} failed, ${pending} pending`);
+        console.log(`Total ${total}, ${passed} passed, ${skipped} skipped, ${failed} failed, ${xfailed} XFAIL, ${pending} pending`);
       } else {
-        console.log(`Total ${total}, ${passed} passed, ${skipped} skipped, ${failed} failed`);
+        console.log(`Total ${total}, ${passed} passed, ${skipped} skipped, ${failed} failed, ${xfailed} XFAIL`);
       }
       const seen = new Set();
       this.workers.forEach((task) => {
@@ -362,9 +352,9 @@ class BasicReporter extends TestReporter {
     super.exit();
     clearInterval(this.timer);
     const {
-      failed, passed, pending, skipped, total,
+      failed, passed, pending, skipped, total, xfailed,
     } = this.getStats();
-    console.log(`Total ${total}, ${passed} passed, ${skipped} skipped, ${failed} failed, ${pending} pending`);
+    console.log(`Total ${total}, ${passed} passed, ${skipped} skipped, ${failed} failed, ${xfailed} XFAIL, ${pending} pending`);
     this.onExit.resolve();
   }
 }
