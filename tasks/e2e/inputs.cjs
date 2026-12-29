@@ -175,3 +175,17 @@ test("escaping callbacks cannot reset the recursion limit at every step", () => 
   for (const fn of pending) fn();
   assert.deepEqual([diagnostics, pending.length, finishes], [[], 45, 1]);
 });
+
+test("widening a recursive call still permits later callers to pass more arguments", () => {
+  const { output } = single(`
+    function render(n, emit, cache) {
+      if (n) render(n - 1, emit);
+      else emit(cache);
+    }
+    render(2, log);
+    render(0, log, 42);
+  `, { advanced: true, minify: true });
+  const seen = [];
+  runInNewContext(output.code, { log: value => seen.push(value) });
+  assert.deepEqual(seen, [undefined, 42]);
+});
