@@ -1,0 +1,12 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/fresh_loop_binding.js
+---
+function scan(active) {
+	let index = 0;
+	if (active) while (next()) visit(index++);
+	else first(0);
+}
+scan(true);
+scan(false);
