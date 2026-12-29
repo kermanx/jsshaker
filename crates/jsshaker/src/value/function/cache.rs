@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use oxc::{allocator, semantic::SymbolId};
 
@@ -30,6 +30,8 @@ fn linked_input<'a>(analyzer: &Analyzer<'a>, entity: Entity<'a>) -> Entity<'a> {
   }
 }
 
+type BuiltinReads<'a> = allocator::Vec<'a, (&'static str, &'a Cell<bool>)>;
+
 type FnReads<'a> =
   allocator::HashMap<'a, (VariableScopeId, SymbolId), (Entity<'a>, EntityTrackerDep)>;
 
@@ -39,6 +41,7 @@ pub enum FnCacheTrackingData<'a> {
   UnTrackable,
   Tracked {
     reads: FnReads<'a>,
+    builtins: BuiltinReads<'a>,
     first_function: CalleeInstanceId,
     first_symbol: SymbolId,
   },
@@ -53,6 +56,7 @@ impl<'a> FnCacheTrackingData<'a> {
     if info.cache_key.is_some() {
       Self::Tracked {
         reads: allocator::HashMap::new_in(analyzer.allocator),
+        builtins: allocator::Vec::new_in(analyzer.allocator),
         first_function: analyzer.factory.next_instance_id(),
         first_symbol: analyzer.symbol_registry.next_symbol_id(),
       }
@@ -68,11 +72,16 @@ impl<'a> FnCacheTrackingData<'a> {
     cacheable: Option<TrackReadCacheable<'a>>,
     tracker_dep: &mut Option<EntityTrackerDep>,
   ) {
-    let Self::Tracked { reads, .. } = self else {
+    let Self::Tracked { reads, builtins, .. } = self else {
       return;
     };
     match (target, cacheable) {
       (_, Some(TrackReadCacheable::Immutable)) => {}
+      (ReadWriteTarget::BuiltinProperties(name), Some(TrackReadCacheable::Builtin(changed))) => {
+        if !builtins.iter().any(|&(_, flag)| std::ptr::eq(flag, changed)) {
+          builtins.push((name, changed));
+        }
+      }
       (
         ReadWriteTarget::Variable(scope, symbol),
         Some(TrackReadCacheable::Mutable(Some(value))),
@@ -167,6 +176,7 @@ impl<'a> FnCacheTrackDeps<'a> {
 pub struct FnCachedInfo<'a> {
   track_deps: FnCacheTrackDeps<'a>,
   reads: FnReads<'a>,
+  builtins: BuiltinReads<'a>,
   has_global_effects: bool,
   ret: Entity<'a>,
 }
@@ -263,24 +273,25 @@ impl<'a> FnCache<'a> {
       return None;
     };
 
-    for (&(scope, symbol), &(last_value, _)) in &cached.reads {
-      let variable = analyzer.scoping.variable.get(scope).variables[&symbol].borrow();
-      let compatible = variable.exhausted.is_none()
-        && variable.value.is_some_and(|now| {
-          last_value.exactly_same(now)
-            || last_value
-              .as_cacheable(analyzer.factory)
-              .zip(now.as_cacheable(analyzer.factory))
-              .is_some_and(|(before, after)| before.is_compatible(&after))
-        });
-      if !compatible {
-        if let Some(stats) = &analyzer.fn_stats {
-          let mut stats = stats.borrow_mut();
-          stats.overall.miss_read_dep_incompatible += 1;
-          stats.get_or_create_fn_stats(fn_name).miss_read_dep_incompatible += 1;
-        }
-        return None;
+    let compatible = cached.builtins.iter().all(|(_, changed)| !changed.get())
+      && cached.reads.iter().all(|(&(scope, symbol), &(last_value, _))| {
+        let variable = analyzer.scoping.variable.get(scope).variables[&symbol].borrow();
+        variable.exhausted.is_none()
+          && variable.value.is_some_and(|now| {
+            last_value.exactly_same(now)
+              || last_value
+                .as_cacheable(analyzer.factory)
+                .zip(now.as_cacheable(analyzer.factory))
+                .is_some_and(|(before, after)| before.is_compatible(&after))
+          })
+      });
+    if !compatible {
+      if let Some(stats) = &analyzer.fn_stats {
+        let mut stats = stats.borrow_mut();
+        stats.overall.miss_read_dep_incompatible += 1;
+        stats.get_or_create_fn_stats(fn_name).miss_read_dep_incompatible += 1;
       }
+      return None;
     }
 
     previous.this.link_strings(analyzer, key.this);
@@ -293,6 +304,13 @@ impl<'a> FnCache<'a> {
 
     // Register reads only after validating the entire entry. A hit is still a
     // read for enclosing summaries and loops, even if its value is unchanged.
+    for &(name, changed) in &cached.builtins {
+      analyzer.track_read(
+        analyzer.factory.root_cf_scope.unwrap(),
+        ReadWriteTarget::BuiltinProperties(name),
+        Some(TrackReadCacheable::Builtin(changed)),
+      );
+    }
     let mut replay = Vec::new();
     for (&(scope, symbol), &(last_value, tracker)) in &cached.reads {
       let variable = *analyzer.scoping.variable.get(scope).variables[&symbol].borrow();
@@ -364,7 +382,9 @@ impl<'a> FnCache<'a> {
     has_global_effects: bool,
     fn_name: &str,
   ) {
-    let FnCacheTrackingData::Tracked { reads, first_function, first_symbol } = tracking_data else {
+    let FnCacheTrackingData::Tracked { reads, builtins, first_function, first_symbol } =
+      tracking_data
+    else {
       if let Some(stats) = &analyzer.fn_stats {
         let mut stats = stats.borrow_mut();
         stats.overall.miss_state_untrackable += 1;
@@ -395,7 +415,7 @@ impl<'a> FnCache<'a> {
     if let Ok(mut table) = self.table.try_borrow_mut() {
       // An equal key can carry different spelling atoms after invalidation.
       table.remove(&key);
-      table.insert(key, FnCachedInfo { track_deps, reads, has_global_effects, ret });
+      table.insert(key, FnCachedInfo { track_deps, reads, builtins, has_global_effects, ret });
     }
   }
 }

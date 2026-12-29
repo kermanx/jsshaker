@@ -147,3 +147,39 @@ fn cached_key_reads_link_strings_by_text() {
     )
   );
 }
+
+#[test]
+fn builtin_properties_can_be_overridden() {
+  assert_snapshot!(cached(
+    "const read=()=>Object.is(1,1); log(read()); register(()=>log(read()));
+     Object.is=()=>false; log(read())"
+  ), @r#"
+    hits: 2
+    const read = () => Object.is(1, 1);
+    log(true);
+    register(() => log(read()));
+    Object.is = () => false;
+    log(read());
+    "#);
+  assert_snapshot!(cached(
+    "const f=Object.create; register(()=>log(f.call(null,null,3)));
+     f.call=(...args)=>args.length; log({...f}.call)"
+  ), @r#"
+    hits: 0
+    const f = Object.create;
+    register(() => log(f.call(null, null, 3)));
+    f.call = (...args) => args.length;
+    log({ ...f }.call);
+    "#);
+  assert_snapshot!(cached(
+    "const f=Object.create; Object.defineProperty(f,'apply',{value:(...xs)=>xs.length});
+     log(f.apply(null,[null],3)); replace(Object); log(Object.create(null,{},3))"
+  ), @r#"
+    hits: 0
+    const f = Object.create;
+    Object.defineProperty(f, "apply", { value: (...xs) => xs.length });
+    log(f.apply(null, [null], 3));
+    replace(Object);
+    log(Object.create(null, {}, 3));
+    "#);
+}
