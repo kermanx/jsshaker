@@ -9,12 +9,8 @@ use oxc::{
 use oxc_ecmascript::ToInt32;
 
 use crate::{
-  analyzer::Analyzer,
-  ast::AstKind2,
-  build_effect,
-  entity::Entity,
-  transformer::Transformer,
-  value::{LiteralValue, TypeofResult},
+  analyzer::Analyzer, ast::AstKind2, build_effect, entity::Entity, transformer::Transformer,
+  value::LiteralValue,
 };
 
 impl<'a> Analyzer<'a> {
@@ -77,42 +73,7 @@ impl<'a> Analyzer<'a> {
   fn exec_delete_expression(&mut self, node: &'a UnaryExpression<'a>) -> Entity<'a> {
     let dep = AstKind2::UnaryExpression(node);
     if let Some((member, _)) = get_delete_member(&node.argument) {
-      let Ok((scope_count, object, undefined)) =
-        self.exec_member_expression_object_in_chain(member)
-      else {
-        return self.factory.r#true;
-      };
-
-      match member {
-        MemberExpression::ComputedMemberExpression(member) => {
-          // Keep the optional chain around a key whose evaluation has effects.
-          let guard = undefined.map(|_| (dep, object.get_shallow_dep(self.factory)));
-          let key = self.exec_expression_with_dependency(&member.expression, guard);
-          if object.test_nullish() != Some(true)
-            && key.test_typeof().intersects(TypeofResult::Object | TypeofResult::Function)
-          {
-            // Converting an object key can invoke user code.
-            self.include((dep, object.get_shallow_dep(self.factory), key));
-            self.global_effect();
-          }
-          let key = key.coerce_property_key(self);
-          self.add_key_dep(key);
-          object.delete_property(self, dep, key);
-        }
-        MemberExpression::StaticMemberExpression(member) => {
-          let key = self.exec_identifier_name(&member.property);
-          object.delete_property(self, dep, key);
-        }
-        MemberExpression::PrivateFieldExpression(_) => {
-          self.add_diagnostic("SyntaxError: private fields can't be deleted");
-          self.include_atom(dep);
-        }
-      }
-      self.pop_multiple_cf_scopes(scope_count);
-
-      if self.is_included(dep) {
-        return self.factory.computed(self.factory.unknown_boolean, dep);
-      }
+      return self.exec_member_expression_delete(member, dep);
     } else if matches!(node.argument.without_parentheses(), Expression::Identifier(_)) {
       self.add_diagnostic("SyntaxError: Delete of an unqualified identifier in strict mode");
       self.include_atom(dep);

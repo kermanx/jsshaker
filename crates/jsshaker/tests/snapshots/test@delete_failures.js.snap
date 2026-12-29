@@ -1,0 +1,50 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/delete_failures.js
+---
+const frozen = { x: 1 };
+Object.freeze(frozen);
+try {
+	effect(delete frozen.x);
+} catch (error) {
+	effect("frozen", error.name);
+}
+const defined = {};
+Object.defineProperty(defined, "x", { value: 1 });
+try {
+	delete defined.x;
+} catch (error) {
+	effect("descriptor", error.name, defined.x);
+}
+try {
+	delete "😀"[1];
+} catch (error) {
+	effect("string index", error.name);
+}
+effect(true);
+try {
+	delete [,].length;
+} catch (error) {
+	effect("array length", error.name);
+}
+effect(true);
+try {
+	delete (void 0)._;
+} catch (error) {
+	effect("chain boundary", error.name);
+}
+try {
+	delete { a: null }.a[effect("key"), "_"];
+} catch (error) {
+	effect("null receiver", error.name);
+}
+const proxy = new Proxy({}, { deleteProperty(__unused_99AE, key) {
+	effect("delete trap", key);
+	return false;
+} });
+try {
+	effect(delete proxy?.x);
+} catch (error) {
+	effect("proxy", error.name);
+}

@@ -4,8 +4,8 @@ use oxc::{
 };
 
 use crate::{
-  analyzer::Analyzer, ast::AstKind2, build_effect, entity::Entity, transformer::Transformer,
-  value::TypeofResult,
+  analyzer::Analyzer, ast::AstKind2, build_effect, dep::DepTrait, entity::Entity,
+  transformer::Transformer, value::TypeofResult,
 };
 
 pub type MemberExpressionReadResult<'a> =
@@ -19,18 +19,14 @@ pub struct MemberExpressionReference<'a> {
 }
 
 impl<'a> MemberExpressionReference<'a> {
-  fn property_key(self, analyzer: &mut Analyzer<'a>) -> Entity<'a> {
+  fn property_key(self, analyzer: &mut Analyzer<'a>, dep: AstKind2<'a>) -> Entity<'a> {
     if matches!(self.node, MemberExpression::ComputedMemberExpression(_)) {
       if self.object.test_nullish() != Some(true)
         && self.key.test_nullish() != Some(true)
         && self.key.test_typeof().intersects(TypeofResult::Object | TypeofResult::Function)
       {
         // Keep the access when converting the key can call user code.
-        analyzer.include((
-          AstKind2::MemberExpression(self.node),
-          self.object.get_shallow_dep(analyzer.factory),
-          self.key,
-        ));
+        analyzer.include((dep, self.object.get_shallow_dep(analyzer.factory), self.key));
         analyzer.global_effect();
       }
       let key = self.key.coerce_property_key(analyzer);
@@ -42,8 +38,8 @@ impl<'a> MemberExpressionReference<'a> {
   }
 
   pub fn read(self, analyzer: &mut Analyzer<'a>) -> Entity<'a> {
-    let key = self.property_key(analyzer);
     let dep = AstKind2::MemberExpression(self.node);
+    let key = self.property_key(analyzer, dep);
     if self.node.object().is_super()
       && let Some(base) = self.object.as_object()
     {
@@ -60,8 +56,8 @@ impl<'a> MemberExpressionReference<'a> {
   }
 
   pub fn write(self, analyzer: &mut Analyzer<'a>, value: Entity<'a>) {
-    let key = self.property_key(analyzer);
     let dep = AstKind2::MemberExpression(self.node);
+    let key = self.property_key(analyzer, dep);
     let object = self.object;
 
     analyzer.add_assoc_dep(dep, object.get_shallow_dep(analyzer.factory));
@@ -74,6 +70,20 @@ impl<'a> MemberExpressionReference<'a> {
     } else {
       object.set_property(analyzer, dep, key, value);
     }
+  }
+
+  fn delete(self, analyzer: &mut Analyzer<'a>, dep: AstKind2<'a>) {
+    let key = self.property_key(analyzer, dep);
+    if !self.node.optional() && self.object.test_nullish() != Some(false) {
+      // The computed key is evaluated before a nullish base throws.
+      analyzer.include((
+        dep,
+        self.object.get_shallow_dep(analyzer.factory),
+        self.key.get_shallow_dep(analyzer.factory),
+      ));
+      analyzer.global_effect();
+    }
+    self.object.delete_property(analyzer, dep, key);
   }
 }
 
@@ -94,13 +104,41 @@ impl<'a> Analyzer<'a> {
     node: &'a MemberExpression<'a>,
   ) -> MemberExpressionReadResult<'a> {
     let (scope_count, object, undefined) = self.exec_member_expression_object_in_chain(node)?;
-    let key = self.exec_member_key(node, None);
+    let key = self.exec_member_key(node, None::<Entity<'a>>);
     let value = MemberExpressionReference { node, object, key }.read(self);
 
     Ok((scope_count, value, undefined, object))
   }
 
-  pub(super) fn exec_member_expression_object_in_chain(
+  pub(super) fn exec_member_expression_delete(
+    &mut self,
+    node: &'a MemberExpression<'a>,
+    dep: AstKind2<'a>,
+  ) -> Entity<'a> {
+    let Ok((scope_count, object, undefined)) = self.exec_member_expression_object_in_chain(node)
+    else {
+      return self.factory.r#true;
+    };
+
+    if matches!(node, MemberExpression::PrivateFieldExpression(_)) {
+      self.add_diagnostic("SyntaxError: private fields can't be deleted");
+      self.include_atom(dep);
+    } else {
+      // A key's effects must stay inside any preceding optional guard.
+      let guard = undefined.map(|_| (dep, object.get_shallow_dep(self.factory)));
+      let key = self.exec_member_key(node, guard);
+      MemberExpressionReference { node, object, key }.delete(self, dep);
+    }
+    self.pop_multiple_cf_scopes(scope_count);
+
+    if self.is_included(dep) {
+      self.factory.computed(self.factory.unknown_boolean, dep)
+    } else {
+      self.factory.r#true
+    }
+  }
+
+  fn exec_member_expression_object_in_chain(
     &mut self,
     node: &'a MemberExpression<'a>,
   ) -> Result<(usize, Entity<'a>, Option<Entity<'a>>), Entity<'a>> {
@@ -154,7 +192,7 @@ impl<'a> Analyzer<'a> {
   fn exec_member_key(
     &mut self,
     node: &'a MemberExpression<'a>,
-    dep: Option<Entity<'a>>,
+    dep: Option<impl DepTrait<'a> + 'a>,
   ) -> Entity<'a> {
     match node {
       MemberExpression::ComputedMemberExpression(node) => {

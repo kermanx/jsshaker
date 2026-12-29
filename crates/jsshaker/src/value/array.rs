@@ -282,6 +282,17 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
       return escaped::delete_property(analyzer, dep, key);
     }
 
+    // Array length is non-configurable, even when its value is writable.
+    if key.test_typeof().contains(TypeofResult::String)
+      && key.get_literals(analyzer).is_none_or(|keys| {
+        keys
+          .into_iter()
+          .any(|key| matches!(key, LiteralValue::String(k, _) if k.as_str() == "length"))
+      })
+    {
+      escaped::delete_property(analyzer, dep, key);
+    }
+
     let (is_exhaustive, _, exec_deps) = self.prepare_mutation(analyzer, dep);
 
     if is_exhaustive {

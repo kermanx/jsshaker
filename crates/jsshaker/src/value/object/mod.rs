@@ -59,6 +59,8 @@ pub struct ObjectValue<'a> {
   /// A built-in object is usually immutable
   pub immutable: bool,
   pub is_builtin_function: bool,
+  /// Operations that may have established non-configurable properties.
+  non_configurable_dep: Cell<Option<Dep<'a>>>,
 
   pub included: Cell<bool>,
   pub included_as_prototype: Cell<bool>,
@@ -86,6 +88,7 @@ impl<'a> ValueTrait<'a> for ObjectValue<'a> {
     use_included_flag!(self);
 
     self.include_as_prototype(analyzer);
+    analyzer.include(self.non_configurable_dep.get());
 
     self.keyed.borrow_mut().clear();
     self.unknown.replace_with(|_| ObjectProperty::new_in(analyzer.allocator));
@@ -403,6 +406,7 @@ impl<'a> Analyzer<'a> {
       id: self.factory.alloc_object_id(),
       immutable: false,
       is_builtin_function: false,
+      non_configurable_dep: Cell::new(None),
       included: Cell::new(false),
       included_as_prototype: Cell::new(false),
       // deps: Default::default(),
@@ -428,6 +432,7 @@ impl<'a> Analyzer<'a> {
     let group = self.mangler.use_prototype_group(mangle_node);
     let prototype = self
       .new_empty_object(ObjectPrototype::Builtin(&self.builtins.prototypes.object), Some(group));
+    statics.non_configurable_dep.set(Some(self.factory.no_dep));
     statics.keyed.borrow_mut().insert(
       PropertyKeyValue::String(builtin_atom!("prototype")),
       ObjectProperty {
@@ -460,6 +465,7 @@ impl<'a> crate::analyzer::Factory<'a> {
       id: self.alloc_object_id(),
       immutable: true,
       is_builtin_function: false,
+      non_configurable_dep: Cell::new(None),
       included: Cell::new(false),
       included_as_prototype: Cell::new(false),
       cf_scope: (self.root_cf_scope.unwrap(), 0),
