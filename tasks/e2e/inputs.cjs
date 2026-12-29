@@ -93,7 +93,8 @@ test("minification keeps legal notices and bundler annotations", () => {
     export const load = () => import(/* @vite-ignore */ "./chunk.js");`;
   assert.equal(single(source, { minify: true }).output.code,
     "/*! @license keep */\nexport const load=()=>import(\n/* @vite-ignore */\n`./chunk.js`);");
-  assert.match(single(source, {}).output.code, /API docs[\s\S]*implementation/);
+  assert.deepEqual(single(source, {}).output.code.split("\n").slice(0, 3),
+    ["/*! @license keep */", "/** API docs */", "// implementation"]);
 });
 
 test("minification keeps names inferred from parameter defaults", () => {
