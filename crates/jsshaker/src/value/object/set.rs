@@ -16,6 +16,26 @@ pub struct PendingSetter<'a> {
 }
 
 impl<'a> ObjectValue<'a> {
+  // An assignment rejected by an own or inherited descriptor can throw in
+  // strict mode. In sloppy mode it must not create a shadowing data property.
+  fn may_reject_write(&self, key: PropertyKeyValue<'a>) -> bool {
+    let mut object = self;
+    loop {
+      if let Some(property) = object.keyed.borrow().get(&key) {
+        if property.possible_values.iter().any(|v| {
+          matches!(v, ObjectPropertyValue::Field(_, true) | ObjectPropertyValue::Property(_, None))
+        }) {
+          return true;
+        }
+        if property.definite {
+          return false;
+        }
+      }
+      let ObjectPrototype::Custom(proto) = object.prototype.get() else { return false };
+      object = proto;
+    }
+  }
+
   pub fn set_property(
     &'a self,
     analyzer: &mut Analyzer<'a>,
@@ -34,7 +54,11 @@ impl<'a> ObjectValue<'a> {
     let (target_depth, is_exhaustive, mut non_det, deps) = self.prepare_mutation(analyzer, dep);
     let key_literals = key.get_literals(analyzer);
 
-    if is_exhaustive && key_literals.is_none() {
+    if is_exhaustive && key_literals.is_none()
+      || key_literals
+        .as_ref()
+        .is_some_and(|keys| keys.into_iter().any(|&k| self.may_reject_write(k.into())))
+    {
       self.include(analyzer);
       return escaped::set_property(analyzer, dep, key, value);
     }
@@ -68,6 +92,16 @@ impl<'a> ObjectValue<'a> {
 
         let target = ReadWriteTarget::ObjectField(self.object_id(), key_str);
         let exists = if let Some(property) = keyed.get_mut(&key_str) {
+          if !property.definite && !property.enumerable {
+            // Assignment after deletion creates an enumerable field. If deletion
+            // was conditional, the old descriptor might still be in force.
+            if !property.possible_values.is_empty() {
+              drop(keyed);
+              self.include(analyzer);
+              return escaped::set_property(analyzer, dep, key, value);
+            }
+            property.enumerable = true;
+          }
           if property.set(
             analyzer,
             is_exhaustive,
@@ -228,8 +262,8 @@ impl<'a> ObjectValue<'a> {
           }
           let mangling_dep = key_atom.map(|atom| property.make_mangling_dep(key, atom));
           let found = property.lookup_setters(analyzer, mangling_dep, setters);
-          if property.definite && found.must_found() {
-            return Found::True;
+          if property.definite {
+            return found;
           }
           if found == Found::False { Found::False } else { Found::Unknown }
         } else {

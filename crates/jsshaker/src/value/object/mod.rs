@@ -249,6 +249,9 @@ impl<'a> ValueTrait<'a> for ObjectValue<'a> {
     }
 
     for (key, property) in self.keyed.borrow_mut().iter_mut() {
+      if !property.enumerable {
+        continue;
+      }
       let key_entity = property.key.unwrap_or_else(|| {
         if let PropertyKeyValue::String(key) = key {
           analyzer.factory.string(*key, property.mangling)

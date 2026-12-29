@@ -1,0 +1,75 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/property_descriptors.js
+---
+const target = {};
+Object.defineProperty(target, "x", {
+	get() {
+		console.log("get");
+		return this.value + 1;
+	},
+	set(value) {
+		console.log("set");
+		this.value = value;
+	}
+});
+target.x = 2;
+console.log(target.x);
+console.log(Object.hasOwn({ ...target }, "x"));
+Object.defineProperty({}, "x", { get value() {
+	console.log("read descriptor");
+	return 1;
+} });
+const descriptor = new Proxy({ value: 5 }, { get(target, key) {
+	console.log(key);
+	return Reflect.get(target, key);
+} });
+const object = {};
+Object.defineProperty(object, "x", descriptor);
+console.log(object.x);
+console.log(2);
+const hidden = {};
+Object.defineProperty(hidden, "x", {
+	value: 1,
+	configurable: true
+});
+delete hidden.x;
+hidden.x = 2;
+for (__unused__ in hidden) console.log("x");
+console.log({ ...hidden }.x);
+const proto = {};
+Object.defineProperty(proto, "x", {
+	get() {
+		console.log("read");
+		return 4;
+	},
+	set(v) {
+		console.log("write", v);
+	}
+});
+const node = Object.create(proto);
+function update() {
+	node.x = (node.x, 11);
+}
+update();
+console.log(node.x);
+const child = Object.create({ get x() {
+	return 6;
+} });
+try {
+	child.x = 10;
+} catch {
+	console.log("getter only");
+}
+console.log(child.x, Object.hasOwn(child, "x"));
+const fixed = {};
+Object.defineProperty(fixed, "x", { value: 7 });
+try {
+	fixed.x = 3;
+} catch {
+	console.log("readonly");
+}
+console.log(fixed.x);
+console.log(8, 1);
+var __unused__;

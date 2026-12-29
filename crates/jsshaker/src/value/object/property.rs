@@ -255,10 +255,10 @@ impl<'a> ObjectProperty<'a> {
         });
         found_setter = true;
       } else {
-        found_others = false;
+        found_others = true;
       }
     }
-    if found_others { Found::Unknown } else { Found::known(found_setter) }
+    if found_setter && found_others { Found::Unknown } else { Found::known(found_setter) }
   }
 
   pub fn delete(&mut self, non_det: bool, dep: Dep<'a>) {
