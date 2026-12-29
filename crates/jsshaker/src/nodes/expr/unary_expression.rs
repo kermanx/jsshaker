@@ -1,46 +1,26 @@
 use oxc::{
   allocator,
-  ast::ast::{Expression, UnaryExpression, UnaryOperator},
-  span::SPAN,
+  ast::{
+    ast::{ChainElement, Expression, MemberExpression, UnaryExpression, UnaryOperator},
+    match_member_expression,
+  },
+  span::{SPAN, Span},
 };
 use oxc_ecmascript::ToInt32;
 
 use crate::{
-  analyzer::Analyzer, ast::AstKind2, build_effect, entity::Entity, transformer::Transformer,
-  value::LiteralValue,
+  analyzer::Analyzer,
+  ast::AstKind2,
+  build_effect,
+  entity::Entity,
+  transformer::Transformer,
+  value::{LiteralValue, TypeofResult},
 };
 
 impl<'a> Analyzer<'a> {
   pub fn exec_unary_expression(&mut self, node: &'a UnaryExpression) -> Entity<'a> {
     if node.operator == UnaryOperator::Delete {
-      let dep = AstKind2::UnaryExpression(node);
-
-      match &node.argument {
-        Expression::StaticMemberExpression(node) => {
-          let object = self.exec_expression(&node.object);
-          let key = self.exec_identifier_name(&node.property);
-          object.delete_property(self, dep, key)
-        }
-        Expression::PrivateFieldExpression(node) => {
-          self.add_diagnostic("SyntaxError: private fields can't be deleted");
-          let _object = self.exec_expression(&node.object);
-          self.include_atom(dep);
-        }
-        Expression::ComputedMemberExpression(node) => {
-          let object = self.exec_expression(&node.object);
-          let key = self.exec_expression(&node.expression).coerce_property_key(self);
-          object.delete_property(self, dep, key)
-        }
-        Expression::Identifier(_node) => {
-          self.add_diagnostic("SyntaxError: Delete of an unqualified identifier in strict mode");
-          self.include_atom(dep);
-        }
-        expr => {
-          self.exec_expression(expr);
-        }
-      };
-
-      return self.factory.r#true;
+      return self.exec_delete_expression(node);
     }
 
     let argument = self.exec_expression(&node.argument);
@@ -93,6 +73,55 @@ impl<'a> Analyzer<'a> {
       UnaryOperator::Delete => unreachable!(),
     }
   }
+
+  fn exec_delete_expression(&mut self, node: &'a UnaryExpression<'a>) -> Entity<'a> {
+    let dep = AstKind2::UnaryExpression(node);
+    if let Some((member, _)) = get_delete_member(&node.argument) {
+      let Ok((scope_count, object, undefined)) =
+        self.exec_member_expression_object_in_chain(member)
+      else {
+        return self.factory.r#true;
+      };
+
+      match member {
+        MemberExpression::ComputedMemberExpression(member) => {
+          // Keep the optional chain around a key whose evaluation has effects.
+          let guard = undefined.map(|_| (dep, object.get_shallow_dep(self.factory)));
+          let key = self.exec_expression_with_dependency(&member.expression, guard);
+          if object.test_nullish() != Some(true)
+            && key.test_typeof().intersects(TypeofResult::Object | TypeofResult::Function)
+          {
+            // Converting an object key can invoke user code.
+            self.include((dep, object.get_shallow_dep(self.factory), key));
+            self.global_effect();
+          }
+          let key = key.coerce_property_key(self);
+          self.add_key_dep(key);
+          object.delete_property(self, dep, key);
+        }
+        MemberExpression::StaticMemberExpression(member) => {
+          let key = self.exec_identifier_name(&member.property);
+          object.delete_property(self, dep, key);
+        }
+        MemberExpression::PrivateFieldExpression(_) => {
+          self.add_diagnostic("SyntaxError: private fields can't be deleted");
+          self.include_atom(dep);
+        }
+      }
+      self.pop_multiple_cf_scopes(scope_count);
+
+      if self.is_included(dep) {
+        return self.factory.computed(self.factory.unknown_boolean, dep);
+      }
+    } else if matches!(node.argument.without_parentheses(), Expression::Identifier(_)) {
+      self.add_diagnostic("SyntaxError: Delete of an unqualified identifier in strict mode");
+      self.include_atom(dep);
+    } else {
+      self.exec_expression(&node.argument);
+    }
+
+    self.factory.r#true
+  }
 }
 
 impl<'a> Transformer<'a> {
@@ -104,54 +133,7 @@ impl<'a> Transformer<'a> {
     let UnaryExpression { span, operator, argument } = node;
 
     if *operator == UnaryOperator::Delete {
-      return if self.is_included(AstKind2::UnaryExpression(node)) {
-        let argument = match &node.argument {
-          Expression::StaticMemberExpression(node) => {
-            let object = self.transform_expression(&node.object, true).unwrap();
-            Expression::from(self.ast.member_expression_static(
-              node.span,
-              object,
-              self.transform_identifier_name(&node.property),
-              node.optional,
-            ))
-          }
-          Expression::PrivateFieldExpression(node) => {
-            let object = self.transform_expression(&node.object, true).unwrap();
-            Expression::from(self.ast.member_expression_private_field_expression(
-              node.span,
-              object,
-              self.transform_private_identifier(&node.field, true).unwrap(),
-              node.optional,
-            ))
-          }
-          Expression::ComputedMemberExpression(node) => {
-            let object = self.transform_expression(&node.object, true).unwrap();
-            let property = self.transform_expression(&node.expression, true).unwrap();
-            self.record_dynamic_property_key();
-            Expression::from(self.ast.member_expression_computed(
-              node.span,
-              object,
-              property,
-              node.optional,
-            ))
-          }
-          Expression::Identifier(node) => Expression::Identifier(self.clone_node(node)),
-          node => self.clone_node(node),
-        };
-        Some(self.ast.expression_unary(*span, *operator, argument))
-      } else {
-        let expr = self.transform_expression(argument, false);
-        if need_val {
-          Some(build_effect!(
-            &self.ast,
-            *span,
-            self.transform_expression(argument, false);
-            self.ast.expression_boolean_literal(SPAN, true)
-          ))
-        } else {
-          expr
-        }
-      };
+      return self.transform_delete_expression(node, need_val);
     }
 
     let transformed_argument =
@@ -180,6 +162,62 @@ impl<'a> Transformer<'a> {
       },
       UnaryOperator::Delete => unreachable!(),
     }
+  }
+
+  fn transform_delete_expression(
+    &self,
+    node: &'a UnaryExpression<'a>,
+    need_val: bool,
+  ) -> Option<Expression<'a>> {
+    let need_delete = self.is_included(AstKind2::UnaryExpression(node));
+    let effects = if let Some((member, chain_span)) = get_delete_member(&node.argument) {
+      match self.transform_member_expression_read_in_chain(member, need_delete) {
+        Ok(Some(argument)) if need_delete => {
+          if matches!(member, MemberExpression::ComputedMemberExpression(_)) {
+            self.record_dynamic_property_key();
+          }
+          let argument = if let Some(span) = chain_span {
+            self.ast.expression_chain(span, argument.into_chain_element().unwrap())
+          } else {
+            argument
+          };
+          return Some(self.ast.expression_unary(node.span, node.operator, argument));
+        }
+        Ok(effects) | Err(effects) => effects,
+      }
+    } else if need_delete {
+      let argument = self.clone_node(&node.argument);
+      return Some(self.ast.expression_unary(node.span, node.operator, argument));
+    } else {
+      self.transform_expression(&node.argument, false)
+    };
+
+    if need_val {
+      Some(build_effect!(
+        self.ast,
+        node.span,
+        effects;
+        self.ast.expression_boolean_literal(SPAN, true)
+      ))
+    } else {
+      effects
+    }
+  }
+}
+
+fn get_delete_member<'a>(
+  expression: &'a Expression<'a>,
+) -> Option<(&'a MemberExpression<'a>, Option<Span>)> {
+  let expression = expression.without_parentheses();
+  match expression {
+    match_member_expression!(Expression) => Some((expression.to_member_expression(), None)),
+    Expression::ChainExpression(node) => match &node.expression {
+      match_member_expression!(ChainElement) => {
+        Some((node.expression.to_member_expression(), Some(node.span)))
+      }
+      _ => None,
+    },
+    _ => None,
   }
 }
 

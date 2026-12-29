@@ -1,0 +1,24 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/delete_optional_chain.js
+---
+effect(false);
+const nested = { get a() {
+	effect("middle");
+	return;
+} };
+effect((nested.a, effect("key"), true));
+effect(true);
+export function remove(o) {
+	return delete o?.nested[effect("conditional key"), "x"];
+}
+export function removeAfterChain(o) {
+	return delete (o?.nested).x;
+}
+const computedKey = { toString() {
+	effect("coercion");
+	return "x";
+} };
+const computed = {};
+effect(delete computed[computedKey]);
