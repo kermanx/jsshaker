@@ -222,13 +222,7 @@ impl DeclarationKind {
   }
 
   pub fn is_redeclarable(self) -> bool {
-    matches!(
-      self,
-      DeclarationKind::Var
-        | DeclarationKind::UntrackedVar
-        | DeclarationKind::Function
-        | DeclarationKind::Class
-    )
+    matches!(self, DeclarationKind::Var | DeclarationKind::UntrackedVar | DeclarationKind::Function)
   }
 
   pub fn is_shadowable(self) -> bool {

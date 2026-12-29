@@ -1,0 +1,20 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/lexical_initialization.js
+---
+function visit(first) {
+	if (!first) count;
+	let count;
+	while (more());
+}
+if (read) {
+	visit(true);
+	visit(false);
+} else if (write) {
+	value = effect();
+	let value;
+} else {
+	Item = effect();
+	class Item {}
+}
