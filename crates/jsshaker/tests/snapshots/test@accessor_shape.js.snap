@@ -1,0 +1,20 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/accessor_shape.js
+---
+const obj = {
+	set x(__unused_A1CB) {},
+	y: 1
+};
+log(obj[flag ? "x" : "y"], { ...obj });
+const paired = {
+	set n(__unused_CD1E) {
+		log(3);
+	},
+	get n() {
+		return 2;
+	}
+};
+paired.n = 3;
+log(Object.keys(paired));
