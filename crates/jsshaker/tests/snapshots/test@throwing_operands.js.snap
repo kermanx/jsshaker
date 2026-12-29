@@ -1,0 +1,20 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/throwing_operands.js
+---
+function clip(a) {
+	return Math.max(a.x, (void 0).x);
+}
+export function draw(a) {
+	return clip(a);
+}
+export function read(key) {
+	consume(null[key].value());
+}
+export function build() {
+	consume(new (void 0)());
+}
+export function invoke() {
+	consume(3());
+}
