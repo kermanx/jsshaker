@@ -65,7 +65,10 @@ impl<'a> Transformer<'a> {
             let need_value = self.is_included(AstKind2::ObjectProperty(node));
             let need_key = need_value || self.is_included(AstKind2::ObjectPropertyKey(node));
 
-            let transformed_value = self.transform_initializer(value, need_value);
+            // A setter without a getter reads as undefined. A numeric
+            // placeholder would also overwrite a paired accessor.
+            let keep_accessor = need_key && *kind != PropertyKind::Init;
+            let transformed_value = self.transform_initializer(value, need_value || keep_accessor);
 
             if let Some(mut transformed_value) = transformed_value {
               if *kind == PropertyKind::Set {
