@@ -1,0 +1,20 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/recursive_dispatch.js
+---
+function left(items, f) {
+	return f(items[0]);
+}
+function right(items, f) {
+	return f(items[1]);
+}
+function map(items, f) {
+	return (choose ? left : right)(items, f);
+}
+function walk(x) {
+	if (x.children) return map(x.children, walk);
+	return x;
+}
+expose(right);
+log(walk(root));

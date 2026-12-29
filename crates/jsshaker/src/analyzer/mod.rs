@@ -55,6 +55,7 @@ pub struct Analyzer<'a> {
   pub mangler: Mangler<'a>,
   // Replaying an invalidated callback starts a separate call chain.
   pub callback_base: Option<usize>,
+  pub widening_base: usize,
   pub pending_deps: FxHashSet<ExhaustiveCallback<'a>>,
   pub diagnostics: BTreeSet<String>,
   aborted: bool,
@@ -90,6 +91,7 @@ impl<'a> Analyzer<'a> {
       folder: ConstantFolder::new(allocator),
       mangler,
       callback_base: None,
+      widening_base: 0,
       pending_deps: Default::default(),
       diagnostics: Default::default(),
       aborted: false,
