@@ -182,6 +182,20 @@ impl<'a> Analyzer<'a> {
     }
   }
 
+  // Deleting an own namespace key must still throw in the emitted graph.
+  pub fn include_namespace_key(&mut self, id: ModuleId, name: Atom<'a>) -> Option<bool> {
+    let link = self.export_link(id, name);
+    match link.binding {
+      Binding::Ambiguous | Binding::Missing => Some(false),
+      Binding::External => None,
+      _ => {
+        let value = self.read_link(link, true);
+        self.include(value);
+        Some(true)
+      }
+    }
+  }
+
   pub fn include_exports(&mut self, id: ModuleId) {
     let mut pending = vec![id];
     while let Some(id) = pending.pop() {

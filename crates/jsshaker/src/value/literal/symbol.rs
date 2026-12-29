@@ -5,6 +5,8 @@ use rustc_hash::FxHashMap;
 
 use super::LiteralValue;
 
+pub(crate) const TO_STRING_TAG: usize = 11;
+
 pub struct SymbolRegistry<'a> {
   counter: Cell<usize>,
   global_symbols: RefCell<FxHashMap<&'a str, &'a LiteralValue<'a>>>,
@@ -44,7 +46,7 @@ impl<'a> SymbolRegistry<'a> {
 
 #[macro_export]
 macro_rules! builtin_symbol {
-  ($n:literal) => {{
+  ($n:expr) => {{
     use $crate::value::LiteralValue;
     const V: LiteralValue = LiteralValue::Symbol(oxc::semantic::SymbolId::from_usize($n));
     (&V).into()

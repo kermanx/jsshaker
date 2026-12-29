@@ -1,0 +1,25 @@
+---
+source: crates/jsshaker/tests/live_bindings.rs
+expression: "format!(\"diagnostics: {:?}\\nentry:\\n{}dep:\\n{}\", result.diagnostics,\nresult.codegen_return[\"entry.mjs\"].code,\nresult.codegen_return[\"dep.mjs\"].code,)"
+---
+diagnostics: {}
+entry:
+import * as ns from "./dep.mjs";
+console.log((Symbol.toStringTag, "Module"), (Symbol.iterator, void 0));
+try {
+	ns.value = rhs();
+} catch (e) {
+	console.log(e.name);
+}
+try {
+	delete ns.value;
+} catch (e) {
+	console.log(e.name);
+}
+try {
+	delete ns[Symbol.toStringTag];
+} catch (e) {
+	console.log(e.name);
+}
+dep:
+export const value = 1;
