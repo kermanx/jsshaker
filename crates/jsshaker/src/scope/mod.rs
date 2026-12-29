@@ -144,7 +144,8 @@ impl<'a> Analyzer<'a> {
     deps: DepVec<'a>,
     non_det: bool,
   ) -> usize {
-    self.scoping.cf.push(CfScope::new(kind, deps, non_det));
+    let version = self.cf_scope().version;
+    self.scoping.cf.push(CfScope::new(kind, deps, non_det), version);
     self.scoping.cf.current_depth()
   }
 
