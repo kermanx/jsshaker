@@ -90,20 +90,7 @@ impl<'a> FunctionValue<'a> {
     if analyzer.analysis_aborted() {
       return analyzer.factory.unknown;
     }
-    let ret_val = if IS_CTOR {
-      let typeof_ret = ret_val.test_typeof();
-      match (
-        typeof_ret.intersects(TypeofResult::Object | TypeofResult::Function),
-        typeof_ret.intersects(TypeofResult::_Primitive),
-      ) {
-        (true, true) => analyzer.factory.union((ret_val, this)),
-        (true, false) => ret_val,
-        (false, true) => this,
-        (false, false) => analyzer.factory.never,
-      }
-    } else {
-      ret_val
-    };
+    let ret_val = if IS_CTOR { analyzer.constructor_result(ret_val, this) } else { ret_val };
 
     if let Some(cache_key) = cache_key {
       let has_global_effects = analyzer.is_included(call_id);

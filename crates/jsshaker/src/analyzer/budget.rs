@@ -81,6 +81,7 @@ mod tests {
 
   #[test]
   fn recursive_calls_unwind_all_scopes() {
+    insta::allow_duplicates! {
     for source in [
       "function a(){return b()} function b(){return a()} a()",
       "const apply = (() => {}).apply, args = [apply, null]; args[1] = args; apply.apply(apply, args)",
@@ -92,12 +93,13 @@ mod tests {
       analyzer.post_analysis();
 
       assert!(analyzer.analysis_aborted());
-      assert!(analyzer.diagnostics.first().unwrap().contains("maximum call depth"));
+      assert_snapshot!(analyzer.diagnostics.first().unwrap(), @"Analysis exceeded the maximum call depth of 256");
       assert_eq!(analyzer.budget.depth, 0);
       assert!(analyzer.scoping.call.is_empty());
       assert!(analyzer.scoping.variable.top().is_none());
       assert_eq!(analyzer.scoping.cf.current_depth(), 0);
       assert!(analyzer.span_stack.is_empty());
+    }
     }
   }
 
@@ -120,6 +122,8 @@ mod tests {
       @"Analysis stopped because the total work limit was exceeded; try_catch=Some(1); cf_depth=0"
     );
     assert!(!analyzer.call_exhaustive_callbacks());
+    analyzer.abort_analysis("another failure");
+    assert_eq!(analyzer.diagnostics.len(), 1);
   }
 
   #[test]
@@ -159,17 +163,5 @@ mod tests {
       analyzer.diagnostics.first().unwrap(),
       @"Analysis stopped because the total work limit was exceeded"
     );
-  }
-
-  #[test]
-  fn total_work_limit_is_shared_and_keeps_the_first_failure() {
-    let allocator = Allocator::default();
-    let mut analyzer = analyzer(&allocator, "");
-    analyzer.budget.remaining = 1;
-    assert!(analyzer.analysis_step());
-    analyzer.exec_loop(|_| panic!("out of budget"));
-    analyzer.abort_analysis("another failure");
-    assert_eq!(analyzer.diagnostics.len(), 1);
-    assert!(analyzer.diagnostics.first().unwrap().contains("total work limit"));
   }
 }

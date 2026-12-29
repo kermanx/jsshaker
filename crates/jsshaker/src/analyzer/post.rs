@@ -12,23 +12,16 @@ impl Analyzer<'_> {
     self.include_exports(ModuleId::new(0));
 
     while self.analysis_step() {
-      // A dynamic import runs after its caller, including when discovered by a callback.
-      // Promise resolution can observe namespace exports (including a callable `then`).
-      // Drain the whole dynamic graph here; a long acyclic import chain is work,
-      // not failure to converge. Each module still consumes the shared budget.
-      while !self.modules.dynamic_imports.is_empty() {
-        for id in std::mem::take(&mut self.modules.dynamic_imports) {
-          if !self.analysis_step() {
-            break;
-          }
-          self.push_non_det_cf_scope();
-          self.exec_module(id);
-          self.include_exports(id);
-          self.pop_cf_scope();
+      // Each module enters the queue at most once. Drain newly discovered
+      // targets in request order without charging graph depth as replay rounds.
+      while let Some(id) = self.modules.dynamic_imports.pop_front() {
+        if !self.analysis_step() {
+          return;
         }
-      }
-      if self.analysis_aborted() {
-        break;
+        self.push_non_det_cf_scope();
+        self.exec_module(id);
+        self.include_exports(id);
+        self.pop_cf_scope();
       }
       let mut dirty = false;
       dirty |= self.call_exhaustive_callbacks();
