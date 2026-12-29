@@ -57,6 +57,8 @@ pub struct VariableScope<'a> {
   pub super_class: Option<Entity<'a>>,
   pub static_super: bool,
   pub derived: Option<&'a DerivedConstructor<'a>>,
+  pub private_scope_id: Option<usize>,
+  pub private_names: allocator::HashSet<'a, &'a str>,
 }
 
 impl fmt::Debug for VariableScope<'_> {
@@ -79,6 +81,8 @@ impl<'a> VariableScope<'a> {
       super_class: None,
       static_super: false,
       derived: None,
+      private_scope_id: None,
+      private_names: allocator::HashSet::new_in(allocator),
     }
   }
 }

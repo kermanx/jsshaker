@@ -15,7 +15,21 @@ impl<'a> Analyzer<'a> {
     self.factory.computed(
       self.exec_mangable_static_string(
         AstKind2::PrivateIdentifier(node),
-        escape_private_identifier_name(node.name.as_str()),
+        escape_private_identifier_name(
+          node.name.as_str(),
+          self
+            .scoping
+            .variable
+            .iter_rev()
+            .find_map(|scope| {
+              if scope.private_names.contains(node.name.as_str()) {
+                scope.private_scope_id
+              } else {
+                None
+              }
+            })
+            .unwrap_or_default(),
+        ),
       ),
       AstKind2::PrivateIdentifier(node),
     )

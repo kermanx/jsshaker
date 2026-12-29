@@ -36,6 +36,15 @@ impl<'a> Analyzer<'a> {
     }));
 
     let class_scope = self.push_variable_scope();
+    let private_scope_id = self.scoping.private_scope_counter;
+    self.scoping.private_scope_counter += 1;
+    self.variable_scope_mut().private_scope_id = Some(private_scope_id);
+    self.variable_scope_mut().private_names.extend(node.body.body.iter().filter_map(|element| {
+      match element.property_key() {
+        Some(PropertyKey::PrivateIdentifier(identifier)) => Some(identifier.name.as_str()),
+        _ => None,
+      }
+    }));
     if let Some(id) = &node.id {
       self.declare_binding_identifier(id, None, DeclarationKind::NamedFunctionInBody);
     }

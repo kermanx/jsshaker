@@ -2,8 +2,8 @@ use crate::value::PropertyKeyValue;
 
 const PRIVATE_IDENTIFIER_PREFIX: &str = "__#private__";
 
-pub fn escape_private_identifier_name(name: &str) -> String {
-  format!("{}{}", PRIVATE_IDENTIFIER_PREFIX, name)
+pub fn escape_private_identifier_name(name: &str, scope_id: usize) -> String {
+  format!("{}${}_{}", PRIVATE_IDENTIFIER_PREFIX, scope_id, name)
 }
 
 pub fn unescape_private_identifier_name(name: &str) -> &str {
