@@ -74,6 +74,7 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
   if config.enabled {
     // Step 1: Analyze
     let Analyzer {
+      vfs,
       modules,
       diagnostics,
       folder,
@@ -120,6 +121,15 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
       };
 
       codegen_return.insert(path.to_string(), generate(&path, program));
+    }
+    // Only a runtime import can tell whether these files are reachable. Emit
+    // them without linking or shaking their imports and exports.
+    for path in modules.opaque_candidates {
+      if !codegen_return.contains_key(&path)
+        && let Ok(parsed) = module::parse_source(&allocator, &*vfs, &path, config, false)
+      {
+        codegen_return.insert(path.clone(), generate(&path, parsed.program));
+      }
     }
     JsShakerReturn {
       codegen_return,

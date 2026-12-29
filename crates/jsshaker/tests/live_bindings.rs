@@ -401,7 +401,11 @@ fn dynamic_template_matches_all_static_parts() {
 fn dynamic_import_fallback_preserves_possible_targets_and_runtime_rejections() {
   let result = shake(
     "import('./missing.mjs').catch(report); import(choose())",
-    &[("a.mjs", "log('a')"), ("b.mjs", "log('b')"), ("data.txt", "not a module")],
+    &[
+      ("a.mjs", "log('a')"),
+      ("b.mjs", "import './not-installed.mjs'"),
+      ("data.txt", "not a module"),
+    ],
   );
   assert_snapshot!(format!("{}\n{}", emitted_paths(&result), result.codegen_return["entry.mjs"].code), @r#"
     a.mjs b.mjs entry.mjs
