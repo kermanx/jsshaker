@@ -103,6 +103,7 @@ pub struct ModuleInfo<'a> {
   pub reexport_unknown: bool,
   pub exports_included: bool,
   async_observable: bool,
+  async_evaluation: bool,
   lazy_root: Option<ModuleId>,
 
   pub import_meta: Entity<'a>,
@@ -338,6 +339,7 @@ impl<'a> Analyzer<'a> {
       reexport_unknown: false,
       exports_included: false,
       async_observable: false,
+      async_evaluation: false,
       lazy_root: None,
       import_meta,
       module_object: self.factory.alloc(ModuleObjectValue::new(module_id)).into(),
@@ -354,6 +356,7 @@ impl<'a> Analyzer<'a> {
   fn link_modules(&mut self, mut next: usize) {
     let first = next;
     let mut suspending = Vec::new();
+    let mut waiting = Vec::new();
     while next < self.modules.modules.len() && !self.analysis_aborted() {
       let id = ModuleId::from_usize(next);
       next += 1;
@@ -365,6 +368,7 @@ impl<'a> Analyzer<'a> {
       module.lazy_root = (first != 0).then_some(id);
       if has_top_level_await(&module.semantic) {
         suspending.push(id);
+        waiting.push(id);
       }
       let program = module.program;
       let mut seen = FxHashSet::default();
@@ -381,6 +385,9 @@ impl<'a> Analyzer<'a> {
         if let Some(target) = self.resolve_import(id, source.value, false)
           && seen.insert(target)
         {
+          if self.modules.modules[target].async_evaluation {
+            waiting.push(id);
+          }
           self.modules.modules[id].dependencies.push(target);
         }
         if self.analysis_aborted() {
@@ -393,6 +400,25 @@ impl<'a> Analyzer<'a> {
         }
         analyzer.declare_module_hoisted_vars(program, analyzer.module_info().variable_scope);
       });
+    }
+    // Importers also wait for their transitive async dependencies. While
+    // they wait, synchronous siblings can mutate other imports they read.
+    if !waiting.is_empty() {
+      let mut importers = FxHashMap::<ModuleId, Vec<ModuleId>>::default();
+      for module in self.modules.modules.iter().skip(first) {
+        for &dep in &module.dependencies {
+          importers.entry(dep).or_default().push(module.id);
+        }
+      }
+      while let Some(id) = waiting.pop() {
+        let module = &mut self.modules.modules[id];
+        if !module.async_evaluation {
+          module.async_evaluation = true;
+          if let Some(parents) = importers.get(&id) {
+            waiting.extend(parents);
+          }
+        }
+      }
     }
     // A sibling can run during suspension and observe writes to shared
     // dependencies. This applies to both static graphs and import() targets.

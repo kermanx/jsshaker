@@ -301,6 +301,30 @@ fn suspended_siblings_observe_live_state() {
 }
 
 #[test]
+fn importer_waiting_on_transitive_await_sees_sibling_writes() {
+  let result = shake(
+    "import './reader.mjs'; import './writer.mjs'",
+    &[
+      (
+        "reader.mjs",
+        "import {read, n, box, fixed} from './bridge.mjs'; log(read(), n, box.n, fixed)",
+      ),
+      ("bridge.mjs", "import './pause.mjs'; export * from './state.mjs'"),
+      ("pause.mjs", "await 0"),
+      ("writer.mjs", "import {inc} from './state.mjs'; inc()"),
+      (
+        "state.mjs",
+        "export let n=0; export const read=()=>n, box={n:0}, fixed=7; export function inc(){n++;box.n++}",
+      ),
+    ],
+  );
+  assert_snapshot!(result.codegen_return["reader.mjs"].code, @r#"
+    import { read, n, box } from "./bridge.mjs";
+    log(read(), n, box.n, 7);
+    "#);
+}
+
+#[test]
 fn lazy_siblings_can_read_before_or_without_the_writer() {
   let result = shake(
     "export const write = () => import('./write.mjs'), read = () => import('./read.mjs')",
