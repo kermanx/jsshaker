@@ -28,7 +28,7 @@ impl<'a> Builtins<'a> {
       "species" => builtin_symbol!(8),
       "split" => builtin_symbol!(9),
       "toPrimitive" => builtin_symbol!(10),
-      "toStringTag" => builtin_symbol!(11),
+      "toStringTag" => builtin_symbol!(crate::value::literal::symbol::TO_STRING_TAG),
       "unscopables" => builtin_symbol!(12),
       // Static methods
       "for" => self.create_symbol_for_impl(),

@@ -9,7 +9,7 @@ use crate::{
   use_included_flag,
   value::{
     AbstractIterator, ArgumentsValue, EnumeratedProperties, LiteralValue, PropertyKeyValue,
-    TypeofResult, ValueTrait, cacheable::Cacheable, escaped,
+    TypeofResult, ValueTrait, cacheable::Cacheable, escaped, literal::symbol::TO_STRING_TAG,
   },
 };
 
@@ -43,7 +43,11 @@ impl<'a> ValueTrait<'a> for ModuleObjectValue {
           LiteralValue::String(key, _) => {
             result.push(analyzer.get_export_value_by_name(self.module, *key, dep));
           }
-          LiteralValue::Symbol(_key) => todo!(),
+          LiteralValue::Symbol(key) => result.push(if key.index() == TO_STRING_TAG {
+            crate::builtin_string!("Module")
+          } else {
+            analyzer.factory.undefined
+          }),
           _ => unreachable!("Invalid property key"),
         }
       }
@@ -55,16 +59,28 @@ impl<'a> ValueTrait<'a> for ModuleObjectValue {
 
   fn set_property(
     &'a self,
-    _analyzer: &mut Analyzer<'a>,
-    _dep: Dep<'a>,
-    _key: Entity<'a>,
-    _value: Entity<'a>,
+    analyzer: &mut Analyzer<'a>,
+    dep: Dep<'a>,
+    key: Entity<'a>,
+    value: Entity<'a>,
   ) {
-    // Do nothing
+    // A namespace is read-only, including for names that are not exported.
+    escaped::set_property(analyzer, dep, key, value);
+    analyzer.throw_builtin_error("Cannot assign to a module namespace");
   }
 
-  fn delete_property(&'a self, _analyzer: &mut Analyzer<'a>, _dep: Dep<'a>, _key: Entity<'a>) {
-    // Do nothing
+  fn delete_property(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>, key: Entity<'a>) {
+    let own = key.get_literal(analyzer).and_then(|key| match key {
+      LiteralValue::String(name, _) => analyzer.include_namespace_key(self.module, *name),
+      LiteralValue::Symbol(symbol) => Some(symbol.index() == TO_STRING_TAG),
+      _ => unreachable!("Invalid property key"),
+    });
+    match own {
+      Some(false) => return,
+      Some(true) => analyzer.throw_builtin_error("Cannot delete a module namespace property"),
+      None => self.include(analyzer),
+    }
+    escaped::delete_property(analyzer, dep, key);
   }
 
   fn enumerate_properties(

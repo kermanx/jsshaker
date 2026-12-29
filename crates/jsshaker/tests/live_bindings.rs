@@ -261,3 +261,22 @@ fn diamond_aliases_share_a_live_binding_while_spread_copies_its_value() {
     log(0, 1);
     "#);
 }
+
+#[test]
+fn namespace_symbol_reads_and_readonly_mutations() {
+  let result = shake(
+    "import * as ns from './dep.mjs';
+     console.log(ns[Symbol.toStringTag], ns[Symbol.iterator]);
+     try { ns.value = rhs() } catch (e) { console.log(e.name) }
+     try { delete ns.value } catch (e) { console.log(e.name) }
+     try { delete ns[Symbol.toStringTag] } catch (e) { console.log(e.name) }
+     delete ns.missing;",
+    &[("dep.mjs", "export const value = 1; export const unused = 2;")],
+  );
+  assert_snapshot!(format!(
+    "diagnostics: {:?}\nentry:\n{}dep:\n{}",
+    result.diagnostics,
+    result.codegen_return["entry.mjs"].code,
+    result.codegen_return["dep.mjs"].code,
+  ));
+}
