@@ -19,7 +19,7 @@ use crate::{
 
 const MAX_TRACKED_ARRAY_LENGTH: usize = 1024;
 
-fn array_index(key: &str) -> Option<usize> {
+pub(crate) fn array_index(key: &str) -> Option<usize> {
   parse_canonical_index(key).filter(|&index| index < u32::MAX as usize)
 }
 
