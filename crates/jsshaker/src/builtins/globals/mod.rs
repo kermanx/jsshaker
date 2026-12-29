@@ -23,6 +23,10 @@ impl Builtins<'_> {
 
     // Bare global bindings and properties reached through globalThis share one shape.
     let factory = self.factory;
+    if self.config.external_global_writes {
+      self.globals.insert("globalThis", factory.unknown);
+      return;
+    }
     let global = factory.global_namespace(ObjectPrototype::ImplicitOrNull);
     global.init_rest(factory, ObjectPropertyValue::Field(factory.unknown, true));
     self.globals.insert("globalThis", (&*global).into());

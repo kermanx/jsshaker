@@ -33,6 +33,9 @@ pub struct TreeShakeConfig {
   pub mangling: Option<bool>,
   pub branch_folding: bool,
 
+  /// Other chunks may have already replaced the global bindings.
+  #[serde(default)]
+  pub external_global_writes: bool,
   pub unknown_global_side_effects: bool,
   pub preserve_function_name: bool,
   pub preserve_function_length: bool,
@@ -71,6 +74,7 @@ impl TreeShakeConfig {
       mangling: Some(false),
       branch_folding: true,
 
+      external_global_writes: false,
       unknown_global_side_effects: true,
       preserve_function_name: true,
       preserve_function_length: true,

@@ -25,6 +25,7 @@ pub struct Options {
   pub source_type: Option<String>,
 
   pub advanced: Option<bool>,
+  pub external_global_writes: Option<bool>,
   #[napi(ts_type = "'enabled' | 'disabled' | 'all'")]
   pub constant_folding: Option<String>,
   #[napi(ts_type = "'enabled' | 'disabled' | 'only'")]
@@ -109,6 +110,7 @@ fn resolve_options<F: Vfs>(vfs: F, options: Options) -> Result<JsShakerOptions<F
   }
 
   config.advanced = options.advanced.unwrap_or(false);
+  config.external_global_writes = options.external_global_writes.unwrap_or(false);
   if let Some(constant_folding) = options.constant_folding.as_deref() {
     match constant_folding {
       "enabled" => {}

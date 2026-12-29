@@ -38,10 +38,14 @@ export default function rollupPluginJsShaker(
     pluginOptions.include != null || pluginOptions.exclude != null;
   let minify = pluginOptions.minify;
 
-  function options(output: NormalizedOutputOptions): JsShakerOptions {
+  function options(
+    output: NormalizedOutputOptions,
+    externalGlobalWrites: boolean,
+  ): JsShakerOptions {
     return {
       preset: pluginOptions.preset,
       advanced: pluginOptions.advanced,
+      externalGlobalWrites,
       jsx: "react",
       sourceMap: !!output.sourcemap,
       minify:
@@ -62,13 +66,10 @@ export default function rollupPluginJsShaker(
 
   function shakeChunk(
     code: string,
-    outputOptions: NormalizedOutputOptions,
+    config: JsShakerOptions,
     warn: (diagnostic: string) => void,
   ) {
-    const { output, diagnostics } = shakeSingleModule(
-      code,
-      options(outputOptions),
-    );
+    const { output, diagnostics } = shakeSingleModule(code, config);
     reportDiagnostics(diagnostics, warn);
     return output;
   }
@@ -83,7 +84,7 @@ export default function rollupPluginJsShaker(
     },
     renderChunk: {
       order: "post",
-      handler(code, chunk, outputOptions) {
+      handler(code, chunk, outputOptions, { chunks }) {
         const hashedNames = hasHashedNames(outputOptions);
         if (
           outputOptions.format !== "es" ||
@@ -95,8 +96,10 @@ export default function rollupPluginJsShaker(
         }
 
         // Return per-chunk changes here so the bundler can compose maps and hash the emitted code.
-        const output = shakeChunk(code, outputOptions, (diagnostic) =>
-          this.warn(diagnostic),
+        const output = shakeChunk(
+          code,
+          options(outputOptions, Object.keys(chunks).length > 1),
+          (diagnostic) => this.warn(diagnostic),
         );
         if (outputOptions.sourcemap && !output.sourceMapJson) return null;
         return { code: output.code, map: output.sourceMapJson ?? null };
@@ -140,8 +143,9 @@ export default function rollupPluginJsShaker(
         // Independent entries can execute in either order. A synthetic root
         // would make writes from the first entry appear definite in the next.
         if (crossesFilter || entries.length !== 1) {
+          const config = options(outputOptions, chunks.length > 1);
           for (const chunk of selected) {
-            chunk.code = shakeChunk(chunk.code, outputOptions, (diagnostic) =>
+            chunk.code = shakeChunk(chunk.code, config, (diagnostic) =>
               this.warn(diagnostic),
             ).code;
           }
@@ -156,7 +160,7 @@ export default function rollupPluginJsShaker(
           shaken = shakeMultiModule(
             sources,
             normalize(entries[0].fileName),
-            options(outputOptions),
+            options(outputOptions, selected.length !== chunks.length),
           );
         } catch (error) {
           // Rollup permits relative external imports that the in-memory resolver cannot follow.
