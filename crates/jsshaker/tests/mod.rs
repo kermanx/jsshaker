@@ -10,13 +10,15 @@ use oxc::{
 fn do_tree_shake(input: String) -> String {
   let do_minify = input.contains("@minify");
   let branch_folding = !input.contains("@no-branch-folding");
+  let smallest = input.contains("@smallest");
   let react_jsx = input.contains("@react-jsx");
   let mangle_only = input.contains("@mangle-only");
   let result = tree_shake(
     JsShakerOptions {
       vfs: SingleFileFs(input),
       config: {
-        let mut config = TreeShakeConfig::recommended();
+        let mut config =
+          if smallest { TreeShakeConfig::smallest() } else { TreeShakeConfig::recommended() };
         if react_jsx {
           config.jsx = jsshaker::TreeShakeJsxPreset::React;
         }
