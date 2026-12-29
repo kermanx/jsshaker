@@ -167,6 +167,7 @@ impl<'a> Analyzer<'a> {
     let old_try_catch_depth = self.scoping.try_catch_depth.take();
     loop {
       for ExhaustiveCallback { drain, handler } in mem::take(&mut self.pending_deps) {
+        self.scoping.current_callsite = AstKind2::ENVIRONMENT;
         self.exec_exhaustively("dep", drain, true, handler.clone());
       }
       if self.pending_deps.is_empty() {
