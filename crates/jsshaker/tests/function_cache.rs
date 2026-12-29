@@ -126,3 +126,14 @@ function size(key) {
 }
 console.log(1, 1, size(c ? "A" : "CC"));"#);
 }
+
+#[test]
+fn cached_key_reads_link_strings_by_text() {
+  assert_snapshot!(
+    "cached_key_reads",
+    cached(
+      "function read(key) { const box = { A: 'alpha', B: 'bravo' }; return box[key] }
+     log(read(a ? 'A' : 'B'), read(b ? 'B' : 'A'))"
+    )
+  );
+}

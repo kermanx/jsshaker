@@ -98,7 +98,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
   ) -> Entity<'a> {
     if let Some(track_deps) = self.body_included.get() {
       analyzer.global_effect();
-      track_deps.assoc(analyzer, dep, this, &args);
+      track_deps.assoc::<false>(analyzer, dep, this, &args);
       return analyzer.factory.unknown;
     }
 
@@ -119,7 +119,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
   ) -> Entity<'a> {
     if let Some(track_deps) = self.body_included.get() {
       analyzer.global_effect();
-      track_deps.assoc(analyzer, dep, analyzer.factory.unknown, &args);
+      track_deps.assoc::<false>(analyzer, dep, analyzer.factory.unknown, &args);
       return analyzer.factory.unknown;
     }
 

@@ -4,8 +4,9 @@ use oxc::semantic::SymbolId;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use crate::{
+  Analyzer,
   entity::Entity,
-  mangling::MangleAtom,
+  mangling::{MangleAtom, MangleConstraint},
   module::ModuleId,
   utils::{CalleeInstanceId, skip_hash_eq::SkipHashEq},
   value::{ObjectId, primitive::PrimitiveValue},
@@ -65,6 +66,30 @@ impl Hash for UnionKey<'_> {
 }
 
 impl<'a> Cacheable<'a> {
+  /// A cached property access constrained the original key's spelling. A hit
+  /// must apply that constraint to the matching string at the new call site.
+  pub(super) fn link_strings(&self, analyzer: &mut Analyzer<'a>, current: &Self) {
+    match (self, current) {
+      (Self::Union(UnionKey(members)), _) => {
+        for (old, _) in *members {
+          old.link_strings(analyzer, current);
+        }
+      }
+      (Self::String(..), Self::Union(UnionKey(members))) => {
+        for (new, _) in *members {
+          self.link_strings(analyzer, new);
+        }
+      }
+      (Self::String(s, SkipHashEq(old)), Self::String(t, SkipHashEq(new))) if s == t => {
+        match (*old, *new) {
+          (Some(a), Some(b)) => analyzer.include(MangleConstraint::Eq(a, b)),
+          (a, b) => analyzer.include(a.or(b)),
+        }
+      }
+      _ => {}
+    }
+  }
+
   /// References allocated before the call can be shared across hits. New symbols
   /// and closures (including those created in nested calls) have fresh identities.
   pub fn is_copyable(&self, first_function: CalleeInstanceId, first_symbol: SymbolId) -> bool {

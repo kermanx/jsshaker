@@ -126,7 +126,7 @@ impl<'a> FnCacheTrackDeps<'a> {
     Self { call_id, this: this_dep, args: arg_deps.into_bump_slice(), rest: rest_dep }
   }
 
-  pub fn assoc(
+  pub fn assoc<const CACHED: bool>(
     self,
     analyzer: &mut Analyzer<'a>,
     call_dep: Dep<'a>,
@@ -134,16 +134,26 @@ impl<'a> FnCacheTrackDeps<'a> {
     args: &ArgumentsValue<'a>,
   ) {
     analyzer.add_assoc_dep(self.call_id, call_dep);
-    analyzer.add_assoc_entity_dep(self.this, this);
+    // Cached string arguments share their original spelling constraints. Keep
+    // the new dependencies without independently pinning each string literal.
+    let mut associate = |tracker, entity| {
+      let entity = if CACHED {
+        analyzer.factory.computed_unknown(analyzer.factory.always_mangable_dep(entity))
+      } else {
+        entity
+      };
+      analyzer.add_assoc_entity_dep(tracker, entity);
+    };
+    associate(self.this, this);
     for (dep, arg) in self.args.iter().zip(args.elements.iter()) {
-      analyzer.add_assoc_entity_dep(*dep, *arg);
+      associate(*dep, *arg);
     }
     if let Some(dep) = self.rest {
       if let Some(rest) = args.rest {
-        analyzer.add_assoc_entity_dep(dep, rest);
+        associate(dep, rest);
       }
       for arg in args.elements.iter().skip(self.args.len()) {
-        analyzer.add_assoc_entity_dep(dep, *arg);
+        associate(dep, *arg);
       }
     }
   }
@@ -240,7 +250,7 @@ impl<'a> FnCache<'a> {
     fn_name: &str,
   ) -> Option<Entity<'a>> {
     let table = self.table.borrow();
-    let Some(cached) = table.get(key) else {
+    let Some((previous, cached)) = table.get_key_value(key) else {
       if let Some(stats) = &analyzer.fn_stats {
         let mut stats = stats.borrow_mut();
         stats.overall.miss_cache_empty += 1;
@@ -269,6 +279,14 @@ impl<'a> FnCache<'a> {
       }
     }
 
+    previous.this.link_strings(analyzer, key.this);
+    for (old, new) in previous.args.iter().zip(key.args) {
+      old.link_strings(analyzer, new);
+    }
+    if let (Some(old), Some(new)) = (previous.rest, key.rest) {
+      old.link_strings(analyzer, new);
+    }
+
     // Register reads only after validating the entire entry. A hit is still a
     // read for enclosing summaries and loops, even if its value is unchanged.
     let mut replay = Vec::new();
@@ -281,6 +299,11 @@ impl<'a> FnCache<'a> {
       );
       if let Some(value) = variable.value {
         if !last_value.exactly_same(value) {
+          if let (Some(old), Some(new)) =
+            (last_value.as_cacheable(analyzer.factory), value.as_cacheable(analyzer.factory))
+          {
+            old.link_strings(analyzer, &new);
+          }
           replay.push((tracker, analyzer.factory.optional_computed(value, outer)));
         } else if let Some(outer) = outer
           && tracker != outer
@@ -315,7 +338,7 @@ impl<'a> FnCache<'a> {
       let (exec_deps, _) = analyzer.get_exec_dep(0);
       analyzer.dep((call_dep, exec_deps))
     };
-    track_deps.assoc(analyzer, assoc_dep, this, &args);
+    track_deps.assoc::<true>(analyzer, assoc_dep, this, &args);
     if has_global_effects {
       analyzer.global_effect();
     }
@@ -362,6 +385,8 @@ impl<'a> FnCache<'a> {
     }
 
     if let Ok(mut table) = self.table.try_borrow_mut() {
+      // An equal key can carry different spelling atoms after invalidation.
+      table.remove(&key);
       table.insert(key, FnCachedInfo { track_deps, reads, has_global_effects, ret });
     }
   }

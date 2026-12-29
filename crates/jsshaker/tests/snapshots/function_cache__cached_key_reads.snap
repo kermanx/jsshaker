@@ -1,0 +1,13 @@
+---
+source: crates/jsshaker/tests/function_cache.rs
+expression: "cached(\"function read(key) { const box = { A: 'alpha', B: 'bravo' }; return box[key] }\n     log(read(a ? 'A' : 'B'), read(b ? 'B' : 'A'))\")"
+---
+hits: 1
+function read(key) {
+	const box = {
+		a: "alpha",
+		b: "bravo"
+	};
+	return box[key];
+}
+log(read(a ? "a" : "b"), read(b ? "b" : "a"));
