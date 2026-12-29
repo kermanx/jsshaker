@@ -1,3 +1,4 @@
+use insta::assert_snapshot;
 use jsshaker::{JsShakerOptions, TreeShakeConfig, tree_shake, vfs::SingleFileFs};
 
 #[test]
@@ -13,5 +14,9 @@ fn generated_undefined_is_not_shadowed() {
     SingleFileFs::ENTRY_PATH.into(),
   );
   let code = &result.codegen_return[SingleFileFs::ENTRY_PATH].code;
-  assert!(code.contains("return void 0;"), "{code}");
+  assert_snapshot!(code, @r#"function f(undefined) {
+	return void 0;
+}
+console.log(f(42));
+"#);
 }
