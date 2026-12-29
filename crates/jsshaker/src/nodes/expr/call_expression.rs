@@ -108,16 +108,13 @@ impl<'a> Transformer<'a> {
       || (callee.is_super() && self.has_super_class.borrow().last().copied().unwrap_or(false));
 
     if !need_call {
-      let callee = self.transform_expression_in_chain(callee, need_optional)?;
       let args_effect = self.transform_arguments_no_call(arguments);
+      let Some(args_effect) = build_effect!(&self.ast, SPAN, args_effect) else {
+        return self.transform_expression_in_chain(callee, false);
+      };
+      let callee = self.transform_expression_in_chain(callee, need_optional)?;
       return Ok(if need_optional {
-        // FIXME: How to get the actual span?
-        let args_span = SPAN;
-        Some(self.build_chain_expression_mock(
-          *span,
-          callee.unwrap(),
-          build_effect!(&self.ast, args_span, args_effect).unwrap(),
-        ))
+        Some(self.build_chain_expression_mock(*span, callee.unwrap(), args_effect))
       } else {
         build_effect!(&self.ast, *span, callee, args_effect)
       });

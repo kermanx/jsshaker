@@ -1,0 +1,10 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/optional_effects.js
+---
+var __non_nullish__ = (v) => v !== null && v !== undefined;
+log(1);
+log(2);
+const maybe = flag ? () => 0 : null;
+__non_nullish__(maybe) && log(3);

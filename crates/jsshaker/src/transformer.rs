@@ -104,7 +104,7 @@ impl<'a> Transformer<'a> {
       transformed_body.push(self.build_unused_assignment_target_definition());
     }
     if self.need_non_nullish_helper.get() {
-      transformed_body.push(self.build_non_nullish_helper_definition());
+      transformed_body.insert(0, self.build_non_nullish_helper_definition());
     }
 
     self.ast.program(
