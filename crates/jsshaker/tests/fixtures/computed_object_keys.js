@@ -12,3 +12,10 @@ function effects(key) {
   return { [(mark(), key)]: 0, [key]: notify(), keep: input }.keep;
 }
 log(effects("side"));
+
+const start = rtl ? "right" : "left";
+const end = rtl ? "left" : "right";
+log({ [start]: offset, [end]: 0 });
+
+const inset = horizontal ? "top" : "left";
+log({ left: 0, top: 0, [inset]: size });

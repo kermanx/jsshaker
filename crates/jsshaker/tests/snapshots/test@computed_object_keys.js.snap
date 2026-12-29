@@ -23,3 +23,15 @@ function effects() {
 	}.b;
 }
 log(effects());
+const start = rtl ? "right" : "left";
+const end = rtl ? "left" : "right";
+log({
+	[start]: offset,
+	[end]: 0
+});
+const inset = horizontal ? "top" : "left";
+log({
+	left: 0,
+	top: 0,
+	[inset]: size
+});
