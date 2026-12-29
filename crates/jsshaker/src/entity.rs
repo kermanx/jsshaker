@@ -181,6 +181,26 @@ impl<'a> Entity<'a> {
   pub fn get_literal(&self, analyzer: &Analyzer<'a>) -> Option<LiteralValue<'a>> {
     self.value.get_literal(analyzer)
   }
+  /// Unknown receivers may be proxies. Queries such as `in` and `for...in`
+  /// can additionally reach traps through the receiver's prototype chain.
+  pub fn observe_property_query(
+    &self,
+    analyzer: &mut Analyzer<'a>,
+    dep: impl DepTrait<'a> + 'a,
+    check_proto: bool,
+  ) {
+    // Object.keys and Object.hasOwn also throw on nullish receivers.
+    let throws = !check_proto && self.test_nullish() == Some(true);
+    if throws
+      || (analyzer.config.unknown_property_read_side_effects
+        && self.value.may_call_proxy_trap(check_proto))
+    {
+      analyzer.include(dep);
+      analyzer.include(*self);
+      analyzer.global_effect();
+    }
+  }
+
   /// Returns vec![(definite, key)]
   pub fn get_keys(
     &self,

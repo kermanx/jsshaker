@@ -1,11 +1,12 @@
 ---
-source: src/tests/mod.rs
-assertion_line: 32
-expression: tree_shake(input)
-input_file: src/tests/fixtures/for_in_statement.js
+source: crates/jsshaker/tests/mod.rs
+assertion_line: 41
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/for_in_statement.js
 ---
 export function main(a) {
-	g;
+	for (__unused__ in a);
+	for (__unused__ in g);
 	for (g in a);
 	for (__unused__ in a) {
 		effect();

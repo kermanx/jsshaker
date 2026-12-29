@@ -8,10 +8,11 @@ use crate::{analyzer::Analyzer, ast::AstKind2, scope::CfScopeKind, transformer::
 impl<'a> Analyzer<'a> {
   pub fn exec_for_in_statement(&mut self, node: &'a ForInStatement<'a>) {
     let right = self.exec_expression(&node.right);
+    right.observe_property_query(self, AstKind2::ForInStatement(node), true);
 
     if let Some(keys) = right.get_keys(self, true) {
-      let dep =
-        self.factory.dep((right.get_shallow_dep(self.factory), AstKind2::ForInStatement(node)));
+      // A live iteration observes mutations, including deleting a not-yet-visited key.
+      let dep = self.factory.dep((right, AstKind2::ForInStatement(node)));
       self.push_cf_scope_with_deps(CfScopeKind::LoopBreak, self.factory.vec1(dep), false);
       for (_, key) in keys {
         self.push_cf_scope_with_deps(
@@ -61,15 +62,14 @@ impl<'a> Transformer<'a> {
     let left_span = left.span();
     let body_span = body.span();
 
-    let left = if need_loop { self.transform_for_statement_left(left) } else { None };
-    let body = if need_loop { self.transform_statement(body) } else { None };
-
-    if left.is_none() && body.is_none() {
+    if !need_loop {
       return self
         .transform_expression(right, false)
         .map(|expr| self.ast.statement_expression(*span, expr));
     }
 
+    let left = self.transform_for_statement_left(left);
+    let body = self.transform_statement(body);
     let right = self.transform_expression(right, true).unwrap();
 
     Some(self.ast.statement_for_in(

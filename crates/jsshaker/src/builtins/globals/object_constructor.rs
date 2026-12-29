@@ -102,6 +102,7 @@ impl<'a> Builtins<'a> {
     self.factory.implemented_builtin_fn("Object.keys", |analyzer, dep, _, args| {
       let object = args.get(analyzer, 0);
       let array = analyzer.new_empty_array();
+      object.observe_property_query(analyzer, dep, false);
       if let Some(keys) = object.get_keys(analyzer, false) {
         for (_, key) in keys {
           if key.test_typeof().contains(TypeofResult::String) {
@@ -166,7 +167,7 @@ impl<'a> Builtins<'a> {
       let dep = analyzer.dep((dep, object.get_shallow_dep(analyzer.factory)));
       if let Some(target) = object.as_object() {
         target.note_possible_non_configurable(analyzer, dep);
-        if analyzer.config.preserve_property_attributes {
+        if analyzer.config.preserve_property_attributes || object.value.may_call_proxy_trap(false) {
           object.unknown_mutate(analyzer, dep);
         }
       } else if object.test_nullish() != Some(true)
@@ -318,6 +319,7 @@ impl<'a> Builtins<'a> {
     self.factory.implemented_builtin_fn("Object.hasOwn", |analyzer, dep, _, args| {
       let obj = args.get(analyzer, 0);
       let key = args.get(analyzer, 1).coerce_property_key(analyzer);
+      obj.observe_property_query(analyzer, (dep, key), false);
       let result = key.get_literal(analyzer).and_then(|lkey| {
         let (pkey, _) = lkey.into();
         obj.test_has_own(analyzer, pkey, false)
