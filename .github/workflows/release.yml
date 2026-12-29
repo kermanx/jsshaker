@@ -1,9 +1,9 @@
 name: Release
 
 on:
-  pull_request:
   push:
     branches: [main]
+    paths: [packages/napi/package.json]
 
 env:
   DEBUG: napi:*
@@ -13,6 +13,7 @@ env:
 
 jobs:
   build:
+    if: startsWith(github.event.head_commit.message, 'chore: release')
     strategy:
       fail-fast: false
       matrix:
@@ -97,8 +98,6 @@ jobs:
 
   publish:
     name: Publish
-    if: >-
-      github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: release')
     runs-on: ubuntu-latest
     needs:
       - build
