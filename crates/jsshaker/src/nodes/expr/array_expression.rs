@@ -29,7 +29,11 @@ impl<'a> Analyzer<'a> {
           }
         }
         ArrayExpressionElement::Elision(_node) => {
-          push_element(self.factory.undefined);
+          if rest.is_empty() {
+            array.push_hole();
+          } else {
+            rest.push(self.factory.undefined);
+          }
         }
         _ => {
           let dep = AstKind2::ArrayExpressionElement(element);

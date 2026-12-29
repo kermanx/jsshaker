@@ -189,7 +189,7 @@ pub trait ValueTrait<'a>: Debug {
 
     let rest_arr = need_rest.then(|| {
       let rest_arr = analyzer.new_empty_array();
-      rest_arr.elements.borrow_mut().current_mut().extend(extras);
+      rest_arr.elements.borrow_mut().current_mut().extend(extras.into_iter().map(Some));
       if let Some(rest) = rest {
         rest_arr.init_rest(rest);
       }

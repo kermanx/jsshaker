@@ -7,7 +7,11 @@ use crate::{Analyzer, entity::Entity, transformer::Transformer, utils::ast::AstK
 
 impl<'a> Analyzer<'a> {
   pub fn exec_string_literal(&mut self, node: &'a StringLiteral) -> Entity<'a> {
-    self.exec_mangable_static_string(AstKind2::StringLiteral(node), &node.value)
+    if node.lone_surrogates {
+      self.factory.unknown_string
+    } else {
+      self.exec_mangable_static_string(AstKind2::StringLiteral(node), &node.value)
+    }
   }
 
   pub fn exec_numeric_literal(&mut self, node: &'a NumericLiteral) -> Entity<'a> {
@@ -39,11 +43,15 @@ impl<'a> Transformer<'a> {
   ) -> Option<Expression<'a>> {
     let StringLiteral { span, value, .. } = node;
     need_val.then(|| {
-      self.ast.expression_string_literal(
-        *span,
-        self.transform_mangable_static_string(AstKind2::StringLiteral(node), value),
-        None,
-      )
+      if node.lone_surrogates {
+        Expression::StringLiteral(self.ast.alloc(self.clone_node(node)))
+      } else {
+        self.ast.expression_string_literal(
+          *span,
+          self.transform_mangable_static_string(AstKind2::StringLiteral(node), value),
+          None,
+        )
+      }
     })
   }
 }

@@ -164,7 +164,7 @@ impl<'a> ValueTrait<'a> for PrimitiveValue {
     _key: crate::value::PropertyKeyValue<'a>,
     check_proto: bool,
   ) -> Option<bool> {
-    if check_proto { None } else { Some(false) }
+    if self.maybe_string() || check_proto { None } else { Some(false) }
   }
 
   fn test_typeof(&self) -> TypeofResult {

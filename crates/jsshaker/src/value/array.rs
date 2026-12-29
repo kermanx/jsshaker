@@ -14,9 +14,15 @@ use crate::{
   entity::Entity,
   scope::CfScopeVer,
   use_included_flag,
-  utils::{snapshot_vec::SnapshotVec, version::Version},
+  utils::{parse_canonical_index, snapshot_vec::SnapshotVec, version::Version},
   value::literal::string::ToAtomRef,
 };
+
+const MAX_TRACKED_ARRAY_LENGTH: usize = 1024;
+
+fn array_index(key: &str) -> Option<usize> {
+  parse_canonical_index(key).filter(|&index| index < u32::MAX as usize)
+}
 
 #[derive(Debug)]
 pub struct ArrayValue<'a> {
@@ -24,7 +30,7 @@ pub struct ArrayValue<'a> {
   pub version: Version,
   pub deps: RefCell<DepCollector<'a>>,
   pub cf_scope: CfScopeVer,
-  pub elements: RefCell<SnapshotVec<'a, Entity<'a>>>,
+  pub elements: RefCell<SnapshotVec<'a, Option<Entity<'a>>>>,
   pub rest: RefCell<SnapshotVec<'a, Entity<'a>>>,
 }
 
@@ -85,9 +91,9 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
       for &key_literal in &key_literals {
         match key_literal {
           LiteralValue::String(key, _) => {
-            if let Ok(index) = key.parse::<usize>() {
+            if let Some(index) = array_index(key) {
               if let Some(element) = self.elements.borrow().get(index) {
-                result.push(*element);
+                result.push(element.unwrap_or(analyzer.factory.undefined));
               } else if !rest_added {
                 rest_added = true;
                 result.extend(self.rest.borrow().iter().copied());
@@ -152,62 +158,73 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
 
     let deps = analyzer.dep((exec_deps, key));
     'known: {
-      if !self.version.increment() {
-        break 'known;
-      }
-
       let Some(key_literals) = key.get_literals(analyzer) else {
         break 'known;
       };
 
+      let trackable = self.version.increment();
       let definite = !non_det && key_literals.len() == 1;
-      let mut has_effect = false;
-      let mut rest_added = false;
       for &key_literal in &key_literals {
         match key_literal {
           LiteralValue::String(key_str, _) => {
-            if let Ok(index) = key_str.parse::<usize>() {
+            if let Some(index) = array_index(key_str) {
+              if !trackable {
+                break 'known;
+              }
               let value = analyzer.factory.computed(value, deps);
               let mut elements = self.elements.borrow_mut();
               if let Some(element) = elements.get(index) {
-                let new_element =
-                  if definite { value } else { analyzer.factory.union((*element, value)) };
-                elements.set(index, new_element, analyzer.allocator);
-              } else if !rest_added {
-                rest_added = true;
-                self.rest.borrow_mut().push(value);
+                let new_element = if definite {
+                  value
+                } else if let Some(element) = *element {
+                  analyzer.factory.union((element, value))
+                } else {
+                  break 'known;
+                };
+                elements.set(index, Some(new_element), analyzer.allocator);
+              } else if definite
+                && index < MAX_TRACKED_ARRAY_LENGTH
+                && self.rest.borrow().is_empty()
+              {
+                for _ in elements.len()..index {
+                  elements.push(None);
+                }
+                elements.push(Some(value));
+              } else {
+                break 'known;
               }
             } else if key_str == "length" {
-              if let Some(literal) = value.get_literal(analyzer)
-                && let Some(length) = literal.to_number()
-              {
-                if length.0.is_nan() || length.0 < 0.0 {
-                  break 'known;
+              let length = value
+                .get_literal(analyzer)
+                .and_then(LiteralValue::to_number)
+                .map(|length| length.0);
+              let Some(length) = length.filter(|length| {
+                (0.0..=f64::from(u32::MAX)).contains(length) && length.fract() == 0.0
+              }) else {
+                if analyzer.config.preserve_exceptions
+                  || value.test_typeof().intersects(TypeofResult::Object | TypeofResult::Function)
+                {
+                  self.include(analyzer);
+                  return escaped::set_property(analyzer, dep, key, value);
                 }
-                let length = length.0.trunc() as usize;
-                if length > 1024 {
-                  break 'known;
+                break 'known;
+              };
+              if !trackable || !definite || length > MAX_TRACKED_ARRAY_LENGTH as f64 {
+                break 'known;
+              }
+              let length = length as usize;
+              let mut elements = self.elements.borrow_mut();
+              let mut rest = self.rest.borrow_mut();
+              if elements.len() < length && !rest.is_empty() {
+                break 'known;
+              }
+              if elements.len() != length || !rest.is_empty() {
+                elements.truncate(length, analyzer.allocator);
+                rest.clear(analyzer.allocator);
+                for _ in elements.len()..length {
+                  elements.push(None);
                 }
-
-                self.deps.borrow_mut().push(analyzer.dep(value));
-
-                let mut elements = self.elements.borrow_mut();
-                let mut rest = self.rest.borrow_mut();
-                if elements.len() > length {
-                  has_effect = true;
-                  elements.truncate(length, analyzer.allocator);
-                  rest.clear(analyzer.allocator);
-                } else if !rest.is_empty() {
-                  has_effect = true;
-                  rest.push(analyzer.factory.undefined);
-                } else if elements.len() < length {
-                  has_effect = true;
-                  for _ in elements.len()..length {
-                    elements.push(analyzer.factory.undefined);
-                  }
-                }
-              } else {
-                has_effect = true;
+                self.deps.borrow_mut().push(analyzer.dep((deps, value)));
               }
             } else {
               break 'known;
@@ -219,9 +236,6 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
           }
           _ => unreachable!("Invalid property key"),
         }
-      }
-      if has_effect {
-        self.deps.borrow_mut().push(deps);
       }
       return;
     }
@@ -252,6 +266,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
 
     let mut known = FxHashMap::default();
     for (i, element) in self.elements.borrow().iter().enumerate() {
+      let Some(element) = element else { continue };
       let i_str = i.to_string().to_atom_ref(analyzer.allocator);
       known.insert(
         PropertyKeyValue::String(i_str),
@@ -330,7 +345,12 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     }
 
     (
-      Vec::from_iter(self.elements.borrow().iter().copied()),
+      self
+        .elements
+        .borrow()
+        .iter()
+        .map(|element| element.unwrap_or(analyzer.factory.undefined))
+        .collect(),
       analyzer.factory.try_union(allocator::Vec::from_iter_in(
         self.rest.borrow().iter().copied(),
         analyzer.allocator,
@@ -379,26 +399,22 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
   }
 
   fn test_has_own(&self, key: PropertyKeyValue<'a>, check_proto: bool) -> Option<bool> {
-    if self.included.get() {
+    if self.included.get() || !self.version.trackable() {
       return None;
     }
-    let PropertyKeyValue::String(k) = key else {
-      return Some(false); // symbols are not own array props
-    };
-    let k_str = k.as_str();
-    if k_str == "length" {
-      return Some(true); // arrays always have length
-    }
-    if let Ok(idx) = k_str.parse::<usize>() {
-      let elements = self.elements.borrow();
-      let rest = self.rest.borrow();
-      if idx < elements.len() {
-        return Some(true); // definitely within known elements
+    if let PropertyKeyValue::String(key) = key {
+      if key == "length" {
+        return Some(true);
       }
-      if !rest.is_empty() {
-        return None; // rest may extend the array further
+      if let Some(index) = array_index(key) {
+        if let Some(element) = self.elements.borrow().get(index) {
+          if element.is_some() {
+            return Some(true);
+          }
+        } else if !self.rest.borrow().is_empty() {
+          return None;
+        }
       }
-      return Some(false); // beyond known elements, no rest
     }
     if check_proto { None } else { Some(false) }
   }
@@ -415,10 +431,15 @@ impl<'a> ArrayValue<'a> {
 
   pub fn push_element(&self, element: Entity<'a>) {
     if self.rest.borrow().is_empty() {
-      self.elements.borrow_mut().push(element);
+      self.elements.borrow_mut().push(Some(element));
     } else {
       self.init_rest(element);
     }
+  }
+
+  pub fn push_hole(&self) {
+    debug_assert!(self.rest.borrow().is_empty());
+    self.elements.borrow_mut().push(None);
   }
 
   pub fn init_rest(&self, rest: Entity<'a>) {

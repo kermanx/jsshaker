@@ -1,5 +1,6 @@
 ---
 source: crates/jsshaker/tests/mod.rs
+assertion_line: 41
 expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/template_literal.js
 ---
@@ -10,6 +11,5 @@ export function main(a) {
 	test4(`a${effect, 2}b${3}c${a}`);
 	test5(`a${effect, 2}b${a}c${3}`);
 	test6(`a${effect, 2}b${a}c${effect, 3}`);
-	test7(`\\${a}\`${b}
-${c}\${}`);
+	test7(`\\${a}\`${b}\n${c}\${}`);
 }
