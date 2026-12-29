@@ -112,6 +112,19 @@ test("composes original source mappings and hashes the optimized chunk", async (
   });
 });
 
+test("does not rewrite finalized hashes when a filename filter needs the final name", async () => {
+  const warnings = [];
+  const [chunk] = await generate(
+    { entry: "console.log(40 + 2)" },
+    "entry",
+    jsShaker({ advanced: true, include: /entry-.*\.js$/ }),
+    { entryFileNames: "nested/[name]-[hash:8].js" },
+    { onwarn: ({ message }) => warnings.push(message) },
+  );
+  assert.equal(chunk.code, "console.log(40 + 2);\n");
+  assert.match(warnings.join("\n"), /needs fixed names/);
+});
+
 test("keeps the Rollup output when the graph imports an external relative file", async () => {
   const warnings = [];
   const output = await generate(
