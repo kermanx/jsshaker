@@ -49,7 +49,7 @@ pub struct FunctionValue<'a> {
 
 impl<'a> ValueTrait<'a> for FunctionValue<'a> {
   fn include(&'a self, analyzer: &mut Analyzer<'a>) {
-    if !self.body_registered.replace(true) {
+    if self.register_body(analyzer) {
       if let Some(queue) = &mut analyzer.deferred_calls {
         queue.push(self);
       } else {
@@ -120,6 +120,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     this: Entity<'a>,
     args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
+    self.track_specialization(analyzer);
     self.flush_body(analyzer);
     if let Some(track_deps) = self.body_included.get() {
       analyzer.global_effect();
@@ -136,7 +137,6 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
       return self.widened_return(analyzer);
     }
 
-    self.track_specialization(analyzer);
     self.call_impl::<false>(analyzer, dep, this, args, false)
   }
 
@@ -146,6 +146,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     dep: Dep<'a>,
     args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
+    self.track_specialization(analyzer);
     self.flush_body(analyzer);
     if let Some(track_deps) = self.body_included.get() {
       analyzer.global_effect();
@@ -160,7 +161,6 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
       return analyzer.factory.unknown;
     }
 
-    self.track_specialization(analyzer);
     self.construct_impl(analyzer, dep, args, false)
   }
 
@@ -290,6 +290,15 @@ impl<'a> FunctionValue<'a> {
     );
   }
 
+  fn register_body(&self, analyzer: &mut Analyzer<'a>) -> bool {
+    if self.body_registered.replace(true) {
+      return false;
+    }
+    let depth = analyzer.find_first_different_cf_scope(self.statics.cf_scope.0);
+    analyzer.track_write(depth, ReadWriteTarget::FunctionBody(self.callee.instance_id));
+    true
+  }
+
   fn check_recursion(&self, analyzer: &Analyzer<'a>) -> bool {
     if self.finite_recursion {
       return false;
@@ -351,7 +360,7 @@ impl<'a> FunctionValue<'a> {
       FnCacheTrackDeps::wrap::<true>(analyzer, DepAtom::placeholder(), &mut this, &mut args);
     self.body_included.set(Some(analyzer.allocator.alloc(track_deps)));
 
-    self.body_registered.set(true);
+    self.register_body(analyzer);
     let id = ReadWriteTarget::FunctionBody(self.callee.instance_id);
     analyzer.request_exhaustive_callbacks(id);
     self.run_included_body(analyzer, this, args);

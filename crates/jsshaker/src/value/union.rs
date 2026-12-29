@@ -356,36 +356,37 @@ impl<'a, V: UnionValues<'a> + Debug> UnionValue<'a, V> {
     }
   }
 
-  // One alternative can publish a helper that a sibling already specialized.
-  // Only functions that predate this dispatch can invalidate another arm.
   fn dispatch_each(
     &self,
     analyzer: &mut Analyzer<'a>,
     mut run: impl FnMut(&mut Analyzer<'a>, Entity<'a>),
   ) {
-    use crate::scope::CfScopeKind;
+    use crate::{analyzer::rw_tracking::BranchAccesses, scope::CfScopeKind};
 
-    let first_new = analyzer.factory.next_instance_id();
-    let mut pending: Vec<(Entity<'a>, Vec<&Cell<bool>>)> = Vec::new();
-    let mut choices = self.values.iter();
-    while let Some(value) = choices.next().or_else(|| {
-      let index = pending.iter().position(|(_, guards)| guards.iter().any(|flag| flag.get()))?;
-      Some(pending.swap_remove(index).0)
-    }) {
+    let mut combined = BranchAccesses::default();
+    let mut conflict = false;
+    for value in self.values.iter() {
       if !analyzer.analysis_step() {
         return;
       }
-      analyzer.push_cf_scope(CfScopeKind::Dispatch { first_new, guards: Vec::new() }, true);
+      analyzer.push_cf_scope(CfScopeKind::Dispatch(BranchAccesses::default()), true);
       run(analyzer, value);
-      let CfScopeKind::Dispatch { mut guards, .. } = analyzer.pop_cf_scope().kind else {
-        unreachable!()
-      };
-      // A change within this arm followed program order. Only a later arm
-      // can invalidate a guard that is still live here. Each flips once.
-      guards.retain(|guard| !guard.get());
-      if !guards.is_empty() {
-        pending.push((value, guards));
-      }
+      let CfScopeKind::Dispatch(accesses) = analyzer.pop_cf_scope().kind else { unreachable!() };
+      conflict |= combined.merge(accesses);
+    }
+    // The alternatives have no execution order. If an arm could see a
+    // sibling's writes, revisit them with the same widening used for loops.
+    if conflict {
+      analyzer.run_to_stability("union", true, false, |analyzer| {
+        for value in self.values.iter() {
+          if !analyzer.analysis_step() {
+            break;
+          }
+          analyzer.cf_scope_mut().reset_non_det();
+          run(analyzer, value);
+        }
+        analyzer.factory.never
+      });
     }
   }
 
