@@ -1,0 +1,13 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/builtin_identity.js
+---
+const min = Math.min;
+log(min === Math.max, Object.is(Date.now, min));
+switch (choose ? min : Math.max) {
+	case min:
+		log("min");
+		break;
+	default: log("max");
+}

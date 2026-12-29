@@ -18,6 +18,8 @@ use crate::{
 };
 
 trait BuiltinFnImpl<'a>: Debug {
+  const SHARED: bool = false;
+
   fn name(&self) -> &'static str;
   fn properties_changed(&self) -> &Cell<bool>;
 
@@ -200,6 +202,10 @@ impl<'a, T: BuiltinFnImpl<'a>> ValueTrait<'a> for T {
     None
   }
 
+  fn is_shared_value(&self) -> bool {
+    T::SHARED
+  }
+
   fn test_typeof(&self) -> TypeofResult {
     TypeofResult::Function
   }
@@ -309,6 +315,9 @@ pub struct PureBuiltinFnValue<'a> {
 }
 
 impl<'a> BuiltinFnImpl<'a> for PureBuiltinFnValue<'a> {
+  // Different functions with the same return type share one abstract value.
+  const SHARED: bool = true;
+
   fn properties_changed(&self) -> &Cell<bool> {
     &self.changed
   }
