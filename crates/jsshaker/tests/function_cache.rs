@@ -95,3 +95,18 @@ fn property_queries_depend_on_mutable_receivers() {
     }
   }
 }
+
+#[test]
+fn writes_can_recreate_deleted_properties() {
+  for enable_fn_cache in [false, true] {
+    let source = "const o={get x(){return 1}}; function f(){return o.x} f();
+                  delete o.x; o.x=2; if(Object.hasOwn(o,'x') && f()===2) log()";
+    let (code, _) = shake(source, true, enable_fn_cache);
+    assert!(code.contains("log()"), "{source} -> {code}");
+
+    // Deleting and recreating x puts it after y, including after another write.
+    let source = "const o={x:1,y:2}; delete o.x; o.x=2; o.x=3; log(Object.keys(o).join())";
+    let (code, _) = shake(source, true, enable_fn_cache);
+    assert!(code.contains("delete "), "{source} -> {code}");
+  }
+}
