@@ -14,7 +14,10 @@ use super::{
   TypeofResult, ValueTrait, cacheable::Cacheable, escaped,
 };
 use crate::{
-  analyzer::{Analyzer, Factory},
+  analyzer::{
+    Analyzer, Factory,
+    rw_tracking::{ReadWriteTarget, TrackReadCacheable},
+  },
   builtin_string,
   dep::{Dep, DepAtom},
   entity::Entity,
@@ -37,7 +40,7 @@ pub struct FunctionValue<'a> {
   pub finite_recursion: bool,
   pub statics: &'a ObjectValue<'a>,
 
-  body_pending: Cell<bool>,
+  body_registered: Cell<bool>,
   body_included: Cell<Option<&'a FnCacheTrackDeps<'a>>>,
 
   cache: FnCache<'a>,
@@ -46,7 +49,7 @@ pub struct FunctionValue<'a> {
 
 impl<'a> ValueTrait<'a> for FunctionValue<'a> {
   fn include(&'a self, analyzer: &mut Analyzer<'a>) {
-    if self.body_included.get().is_none() && !self.body_pending.replace(true) {
+    if !self.body_registered.replace(true) {
       if let Some(queue) = &mut analyzer.deferred_calls {
         queue.push(self);
       } else {
@@ -133,6 +136,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
       return self.widened_return(analyzer);
     }
 
+    self.track_specialization(analyzer);
     self.call_impl::<false>(analyzer, dep, this, args, false)
   }
 
@@ -156,6 +160,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
       return analyzer.factory.unknown;
     }
 
+    self.track_specialization(analyzer);
     self.construct_impl(analyzer, dep, args, false)
   }
 
@@ -274,6 +279,17 @@ impl<'a> FunctionValue<'a> {
     }
   }
 
+  // Escape or a recursion cutoff can later replace precise calls with a
+  // shared summary. Replay previous readers and invalidate cached wrappers.
+  fn track_specialization(&'a self, analyzer: &mut Analyzer<'a>) {
+    let id = ReadWriteTarget::FunctionBody(self.callee.instance_id);
+    analyzer.track_read(
+      self.statics.cf_scope.0,
+      id,
+      Some(TrackReadCacheable::InvalidatedBy(&self.body_registered)),
+    );
+  }
+
   fn check_recursion(&self, analyzer: &Analyzer<'a>) -> bool {
     if self.finite_recursion {
       return false;
@@ -301,7 +317,7 @@ impl<'a> FunctionValue<'a> {
   // A synchronous sibling call needs the callee's argument dependencies
   // before it can read locals written by a callback passed into that call.
   pub(crate) fn flush_body(&'a self, analyzer: &mut Analyzer<'a>) {
-    if self.body_pending.replace(false) {
+    if self.body_registered.get() && self.body_included.get().is_none() {
       self.include_body(analyzer, analyzer.factory.unknown, analyzer.factory.unknown_arguments);
     }
   }
@@ -322,6 +338,9 @@ impl<'a> FunctionValue<'a> {
       FnCacheTrackDeps::wrap::<true>(analyzer, DepAtom::placeholder(), &mut this, &mut args);
     self.body_included.set(Some(analyzer.allocator.alloc(track_deps)));
 
+    self.body_registered.set(true);
+    let id = ReadWriteTarget::FunctionBody(self.callee.instance_id);
+    analyzer.request_exhaustive_callbacks(id);
     self.run_included_body(analyzer, this, args);
   }
 
@@ -392,7 +411,7 @@ impl<'a> Analyzer<'a> {
       lexical_scope: self.scoping.variable.top(),
       finite_recursion: self.has_finite_recursion_notation(node.span()),
       statics,
-      body_pending: Cell::new(false),
+      body_registered: Cell::new(false),
       body_included: Cell::new(None),
       cache: FnCache::new_in(self.allocator),
       returns_undefined: OnceCell::new(),

@@ -12,6 +12,7 @@ use crate::{
 pub enum ReadWriteTarget<'a> {
   Variable(VariableScopeId, SymbolId),
   DefaultExport(ModuleId),
+  FunctionBody(crate::utils::CalleeInstanceId),
   BuiltinProperties(&'static str),
   ObjectAll(ObjectId),
   ObjectField(ObjectId, PropertyKeyValue<'a>),
@@ -39,7 +40,7 @@ impl<'a> ReadWriteTarget<'a> {
 #[derive(Debug, Clone, Copy)]
 pub enum TrackReadCacheable<'a> {
   Immutable,
-  Builtin(&'a std::cell::Cell<bool>),
+  InvalidatedBy(&'a std::cell::Cell<bool>),
   Mutable(EntityOrTDZ<'a>),
 }
 

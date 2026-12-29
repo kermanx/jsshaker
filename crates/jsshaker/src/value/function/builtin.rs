@@ -74,7 +74,7 @@ impl<'a, T: BuiltinFnImpl<'a>> ValueTrait<'a> for T {
       analyzer.track_read(
         analyzer.factory.root_cf_scope.unwrap(),
         ReadWriteTarget::BuiltinProperties(self.name()),
-        Some(TrackReadCacheable::Builtin(self.properties_changed())),
+        Some(TrackReadCacheable::InvalidatedBy(self.properties_changed())),
       );
     }
   }
