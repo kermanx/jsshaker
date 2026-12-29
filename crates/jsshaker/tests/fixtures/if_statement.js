@@ -83,3 +83,23 @@ export function with_effect_3() {
   f(0)
   f(1)
 }
+
+export function conditional_exits(unknown) {
+  function run(skip) {
+    do {
+      if (skip) break;
+      effect(1);
+    } while (false);
+    do {
+      if (!skip) continue;
+      effect(2);
+    } while (false);
+    if (skip) {
+      if (unknown) return;
+      return;
+    }
+    effect(3);
+  }
+  run(false);
+  run(true);
+}
