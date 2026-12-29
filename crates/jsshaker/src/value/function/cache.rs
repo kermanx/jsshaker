@@ -113,27 +113,24 @@ impl<'a> FnCacheTrackDeps<'a> {
     args: &mut ArgumentsValue<'a>,
   ) -> Self {
     let factory = analyzer.factory;
+    // A widened body can be reused with a different receiver as well as
+    // different positional arguments. Keep each input's dependencies.
+    let wrap = |value, dep| {
+      if UNKNOWN { factory.computed_unknown((value, dep)) } else { factory.computed(value, dep) }
+    };
     let this_dep = analyzer.assoc_deps.alloc_entity_tracker();
-    *this = factory.computed(*this, this_dep);
+    *this = wrap(*this, this_dep);
     let mut arg_deps = allocator::Vec::with_capacity_in(args.elements.len(), factory.allocator);
     let mut new_args = allocator::Vec::with_capacity_in(args.elements.len(), factory.allocator);
     for arg in args.elements {
       let arg_dep = analyzer.assoc_deps.alloc_entity_tracker();
       arg_deps.push(arg_dep);
-      new_args.push(if UNKNOWN {
-        factory.computed_unknown((*arg, arg_dep))
-      } else {
-        factory.computed(*arg, arg_dep)
-      });
+      new_args.push(wrap(*arg, arg_dep));
     }
     args.elements = new_args.into_bump_slice();
     let rest_dep = if let Some(rest) = &mut args.rest {
       let rest_dep = analyzer.assoc_deps.alloc_entity_tracker();
-      *rest = if UNKNOWN {
-        factory.computed_unknown((*rest, rest_dep))
-      } else {
-        factory.computed(*rest, rest_dep)
-      };
+      *rest = wrap(*rest, rest_dep);
       Some(rest_dep)
     } else {
       None
