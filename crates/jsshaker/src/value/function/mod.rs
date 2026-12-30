@@ -595,7 +595,10 @@ impl<'a> Analyzer<'a> {
     let prototype = has_prototype.then(|| self.attach_prototype_object(function, node.into()));
 
     // A component can recursively create a fresh closure on every render.
-    let calls = self.scoping.call.iter().rev().map(|scope| &scope.callee);
+    // A replay can interrupt another caller at the same closure site.
+    // Only the current invocation chain can recursively create this closure.
+    let calls = &self.scoping.call[self.callback_base.unwrap_or(0)..];
+    let calls = calls.iter().rev().map(|scope| &scope.callee);
     let renders =
       self.builtins.react_data.render_stack.iter().rev().filter_map(|frame| frame.callee);
     if calls
