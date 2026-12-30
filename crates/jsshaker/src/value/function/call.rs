@@ -189,7 +189,7 @@ impl<'a> FunctionValue<'a> {
       return false;
     }
     let summary = site.summary;
-    if !IS_CTOR && self.summarize_receiver(analyzer, dep, this, args) {
+    if !IS_CTOR && self.summarize_receiver::<false>(analyzer, dep, this, args) {
       return true;
     }
     if summary.is_none() {
