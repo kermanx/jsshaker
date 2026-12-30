@@ -3,7 +3,7 @@ use crate::mangling::{SINGLE_CHAR_NAMES, get_mangled_name};
 use oxc::{
   allocator::TakeIn,
   ast::{AstType, NONE, ast::*},
-  span::{Atom, SPAN},
+  span::{Atom, GetSpan, SPAN},
 };
 use oxc_ast_visit::{VisitMut, walk_mut};
 use rustc_hash::FxHashMap;
@@ -15,6 +15,13 @@ struct Uses<'a> {
   count: usize,
   distant: usize,
   saved: usize,
+  // The second estimate also counts data keys. It must not promote
+  // them into the slots reserved for distant literals and members.
+  total: usize,
+  start: usize,
+  last_region: usize,
+  regions: usize,
+  frequent_only: bool,
   name: Option<Atom<'a>>,
 }
 
@@ -25,17 +32,40 @@ struct Strings<'a, 't> {
   replacing: bool,
 }
 
+// The other references trade either quotes or a dot for an identifier.
+// Changing a data key to [name] has its own cost and eligibility rules.
+const DATA_KEY: usize = 0;
+const MIN_USES: usize = 6;
+
 impl<'a> Strings<'a, '_> {
   fn reference(&mut self, value: Atom<'a>, overhead: usize) -> Option<Atom<'a>> {
     if value.len() < 4 {
       return None;
     }
     if self.replacing {
-      return self.uses.get(&value)?.name;
+      let u = self.uses.get(&value)?;
+      if overhead == DATA_KEY && (!u.frequent_only && value.len() < 6 || u.total < MIN_USES) {
+        return None;
+      }
+      return u.name;
     }
-    let first = self.uses.len();
     let entry =
-      self.uses.entry(value).or_insert_with(|| Uses { first, last: self.pos, ..Uses::default() });
+      self.uses.entry(value).or_insert_with(|| Uses { start: self.pos, ..Uses::default() });
+    // Half windows reduce the effect of arbitrary block boundaries.
+    let region = self.pos / (WINDOW / 2);
+    if entry.total == 0 || entry.last_region != region {
+      entry.regions += 1;
+      entry.last_region = region;
+    }
+    entry.total += 1;
+    // Keep the original member and literal cost model independent of keys.
+    if overhead == DATA_KEY {
+      return None;
+    }
+    if entry.count == 0 {
+      entry.last = self.pos;
+      entry.first = self.pos;
+    }
     if self.pos > entry.last + WINDOW {
       entry.distant += value.len();
       entry.last = self.pos;
@@ -53,8 +83,34 @@ impl<'a> VisitMut<'a> for Strings<'a, '_> {
   fn visit_string_literal(&mut self, s: &mut StringLiteral<'a>) {
     self.pos += s.value.len() + 2;
   }
-  // Static keys (including __proto__) and module/asset specifiers have
-  // special syntax or are read directly by downstream build tools.
+  // A computed __proto__ creates an own property instead of setting the
+  // prototype. Also leave shorthand, methods and inferred names alone.
+  fn visit_object_property(&mut self, p: &mut ObjectProperty<'a>) {
+    let key = match &p.key {
+      PropertyKey::StaticIdentifier(id) => Some(id.name),
+      PropertyKey::StringLiteral(s) if !s.lone_surrogates => Some(s.value),
+      _ => None,
+    };
+    if !p.computed
+      && !p.method
+      && !matches!(
+        p.value.without_parentheses(),
+        Expression::FunctionExpression(_)
+          | Expression::ClassExpression(_)
+          | Expression::ArrowFunctionExpression(_)
+      )
+      && !p.shorthand
+      && p.kind == PropertyKind::Init
+      && let Some(key) = key
+      && key != "__proto__"
+      && let Some(name) = self.reference(key, DATA_KEY)
+    {
+      p.key = self.transformer.ast.expression_identifier(p.key.span(), name).into();
+      p.computed = true;
+    }
+    walk_mut::walk_object_property(self, p);
+  }
+  // Keep remaining keys and module and asset specifiers in their original syntax.
   fn visit_property_key(&mut self, _: &mut PropertyKey<'a>) {}
   fn visit_import_expression(&mut self, _: &mut ImportExpression<'a>) {}
   fn visit_call_expression(&mut self, c: &mut CallExpression<'a>) {
@@ -122,8 +178,22 @@ impl<'a> Transformer<'a> {
     strings.visit_program(program);
     // Require a raw size benefit after counting a three-character name
     // (plus brackets for members), and substantial reuse across windows.
-    strings.uses.retain(|k, u| u.distant >= 32 && u.saved >= k.len() + 6);
-    if strings.uses.values().map(|u| u.distant).sum::<usize>() < WINDOW {
+    let mut distant = 0;
+    strings.uses.retain(|k, u| {
+      if u.distant >= 32 && u.saved >= k.len() + 6 {
+        distant += u.distant;
+        return true;
+      }
+      // Short names and dense clusters may not pass the distant-use test.
+      // Estimate their effective repetition by the geometric mean of uses
+      // and occupied regions, charging two bytes for the reference itself.
+      // Compare the squared score so the estimate needs no floating point.
+      let score_squared =
+        u.total.saturating_mul(u.regions).saturating_mul((k.len() - 2).saturating_pow(2));
+      u.frequent_only = u.total >= MIN_USES && u.regions >= 2 && score_squared >= 80 * 80;
+      u.frequent_only
+    });
+    if distant < WINDOW {
       return;
     }
 
@@ -133,13 +203,18 @@ impl<'a> Transformer<'a> {
     // slots. Keep the rest in source order for compression locality.
     const LOCALS: usize = 8;
     let mut entries: Vec<_> = strings.uses.iter_mut().collect();
+    // Keep the additional entries out of the short-name competition.
+    entries.sort_unstable_by_key(|(_, u)| u.frequent_only);
+    let end = entries.partition_point(|(_, u)| !u.frequent_only);
+    entries[end..].sort_unstable_by_key(|(k, u)| (u.start, k.as_str()));
+    let primary = &mut entries[..end];
     let mut start = 0;
-    if entries.len() > SINGLE_CHAR_NAMES {
-      entries.sort_unstable_by_key(|(_, u)| (u.count, u.first));
-      entries[LOCALS..].rotate_right(SINGLE_CHAR_NAMES - LOCALS);
+    if primary.len() > SINGLE_CHAR_NAMES {
+      primary.sort_unstable_by_key(|(k, u)| (u.count, u.first, k.as_str()));
+      primary[LOCALS..].rotate_right(SINGLE_CHAR_NAMES - LOCALS);
       start = SINGLE_CHAR_NAMES;
     }
-    entries[start..].sort_unstable_by_key(|(_, u)| u.first);
+    primary[start..].sort_unstable_by_key(|(k, u)| (u.first, k.as_str()));
 
     let mut declarations = ast.vec_with_capacity(entries.len());
     for (&value, entry) in entries {

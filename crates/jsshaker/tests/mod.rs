@@ -465,3 +465,33 @@ show(a, b);
     assert!(!compact_layout(&other).contains("const __callbacks"));
   }
 }
+
+#[test]
+fn frequent_data_keys_preserve_special_properties() {
+  let source = r#"keep($a, {data: run()}, {"data": 1}, {data: x}, "gap");
+    keep({data: y}, {data: 2}, {data: run()}, "gap");
+    keep({data: function() {}}, {get data() {}}, {["data"]: 2});"#;
+  assert_snapshot!(compact_layout(source), @r#"
+const $a_0 = "gap", $b = "data";
+keep($a, { [$b]: run() }, { [$b]: 1 }, { [$b]: x }, $a_0);
+keep({ [$b]: y }, { [$b]: 2 }, { [$b]: run() }, $a_0);
+keep({ data: function() {} }, { get data() {} }, { ["data"]: 2 });
+"#);
+  assert_snapshot!(compact_layout(&source.replace("gap", "near")), @r#"
+keep($a, { data: run() }, { "data": 1 }, { data: x }, "near");
+keep({ data: y }, { data: 2 }, { data: run() }, "near");
+keep({ data: function() {} }, { get data() {} }, { ["data"]: 2 });
+"#);
+}
+
+#[test]
+fn repeated_proto_keys_still_set_the_prototype() {
+  let source = r#"keep({__proto__: proto}, "gap");"#.repeat(12);
+  let output = compact_layout(&source);
+  let mut lines: Vec<_> = output.lines().collect();
+  lines.dedup();
+  assert_snapshot!(lines.join("\n"), @r#"
+const $a = "gap";
+keep({ __proto__: proto }, $a);
+"#);
+}
