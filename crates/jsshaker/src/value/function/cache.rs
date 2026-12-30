@@ -59,8 +59,8 @@ impl<'a> FnCacheTrackingData<'a> {
     Self::default()
   }
 
-  pub fn new(analyzer: &Analyzer<'a>, info: FnCallInfo<'a>) -> Self {
-    if info.cache_key.is_some() {
+  pub fn new(analyzer: &Analyzer<'a>, info: &FnCallInfo<'a>) -> Self {
+    if info.track_cache {
       Self::Tracked {
         reads: allocator::HashMap::new_in(analyzer.allocator),
         guards: allocator::Vec::new_in(analyzer.allocator),

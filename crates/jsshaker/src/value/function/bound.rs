@@ -18,7 +18,7 @@ impl<'a> Analyzer<'a> {
   pub fn call_bound_function<const IS_CTOR: bool>(
     &mut self,
     bound_fn: &'a BoundFunction<'a>,
-    info: FnCallInfo<'a>,
+    info: &FnCallInfo<'a>,
   ) -> (Entity<'a>, FnCacheTrackingData<'a>) {
     self.push_call_scope(info, false, false);
 

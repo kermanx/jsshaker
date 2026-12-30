@@ -247,7 +247,7 @@ impl<'a> Analyzer<'a> {
     &mut self,
     node: &'a Class<'a>,
     data_cell: &'a RefCell<ClassData<'a>>,
-    info: FnCallInfo<'a>,
+    info: &FnCallInfo<'a>,
   ) -> (Entity<'a>, FnCacheTrackingData<'a>) {
     let Ok(data) = data_cell.try_borrow() else {
       return (self.factory.undefined, FnCacheTrackingData::worst_case());
