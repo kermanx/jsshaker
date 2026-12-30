@@ -1,0 +1,25 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/class/private_receiver_methods.js
+---
+class Base {
+	constructor(receiver) {
+		return receiver;
+	}
+}
+class Derived extends Base {
+	#value() {
+		return 42;
+	}
+	get #current() {
+		return this.#value();
+	}
+	static a(receiver) {
+		return receiver.#current;
+	}
+}
+const receiver = Object.preventExtensions({});
+const instance = new Derived(receiver);
+log(instance === receiver, Derived.a(instance));
+log(7);

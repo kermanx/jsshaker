@@ -1,4 +1,7 @@
-use std::{cell::RefCell, hash};
+use std::{
+  cell::{Cell, RefCell},
+  hash,
+};
 
 use oxc::{
   allocator,
@@ -25,7 +28,15 @@ pub struct ClassData<'a> {
   pub included: bool,
   pub constructor: Option<&'a MethodDefinition<'a>>,
   pub keys: allocator::Vec<'a, Option<Entity<'a>>>,
+  pub private_methods: allocator::Vec<'a, PrivateMethod<'a>>,
   pub super_class: Option<Entity<'a>>,
+}
+
+#[derive(Debug)]
+pub struct PrivateMethod<'a> {
+  pub index: usize,
+  pub kind: PropertyKind,
+  pub value: Cell<Entity<'a>>,
 }
 
 #[derive(Debug, Clone, Copy)]
