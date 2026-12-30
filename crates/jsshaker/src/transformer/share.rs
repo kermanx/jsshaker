@@ -268,24 +268,19 @@ impl<'a> Transformer<'a> {
         }
       }
     }
-    // This is only a layout hint. Even unrelated matches stay separate.
-    let mut batches: Vec<_> = groups
-      .into_values()
-      .filter(|g| {
-        g.len() >= 4
-          && g
-            .windows(2)
-            .any(|p| p[1].span().start.saturating_sub(p[0].span().end) >= WINDOW as u32)
-      })
-      .collect();
-    if batches.is_empty() {
-      return;
-    }
-    batches.sort_unstable_by_key(|g| g[0].span().start);
+    // Keep groups in source order regardless of the map's iteration order.
+    let mut groups: Vec<_> = groups.into_values().filter(|g| g.len() >= 4).collect();
+    groups.sort_unstable_by_key(|g| g[0].span().start);
     let ast = self.ast;
     let kind = VariableDeclarationKind::Const;
     let mut declarations = ast.vec();
-    for mut group in batches {
+    for mut group in groups {
+      if !group
+        .windows(2)
+        .any(|p| p[1].span().start.saturating_sub(p[0].span().end) >= WINDOW as u32)
+      {
+        continue;
+      }
       // Smaller functions can share a compression window more easily.
       group.sort_by_key(|f| f.span().size());
       for callee in group {
@@ -307,9 +302,10 @@ impl<'a> Transformer<'a> {
         ));
       }
     }
-    program
-      .body
-      .insert(at, Statement::from(ast.declaration_variable(SPAN, kind, declarations, false)));
+    if !declarations.is_empty() {
+      let decl = ast.declaration_variable(SPAN, kind, declarations, false);
+      program.body.insert(at, Statement::from(decl));
+    }
   }
 
   fn share_objects(&self, program: &mut Program<'a>) {

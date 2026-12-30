@@ -254,21 +254,17 @@ fn grouped_initializers_keep_call_sites() {
     site(2),
     site(3)
   );
-  let result = do_tree_shake(source.clone());
-  let mut text = result.replace(&gap, "gap");
+  let mut layout = do_tree_shake(source.clone()).replace(&gap, "gap");
   for i in 0..4 {
-    text = text.replace(&"k".repeat(1040 - i), &i.to_string());
+    layout = layout.replace(&"k".repeat(1040 - i), &i.to_string());
   }
-  let layout: Vec<_> = text
-    .lines()
-    .map(str::trim)
-    .filter(|s| s.starts_with("use(") || s.starts_with("var x") || s.starts_with("pause("))
-    .collect();
-  assert_snapshot!(layout.join("\n"), @r#"
-use("3");
-use("2");
-use("1");
-use("0");
+  let compact = layout.replace("\n\t", " ").replace("\n}", " }").replace("}), ", "}),\n");
+  assert_snapshot!(compact, @r#"
+const __init_0 = (0, function(v) { use("3"); log(void 0); mark(v); return save(v); }),
+__init_1 = (0, function(v) { use("2"); log(void 0); mark(v); return save(v); }),
+__init_2 = (0, function(v) { use("1"); log(void 0); mark(v); return save(v); }),
+__init_3 = (0, function(v) { use("0"); log(void 0); mark(v); return save(v); });
+show(__init);
 var x0 = __init_3(read(0));
 var x1 = __init_2(read(1));
 pause("gap");
