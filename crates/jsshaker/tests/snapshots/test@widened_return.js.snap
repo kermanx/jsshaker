@@ -4,7 +4,7 @@ expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/widened_return.js
 ---
 function ready() {
-	return true;
+	return;
 }
 function probe() {
 	ready.call();
