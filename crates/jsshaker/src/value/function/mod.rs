@@ -144,20 +144,23 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     dep: Dep<'a>,
     args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
+    // Read the prototype before entering the body. Recursive constructors
+    // can replace it, and a later call can reuse the same body summary.
+    let prototype = self.get_prototype(analyzer, dep);
     if let Some(track_deps) = self.shared_body(analyzer, args) {
       analyzer.global_effect();
       track_deps.assoc::<false>(analyzer, dep, analyzer.factory.unknown, &args);
-      return analyzer.factory.unknown;
+      return analyzer.factory.computed_unknown(prototype);
     }
 
     if self.check_recursion(analyzer) {
       analyzer.global_effect();
       analyzer.include(dep);
       self.include_body(analyzer, analyzer.factory.unknown, args);
-      return analyzer.factory.unknown;
+      return analyzer.factory.computed_unknown(prototype);
     }
 
-    self.construct_impl(analyzer, dep, args, false)
+    self.construct_impl(analyzer, dep, args, prototype)
   }
 
   fn jsx(&'a self, analyzer: &mut Analyzer<'a>, props: Entity<'a>) -> Entity<'a> {
