@@ -747,3 +747,25 @@ try {
 	report(err.name, typeof Feature);
 }"#);
 }
+
+#[test]
+fn recursion_alone_does_not_expose_literal_results() {
+  let visit = |calls: &str| {
+    let source =
+      format!("function visit(n) {{ if (n) visit(n-1); return trace(n), true; }} {calls}");
+    let code = shake(&source, true, true).0;
+    assert_eq!(code, shake(&source, true, false).0);
+    code
+  };
+  assert_snapshot!(visit("visit(3)"), @"function visit(n) {
+	if (n) visit(n - 1);
+	return trace(n);
+}
+visit(3);");
+  assert_snapshot!(visit("visit(3); publish(visit)"), @"function visit(n) {
+	if (n) visit(n - 1);
+	return trace(n), true;
+}
+visit(3);
+publish(visit);");
+}

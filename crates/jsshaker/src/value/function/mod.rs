@@ -56,6 +56,9 @@ pub struct FunctionValue<'a> {
 
 impl<'a> ValueTrait<'a> for FunctionValue<'a> {
   fn include(&'a self, analyzer: &mut Analyzer<'a>) {
+    // Exposing a function makes its result observable. Sharing the body
+    // at a recursion cutoff alone does not.
+    analyzer.include(self.literal_returns(analyzer));
     if self.register_body(analyzer) || self.reopen_for(analyzer.factory.unknown_arguments) {
       if let Some(queue) = &mut analyzer.deferred_calls {
         queue.push(self);
@@ -157,6 +160,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     let prototype = self.get_prototype(analyzer, dep);
     if let Some(track_deps) = self.shared_body(analyzer, args) {
       analyzer.global_effect();
+      analyzer.include(self.literal_returns(analyzer));
       track_deps.assoc::<false>(analyzer, dep, analyzer.factory.unknown, &args);
       return analyzer.factory.computed_unknown(prototype);
     }
@@ -164,6 +168,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     if self.check_recursion(analyzer, None) {
       analyzer.global_effect();
       analyzer.include(dep);
+      analyzer.include(self.literal_returns(analyzer));
       self.include_body(analyzer, analyzer.factory.unknown, args);
       return analyzer.factory.computed_unknown(prototype);
     }
@@ -345,9 +350,6 @@ impl<'a> FunctionValue<'a> {
   // A summary may be reused recursively before its first return, or
   // replayed after a caller has already consumed its result.
   pub(crate) fn literal_returns(&self, analyzer: &Analyzer<'a>) -> Option<LazyDep<'a, DepAtom>> {
-    if self.body_registered.get() {
-      return None;
-    }
     match self.callee.node {
       CalleeNode::Function(f) if !f.r#async && !f.generator => {}
       CalleeNode::ArrowFunctionExpression(f) if !f.r#async && !f.expression => {}
@@ -365,8 +367,7 @@ impl<'a> FunctionValue<'a> {
     if *self.returns_undefined.get_or_init(|| self.callee.node.returns_undefined()) {
       analyzer.factory.undefined
     } else {
-      let returns = self.literal_returns.get().copied().or_else(|| self.literal_returns(analyzer));
-      analyzer.factory.optional_computed(analyzer.factory.unknown, returns)
+      analyzer.factory.optional_computed(analyzer.factory.unknown, self.literal_returns(analyzer))
     }
   }
 
