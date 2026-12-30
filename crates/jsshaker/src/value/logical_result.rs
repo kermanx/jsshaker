@@ -87,6 +87,10 @@ impl<'a> ValueTrait<'a> for LogicalResultValue<'a> {
     self.value.r#await(analyzer, dep)
   }
 
+  fn may_call_custom_iterator(&'a self) -> bool {
+    self.value.value.may_call_custom_iterator()
+  }
+
   fn iterate(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) -> AbstractIterator<'a> {
     self.value.iterate(analyzer, dep)
   }
