@@ -63,3 +63,43 @@ fn test() {
     })
   });
 }
+
+#[test]
+fn distant_literals() {
+  let body = "a".repeat(300);
+  let gap = "b".repeat(32768);
+  let site = format!(
+    r#"keep(function(){{ return /{body}/g }}, /{body}/i, function(){{ return key + "{body}" }});"#
+  );
+  let source = format!(
+    r#"export function send(key, __create) {{ {site} log("{gap}"); {site} keep(/{body}/g); }}"#
+  );
+  assert_snapshot!(do_tree_shake(source).replace(&gap, "gap").replace(&body, "text"), @r#"
+export function send(key, __create) {
+	keep(__create_0(0), __create_0(1), function() {
+		return key + "text";
+	});
+	log("gap");
+	keep(__create_0(0), __create_0(1), function() {
+		return key + "text";
+	});
+	keep(/text/g);
+}
+function __create_0(__which) {
+	switch (__which) {
+		case 0: return function() {
+			return /text/g;
+		};
+		case 1: return /text/i;
+	}
+}
+"#);
+}
+
+#[test]
+fn adjacent_literals_after_shaking() {
+  let pattern = "x".repeat(300);
+  let removed = "y".repeat(32768);
+  let source = format!(r#"use(/{pattern}/); const dead = "{removed}"; use(/{pattern}/);"#);
+  assert_snapshot!(do_tree_shake(source).replace(&pattern, "x"), @"use(/x/);\nuse(/x/);");
+}

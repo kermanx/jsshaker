@@ -229,6 +229,10 @@ export function main() {
 
 </td></tr></tbody></table>
 
+### Sharing creation code
+
+In advanced mode, JsShaker can factor distant copies of the same function expression or regular expression into a module-local factory. Each call creates a fresh object, so functions keep separate prototypes and regular expressions keep separate `lastIndex` values. This trades a call at creation time for a smaller bundle. When measuring dead code elimination, report the savings from sharing separately.
+
 ## Comparison
 
 - **Rollup**: Rollup tree-shakes the code in a multi-module context, and it has information about the side effects of the modules. This project does a more fine-grained tree-shaking, and it can be used as a post-processor for Rollup, and is expected to produce smaller code.

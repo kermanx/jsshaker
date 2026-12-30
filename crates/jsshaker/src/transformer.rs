@@ -1,3 +1,5 @@
+mod share;
+
 use std::{
   cell::{Cell, OnceCell, RefCell},
   hash::{DefaultHasher, Hasher},
@@ -108,7 +110,7 @@ impl<'a> Transformer<'a> {
       transformed_body.insert(0, self.build_non_nullish_helper_definition(name));
     }
 
-    self.ast.program(
+    let mut output = self.ast.program(
       *span,
       *source_type,
       source_text,
@@ -116,7 +118,9 @@ impl<'a> Transformer<'a> {
       self.clone_node(hashbang),
       self.clone_node(directives),
       transformed_body,
-    )
+    );
+    self.share_literals(&mut output);
+    output
   }
 
   pub fn update_var_decl_state(&self, symbol: SymbolId, is_declaration: bool) {
@@ -280,6 +284,34 @@ impl<'a> Transformer<'a> {
   }
 
   fn build_non_nullish_helper_definition(&self, name: Atom<'a>) -> Statement<'a> {
+    let ret = self.ast.statement_return(
+      SPAN,
+      Some(self.ast.expression_logical(
+        SPAN,
+        self.ast.expression_binary(
+          SPAN,
+          self.ast.expression_identifier(SPAN, "v"),
+          BinaryOperator::StrictInequality,
+          self.ast.expression_null_literal(SPAN),
+        ),
+        LogicalOperator::And,
+        self.ast.expression_binary(
+          SPAN,
+          self.ast.expression_identifier(SPAN, "v"),
+          BinaryOperator::StrictInequality,
+          self.ast.void_0(SPAN),
+        ),
+      )),
+    );
+    self.build_unary_helper(name, Atom::from("v"), ret)
+  }
+
+  fn build_unary_helper(
+    &self,
+    name: Atom<'a>,
+    param: Atom<'a>,
+    body: Statement<'a>,
+  ) -> Statement<'a> {
     Statement::from(self.ast.declaration_function(
       SPAN,
       FunctionType::FunctionDeclaration,
@@ -295,7 +327,7 @@ impl<'a> Transformer<'a> {
         self.ast.vec1(self.ast.formal_parameter(
           SPAN,
           self.ast.vec(),
-          self.ast.binding_pattern_binding_identifier(SPAN, "v"),
+          self.ast.binding_pattern_binding_identifier(SPAN, param),
           NONE,
           NONE,
           false,
@@ -306,29 +338,7 @@ impl<'a> Transformer<'a> {
         NONE,
       ),
       NONE,
-      Some(self.ast.function_body(
-        SPAN,
-        self.ast.vec(),
-        self.ast.vec1(self.ast.statement_return(
-          SPAN,
-          Some(self.ast.expression_logical(
-            SPAN,
-            self.ast.expression_binary(
-              SPAN,
-              self.ast.expression_identifier(SPAN, "v"),
-              BinaryOperator::StrictInequality,
-              self.ast.expression_null_literal(SPAN),
-            ),
-            LogicalOperator::And,
-            self.ast.expression_binary(
-              SPAN,
-              self.ast.expression_identifier(SPAN, "v"),
-              BinaryOperator::StrictInequality,
-              self.ast.void_0(SPAN),
-            ),
-          )),
-        )),
-      )),
+      Some(self.ast.function_body(SPAN, self.ast.vec(), self.ast.vec1(body))),
     ))
   }
 
