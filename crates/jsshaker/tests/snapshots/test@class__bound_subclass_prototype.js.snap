@@ -1,0 +1,17 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/class/bound_subclass_prototype.js
+---
+// @script
+function Base() {}
+for (let i = 0; i < 1; i++) {
+	const bound = Base.bind(0, i);
+	bound.prototype = {};
+	class Derived extends bound {}
+	assert.sameValue(Object.getPrototypeOf(new Derived()), Derived.prototype);
+}
+const defined = Base.bind();
+Object.defineProperty(defined, "prototype", { value: {} });
+class Defined extends defined {}
+assert.sameValue(Object.getPrototypeOf(new Defined()), Defined.prototype);
