@@ -1,0 +1,11 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/script_callback_this.js
+---
+// @script
+var changed = false;
+publish(function() {
+	this.changed = true;
+});
+log(changed);

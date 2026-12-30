@@ -7,7 +7,7 @@ use oxc::{
   allocator::{Allocator, FromIn},
   ast::{
     AstKind,
-    ast::{Expression, Program, Statement, VariableDeclarationKind},
+    ast::{Expression, Program, PropertyKind, Statement, VariableDeclarationKind},
   },
   parser::{Parser, ParserReturn},
   semantic::{Semantic, SemanticBuilder, SymbolId},
@@ -24,6 +24,17 @@ use crate::{
   utils::{CalleeInfo, CalleeNode, ast::AstKind2},
   value::module_object::ModuleObjectValue,
 };
+
+// A classic script's top-level var and function declarations are properties
+// of the global object. An observed property must keep its live binding.
+#[derive(Debug, Clone, Copy)]
+struct ScriptBinding(VariableScopeId, SymbolId);
+
+impl CustomDepTrait<'_> for ScriptBinding {
+  fn include(&self, analyzer: &mut Analyzer<'_>) {
+    analyzer.include_on_scope(self.0, self.1);
+  }
+}
 
 fn input_error(path: &str, source: &str, error: &oxc::diagnostics::OxcDiagnostic) -> String {
   if let Some(label) = error.labels.as_ref().and_then(|labels| labels.first()) {
@@ -319,7 +330,11 @@ impl<'a> Analyzer<'a> {
     // A module has no lexical parent, including when import() is inside a function.
     let caller = self.replace_variable_scope(None);
     let variable_scope = self.push_variable_scope();
-    self.variable_scope_mut().this = Some(self.factory.unknown);
+    self.variable_scope_mut().this = Some(if program.source_type.is_script() {
+      self.builtins.globals["globalThis"]
+    } else {
+      self.factory.unknown
+    });
     self.pop_variable_scope();
     self.replace_variable_scope(caller);
     let import_meta = self.create_import_meta();
@@ -468,6 +483,50 @@ impl<'a> Analyzer<'a> {
     self.set_current_module(caller);
   }
 
+  fn bind_script_globals(&mut self) {
+    let module = self.current_module;
+    let scope = self.module_info().variable_scope;
+    let mut symbols = self.variable_scope().variables.keys().copied().collect::<Vec<_>>();
+    symbols.sort_unstable();
+    if let Some(global) = self.builtins.globals["globalThis"].as_object() {
+      for symbol in symbols {
+        let mut variable = self.variable_scope().variables[&symbol].borrow_mut();
+        if variable.kind.is_redeclarable() {
+          // A global var declaration does not reset an existing host property.
+          if variable.value.is_none() {
+            variable.value = Some(self.factory.computed_unknown(variable.decl_node));
+          }
+          drop(variable);
+          let name = Atom::from_in(self.semantic().scoping().symbol_name(symbol), self.allocator);
+          if matches!(name.as_str(), "undefined" | "Infinity" | "NaN") {
+            // These globals reject writes even if redeclared with var.
+            self.include_on_scope(scope, symbol);
+            continue;
+          }
+          let key = self.factory.unmangable_string(name.as_str());
+          // Resolve at read time. The result can be consumed after a later assignment.
+          let read =
+            self.factory.implemented_builtin_fn("script binding", move |analyzer, dep, _, _| {
+              let value = analyzer
+                .read_on_scope(module, scope, symbol)
+                .flatten()
+                .unwrap_or(analyzer.factory.unknown);
+              analyzer.factory.computed(value, dep)
+            });
+          let getter = self.factory.computed(read, ScriptBinding(scope, symbol));
+          global.init_property(self, PropertyKind::Get, key, getter, true);
+        }
+      }
+    } else {
+      // Other scripts can already hold callbacks that use these bindings.
+      self.with_deferred_calls(|analyzer| {
+        for symbol in symbols {
+          analyzer.include_on_scope(scope, symbol);
+        }
+      });
+    }
+  }
+
   pub fn exec_module(&mut self, entry: ModuleId) {
     // Depth first, in source order. An edge to an active module is a cycle,
     // not a second request to initialize that module.
@@ -494,18 +553,8 @@ impl<'a> Analyzer<'a> {
           for variable in analyzer.variable_scope().variables.values() {
             variable.borrow_mut().cf_scope = current;
           }
-          // Classic scripts share their global environment. An earlier script
-          // may already hold a callback that reads these bindings during init.
-          if program.source_type.is_script() && analyzer.config.external_global_writes {
-            let scope = analyzer.module_info().variable_scope;
-            let mut symbols =
-              analyzer.variable_scope().variables.keys().copied().collect::<Vec<_>>();
-            symbols.sort_unstable();
-            analyzer.with_deferred_calls(|analyzer| {
-              for symbol in symbols {
-                analyzer.include_on_scope(scope, symbol);
-              }
-            });
+          if program.source_type.is_script() {
+            analyzer.bind_script_globals();
           }
           for node in &program.body {
             analyzer.init_statement(node);
