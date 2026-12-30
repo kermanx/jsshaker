@@ -34,6 +34,23 @@ impl<'a> Analyzer<'a> {
       return Ok((0, this, None));
     }
 
+    let callsite = AstKind2::CallExpression(node);
+    let (scope_count, callee, undefined, this) = self.exec_call_target(node)?;
+    let args = self.exec_arguments(&node.arguments);
+
+    // An inner invocation can return to a different candidate of the same call.
+    let previous = std::mem::replace(&mut self.scoping.current_callsite, callsite);
+    let ret_val = callee.call(self, callsite, this, args);
+    self.scoping.current_callsite = previous;
+
+    Ok((scope_count, ret_val, undefined))
+  }
+
+  // Finish resolving optional chains before descending into the callee.
+  fn exec_call_target(
+    &mut self,
+    node: &'a CallExpression,
+  ) -> Result<(usize, Entity<'a>, Option<Entity<'a>>, Entity<'a>), Entity<'a>> {
     let (mut scope_count, callee, mut undefined, this) = self.exec_callee(&node.callee)?;
     let callee_prim = callee.coerce_primitive(self);
 
@@ -68,14 +85,7 @@ impl<'a> Analyzer<'a> {
       scope_count += 1;
     }
 
-    let args = self.exec_arguments(&node.arguments);
-
-    // An inner invocation can return to a different candidate of the same call.
-    let previous = std::mem::replace(&mut self.scoping.current_callsite, callsite);
-    let ret_val = callee.call(self, callsite, this, args);
-    self.scoping.current_callsite = previous;
-
-    Ok((scope_count, ret_val, undefined))
+    Ok((scope_count, callee, undefined, this))
   }
 }
 

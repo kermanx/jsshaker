@@ -62,9 +62,9 @@ impl<'a> Analyzer<'a> {
   pub fn call_function(
     &mut self,
     node: &'a Function<'a>,
-    info: FnCallInfo<'a>,
+    info: &FnCallInfo<'a>,
   ) -> (Entity<'a>, FnCacheTrackingData<'a>) {
-    let runner = move |analyzer: &mut Analyzer<'a>| {
+    let runner = move |analyzer: &mut Analyzer<'a>, info: &FnCallInfo<'a>| {
       analyzer.push_call_scope(info, node.r#async, node.generator);
 
       let factory = analyzer.factory;
@@ -110,13 +110,14 @@ impl<'a> Analyzer<'a> {
 
     if !info.include && (node.r#async || node.generator) {
       // Too complex to analyze the control flow, thus run exhaustively
+      let info = *info;
       self.exec_async_or_generator_fn(move |analyzer| {
-        runner(analyzer).0.include(analyzer);
+        runner(analyzer, &info).0.include(analyzer);
         analyzer.factory.never
       });
       (self.factory.unknown, FnCacheTrackingData::worst_case())
     } else {
-      runner(self)
+      runner(self, info)
     }
   }
 }

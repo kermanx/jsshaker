@@ -82,8 +82,10 @@ mod tests {
   #[test]
   fn recursive_calls_unwind_all_scopes() {
     let allocator = Allocator::default();
-    let mut analyzer =
-      analyzer(&allocator, "function a(){return b()} function b(){return a()} a()");
+    let mut analyzer = analyzer(
+      &allocator,
+      "function a(n){if(n)return b(n-1)} function b(n){if(n)return a(n-1)} a(300)",
+    );
     let module = analyzer.parse_module(SingleFileFs::ENTRY_PATH.into()).unwrap();
     analyzer.exec_module(module);
     analyzer.post_analysis();

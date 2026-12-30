@@ -82,7 +82,7 @@ impl<'a> Analyzer<'a> {
     self.scoping.variable.replace_top(new_top)
   }
 
-  pub fn push_call_scope(&mut self, info: FnCallInfo<'a>, is_async: bool, is_generator: bool) {
+  pub fn push_call_scope(&mut self, info: &FnCallInfo<'a>, is_async: bool, is_generator: bool) {
     if info.include {
       self.include_atom(info.call_id);
     }

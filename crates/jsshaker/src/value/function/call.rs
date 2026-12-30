@@ -5,7 +5,7 @@ use crate::{
   utils::CalleeNode,
   value::{
     ArgumentsValue, FunctionValue, ObjectPrototype, TypeofResult,
-    cache::{FnCache, FnCacheTrackDeps, FnCachedInput},
+    cache::{FnCache, FnCacheTrackDeps},
   },
 };
 
@@ -14,7 +14,7 @@ pub struct FnCallInfo<'a> {
   pub func: &'a FunctionValue<'a>,
   pub call_dep: Dep<'a>,
   pub call_id: DepAtom,
-  pub cache_key: Option<FnCachedInput<'a>>,
+  pub track_cache: bool,
   pub this: Entity<'a>,
   pub args: ArgumentsValue<'a>,
   pub include: bool,
@@ -69,23 +69,31 @@ impl<'a> FunctionValue<'a> {
     let track_deps =
       cache_key.map(|_| FnCacheTrackDeps::wrap::<false>(analyzer, call_id, &mut this, &mut args));
 
-    let info = FnCallInfo { func: self, call_id, call_dep, cache_key, this, args, include };
+    let info = FnCallInfo {
+      func: self,
+      call_id,
+      call_dep,
+      track_cache: cache_key.is_some(),
+      this,
+      args,
+      include,
+    };
 
     let (ret_val, tracking_data) = match self.callee.node {
-      CalleeNode::Function(node) => analyzer.call_function(node, info),
+      CalleeNode::Function(node) => analyzer.call_function(node, &info),
       CalleeNode::ArrowFunctionExpression(node) => {
-        analyzer.call_arrow_function_expression(node, info)
+        analyzer.call_arrow_function_expression(node, &info)
       }
       CalleeNode::ClassConstructor(node, class_data) => {
         // if !CTOR {
-        analyzer.call_class_constructor(node, class_data, info)
+        analyzer.call_class_constructor(node, class_data, &info)
         // } else {
         //   analyzer.throw_builtin_error("Cannot invoke class constructor without 'new'");
         //   analyzer.factory.unknown
         // }
       }
       CalleeNode::BoundFunction(bound_fn) => {
-        analyzer.call_bound_function::<IS_CTOR>(bound_fn, info)
+        analyzer.call_bound_function::<IS_CTOR>(bound_fn, &info)
       }
       _ => unreachable!(),
     };
