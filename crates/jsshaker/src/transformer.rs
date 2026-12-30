@@ -1,3 +1,4 @@
+mod pool;
 mod share;
 
 use std::{
