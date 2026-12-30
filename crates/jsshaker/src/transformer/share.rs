@@ -175,10 +175,16 @@ impl<'a> Transformer<'a> {
       budget = rest;
       if let AstKind::Function(f) = node.kind() {
         // Avoid inferred names and preserve the original receiver semantics.
-        match nodes.parent_kind(node.id()) {
-          AstKind::CallExpression(c) if c.callee.span() != span => {}
-          AstKind::NewExpression(c) if c.callee.span() != span => {}
+        let mut parent = nodes.parent_id(node.id());
+        while matches!(nodes.kind(parent), AstKind::ParenthesizedExpression(_)) {
+          parent = nodes.parent_id(parent);
+        }
+        match nodes.kind(parent) {
+          AstKind::CallExpression(c) if !c.callee.span().contains_inclusive(span) => {}
+          AstKind::NewExpression(c) if !c.callee.span().contains_inclusive(span) => {}
           AstKind::ArrayExpression(_) => {}
+          AstKind::AssignmentExpression(a)
+            if a.left.is_member_expression() && a.right.span().contains_inclusive(span) => {}
           _ => continue,
         }
         let mut check = Captures { scoping, span, unsafe_to_move: false };
