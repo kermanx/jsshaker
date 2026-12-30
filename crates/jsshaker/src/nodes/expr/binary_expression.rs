@@ -13,6 +13,15 @@ impl<'a> Analyzer<'a> {
     let lhs = self.exec_expression(&node.left);
     let rhs = self.exec_expression(&node.right);
 
+    if node.operator == BinaryOperator::Instanceof {
+      // Looking up or calling @@hasInstance can have effects, and the hook
+      // can inspect or override the result for any LHS value.
+      self.include(AstKind2::BinaryExpression(node));
+      lhs.include(self);
+      rhs.include(self);
+      self.global_effect();
+    }
+
     if node.operator == BinaryOperator::In {
       rhs.observe_property_query(self, (AstKind2::BinaryExpression(node), lhs), PropertyQuery::In);
     }
@@ -29,7 +38,8 @@ impl<'a> Transformer<'a> {
     let BinaryExpression { span, operator, left, right } = node;
 
     let need_val = need_val
-      || (*operator == BinaryOperator::In && self.is_included(AstKind2::BinaryExpression(node)));
+      || (matches!(*operator, BinaryOperator::In | BinaryOperator::Instanceof)
+        && self.is_included(AstKind2::BinaryExpression(node)));
     let left = self.transform_expression(left, need_val);
     let right = self.transform_expression(right, need_val);
 

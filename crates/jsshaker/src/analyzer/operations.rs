@@ -162,22 +162,6 @@ impl<'a> Analyzer<'a> {
     self.op_lt(rhs, lhs, eq)
   }
 
-  pub fn op_instanceof(&self, lhs: Entity<'a>, _rhs: Entity<'a>) -> Option<bool> {
-    if (TypeofResult::String
-      | TypeofResult::Number
-      | TypeofResult::BigInt
-      | TypeofResult::Boolean
-      | TypeofResult::Symbol
-      | TypeofResult::Undefined)
-      .contains(lhs.test_typeof())
-      || lhs.test_nullish() == Some(true)
-    {
-      Some(false)
-    } else {
-      None
-    }
-  }
-
   pub fn op_add(&self, lhs: Entity<'a>, rhs: Entity<'a>) -> Entity<'a> {
     let lhs_t = lhs.test_typeof();
     let rhs_t = rhs.test_typeof();
@@ -406,7 +390,8 @@ impl<'a> Analyzer<'a> {
         });
         self.factory.computed(self.factory.boolean_maybe_unknown(result), (lhs, rhs))
       }
-      BinaryOperator::Instanceof => bool_result(self.op_instanceof(lhs, rhs)),
+      // @@hasInstance can override the result for every LHS type.
+      BinaryOperator::Instanceof => bool_result(None),
     }
   }
 }
