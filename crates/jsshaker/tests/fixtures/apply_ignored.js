@@ -1,7 +1,7 @@
-// @minify
-function ignore() { return 42; }
-export function applyWithLength(count) {
-  return ignore.apply(null, { length: count, get 0() { log("first"); } });
+// @smallest @minify
+function run(count) {
+  const args = { length: count, get 0() { log("first"); } };
+  try { log((() => 42).apply(null, args)); } catch (e) { log(e.name); }
 }
-log(applyWithLength(1));
-try { log(ignore.apply(null, { length: 1n })); } catch (e) { log(e.name); }
+run(1);
+run(1n);
