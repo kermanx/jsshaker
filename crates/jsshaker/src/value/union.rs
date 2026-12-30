@@ -196,6 +196,14 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
     )
   }
 
+  fn identity_dep(&'a self, factory: &Factory<'a>) -> Option<Dep<'a>> {
+    let mut deps = factory.vec();
+    for entity in self.values.iter() {
+      deps.push(entity.identity_dep(factory));
+    }
+    Some(factory.dep(deps))
+  }
+
   fn get_shallow_dep(&'a self, factory: &Factory<'a>) -> Option<Dep<'a>> {
     let mut deps = factory.vec();
     for entity in self.values.iter() {

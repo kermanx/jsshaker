@@ -129,6 +129,12 @@ pub trait ValueTrait<'a>: Debug {
   fn coerce_property_key(&'a self, analyzer: &Analyzer<'a>) -> Entity<'a>;
   fn coerce_jsx_child(&'a self, analyzer: &Analyzer<'a>) -> Entity<'a>;
 
+  /// Keep primitive values (including mangled strings) but only the
+  /// identity of objects in a strict comparison.
+  fn identity_dep(&'a self, _factory: &Factory<'a>) -> Option<Dep<'a>> {
+    None
+  }
+
   fn get_shallow_dep(&'a self, _factory: &Factory<'a>) -> Option<Dep<'a>> {
     None
   }

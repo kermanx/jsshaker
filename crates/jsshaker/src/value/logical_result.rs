@@ -91,6 +91,10 @@ impl<'a> ValueTrait<'a> for LogicalResultValue<'a> {
     self.value.iterate(analyzer, dep)
   }
 
+  fn identity_dep(&'a self, factory: &Factory<'a>) -> Option<Dep<'a>> {
+    Some(self.value.identity_dep(factory))
+  }
+
   fn get_shallow_dep(&'a self, factory: &Factory<'a>) -> Option<Dep<'a>> {
     Some(self.value.get_shallow_dep(factory))
   }

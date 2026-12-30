@@ -1,0 +1,14 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/identity_dep.js
+---
+const data = {};
+const key = flag ? data : "tag";
+log(key === input, "keep");
+function fn() {}
+fn.valueOf = () => {
+	log("convert");
+	return 1;
+};
+log(fn == 1);

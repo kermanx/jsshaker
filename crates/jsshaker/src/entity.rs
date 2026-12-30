@@ -183,6 +183,17 @@ impl<'a> Entity<'a> {
       (None, None) => factory.no_dep,
     }
   }
+
+  pub fn identity_dep(&self, factory: &Factory<'a>) -> Dep<'a> {
+    if (TypeofResult::Object | TypeofResult::Function).contains(self.test_typeof()) {
+      self.get_shallow_dep(factory)
+    } else if let Some(dep) = self.value.identity_dep(factory) {
+      factory.dep((self.dep, dep))
+    } else {
+      factory.dep(*self)
+    }
+  }
+
   pub fn get_actual_value(&self, factory: &Factory<'a>) -> Entity<'a> {
     if let Some(actual_value) = self.value.get_actual_value(factory) {
       self.forward_value(actual_value, factory)
