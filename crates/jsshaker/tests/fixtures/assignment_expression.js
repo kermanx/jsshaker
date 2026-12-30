@@ -41,3 +41,8 @@ export function f7(a) {
   ({ a: obj.a, b: obj.b } = { a: 'a', b: a });
   effect(obj.a);
 }
+
+let box = { x: 1 };
+box.x -= { valueOf() { effect("right"); return 2 } };
+let list = [{ valueOf() { effect("left"); return 3 } }];
+list[0] *= 2;
