@@ -49,7 +49,7 @@ impl<'a> Visit<'a> for Captures<'_> {
 
 // Estimate distances in the retained AST. Comments and removed code must
 // not make two adjacent copies look farther apart than a DEFLATE window.
-const WINDOW: usize = 32 * 1024;
+pub(super) const WINDOW: usize = 32 * 1024;
 // Small literals rarely pay for a call. Require at least four times that
 // cost in distant copies before adding a dispatch case.
 const MIN_SIZE: usize = 64;
@@ -218,6 +218,11 @@ impl<'a> Transformer<'a> {
     {
       return;
     }
+    self.share_objects(program);
+    self.pool_strings(program);
+  }
+
+  fn share_objects(&self, program: &mut Program<'a>) {
     let copies = self.repeated_literals(program);
     if copies.is_empty() {
       return;

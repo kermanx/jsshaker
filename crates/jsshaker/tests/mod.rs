@@ -128,3 +128,34 @@ function __create(__which) {
 }
 "#);
 }
+
+#[test]
+fn distant_strings_and_member_names() {
+  let text = "x".repeat(32769);
+  let key = "property".repeat(5);
+  let source = format!(
+    r#"keep($a, obj.{key}(), "{text}");
+       keep("{key}", "{text}", {{ "{key}": 1 }});
+       require.resolve("{key}"); import("{key}");"#
+  );
+  assert_snapshot!(do_tree_shake(source).replace(&text, "text").replace(&key, "method"), @r#"
+const $a_0 = "method", $b = "text";
+keep($a, obj[$a_0](), $b);
+keep($a_0, $b, { "method": 1 });
+require.resolve("method");
+import("method");
+"#);
+}
+
+#[test]
+fn hoisted_export_can_run_before_string_initializers() {
+  let text = "x".repeat(32769);
+  let source =
+    format!(r#"function read() {{ return ["{text}", "{text}"] }} export {{ read as get }}"#);
+  assert_snapshot!(do_tree_shake(source).replace(&text, "text"), @r#"
+function read() {
+	return ["text", "text"];
+}
+export { read as get };
+"#);
+}
