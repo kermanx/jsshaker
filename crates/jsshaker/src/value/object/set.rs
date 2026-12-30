@@ -95,7 +95,7 @@ impl<'a> ObjectValue<'a> {
       Some(keys) => keys.into_iter().any(|&k| self.needs_untracked_write(analyzer, k.into())),
       None => is_exhaustive || self.may_have_setters(analyzer),
     };
-    if untracked {
+    if untracked || is_exhaustive && self.non_configurable_dep.get().is_some() {
       self.include(analyzer);
       return escaped::set_property(analyzer, dep, key, value);
     }
