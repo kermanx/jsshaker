@@ -12,6 +12,7 @@ impl<'a> Analyzer<'a> {
     let callee = self.exec_expression(&node.callee);
     let arguments = self.exec_arguments(&node.arguments);
     let callsite = AstKind2::NewExpression(node);
+    self.retain_invalid_call(callsite, callee, &arguments);
     let previous = std::mem::replace(&mut self.scoping.current_callsite, callsite);
     let result = callee.construct(self, callsite, arguments);
     self.scoping.current_callsite = previous;
