@@ -2,8 +2,8 @@ use oxc::{
   ast::{
     AstKind,
     ast::{
-      BinaryOperator, BindingPattern, Expression, NumberBase, SimpleAssignmentTarget,
-      UnaryOperator, UpdateExpression, UpdateOperator,
+      BinaryOperator, BindingPattern, Expression, IdentifierReference, NumberBase,
+      SimpleAssignmentTarget, UnaryOperator, UpdateExpression, UpdateOperator,
     },
     match_member_expression,
   },
@@ -17,8 +17,7 @@ use crate::{
 impl<'a> Analyzer<'a> {
   // A loop can widen a counter to unknown. A numeric initializer and
   // update-only writes still rule out user-defined conversion hooks.
-  fn is_numeric_counter(&self, target: &SimpleAssignmentTarget<'a>) -> bool {
-    let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = target else { return false };
+  fn is_numeric_counter(&self, id: &IdentifierReference<'a>) -> bool {
     let semantic = self.semantic();
     let scope = semantic.scoping();
     let Some(symbol) = scope.get_reference(id.reference_id()).symbol_id() else { return false };
@@ -32,6 +31,18 @@ impl<'a> Analyzer<'a> {
         .symbol_references(symbol)
         .filter(|r| r.is_write())
         .all(|r| matches!(semantic.nodes().parent_kind(r.node_id()), AstKind::UpdateExpression(_)))
+  }
+
+  // Refine only the check for coercion effects. A hoisted counter can
+  // still be undefined before the initializer runs.
+  pub(crate) fn coercion_operand(&self, expr: &Expression<'a>, value: Entity<'a>) -> Entity<'a> {
+    if value.test_typeof() == TypeofResult::_Unknown
+      && expr.get_identifier_reference().is_some_and(|id| self.is_numeric_counter(id))
+    {
+      self.factory.unknown_number
+    } else {
+      value
+    }
   }
 
   pub fn exec_update_expression(&mut self, node: &'a UpdateExpression<'a>) -> Entity<'a> {
@@ -64,9 +75,8 @@ impl<'a> Analyzer<'a> {
       }
     } else {
       // ToNumeric may call user code even when the store and result are dead.
-      if (input_type.intersects(TypeofResult::Object | TypeofResult::Function)
-        && !self.is_numeric_counter(&node.argument))
-        || (self.config.preserve_exceptions && input_type.intersects(TypeofResult::Symbol))
+      if input_type.intersects(TypeofResult::Object | TypeofResult::Function | TypeofResult::Symbol)
+        && !matches!(&node.argument, SimpleAssignmentTarget::AssignmentTargetIdentifier(id) if self.is_numeric_counter(id))
       {
         self.include((target_dep, value));
         self.global_effect();

@@ -9,6 +9,47 @@ use crate::{
 };
 
 impl<'a> Analyzer<'a> {
+  // Discarding the result does not suppress ToPrimitive hooks or numeric errors.
+  pub(crate) fn binary_coercion_has_effects(
+    &self,
+    op: BinaryOperator,
+    lhs: Entity<'a>,
+    rhs: Entity<'a>,
+  ) -> bool {
+    use BinaryOperator as Op;
+    use TypeofResult as Ty;
+
+    let left = lhs.test_typeof();
+    let right = rhs.test_typeof();
+    let object = |value: Entity<'_>, ty: Ty| {
+      ty.intersects(Ty::Object | Ty::Function) && value.test_nullish() != Some(true)
+    };
+    if op.is_equality() {
+      // Only a comparison to a non-nullish primitive can coerce an object.
+      let primitive = Ty::_Primitive - Ty::Undefined;
+      return (object(lhs, left) && right.intersects(primitive))
+        || (object(rhs, right) && left.intersects(primitive));
+    }
+    if object(lhs, left) || object(rhs, right) || (left | right).contains(Ty::Symbol) {
+      return true;
+    }
+    if op.is_compare()
+      || !(left | right).contains(Ty::BigInt)
+      || (op == Op::Addition && (left == Ty::String || right == Ty::String))
+    {
+      return false;
+    }
+    left != Ty::BigInt
+      || right != Ty::BigInt
+      || match op {
+        Op::Division | Op::Remainder => rhs.test_truthy() != Some(true),
+        // A negative exponent is a unary expression, not a BigInt literal.
+        Op::Exponential => rhs.get_literal(self).is_none(),
+        Op::ShiftRightZeroFill => true,
+        _ => false,
+      }
+  }
+
   pub fn op_loose_eq(
     &self,
     lhs: Entity<'a>,

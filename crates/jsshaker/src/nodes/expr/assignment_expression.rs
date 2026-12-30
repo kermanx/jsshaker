@@ -2,7 +2,6 @@ use oxc::ast::ast::{AssignmentExpression, AssignmentOperator, Expression, Simple
 
 use crate::{
   analyzer::Analyzer, ast::AstKind2, build_effect, entity::Entity, transformer::Transformer,
-  value::TypeofResult,
 };
 
 impl<'a> Analyzer<'a> {
@@ -114,14 +113,11 @@ impl<'a> Analyzer<'a> {
     } else {
       let lhs = reference.read(self);
       let rhs = self.exec_expression(&node.right);
-      let value = self.op_binary(node.operator.to_binary_operator().unwrap(), lhs, rhs);
+      let op = node.operator.to_binary_operator().unwrap();
+      let value = self.op_binary(op, lhs, rhs);
       // The conversion itself may call user code even when the store is dead.
       let dep = AstKind2::AssignmentExpression(node);
-      let types = lhs.test_typeof() | rhs.test_typeof();
-      if types.intersects(TypeofResult::Object | TypeofResult::Function)
-        || (self.config.preserve_exceptions
-          && types.intersects(TypeofResult::BigInt | TypeofResult::Symbol))
-      {
+      if self.binary_coercion_has_effects(op, lhs, self.coercion_operand(&node.right, rhs)) {
         self.include((dep, lhs, rhs));
         self.global_effect();
       } else if self.config.advanced {
