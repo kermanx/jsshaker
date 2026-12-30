@@ -1028,3 +1028,73 @@ visit(3);");
 visit(3);
 publish(visit);");
 }
+
+#[test]
+fn retry_flattens_a_recursive_family_without_losing_its_leaf() {
+  // The fan-out makes the first pass exhaust its work budget. The retry
+  // used to nest a function call and an exhaustive loop for each helper.
+  let mut source = visit_tree(12, false)
+    + "queue(()=>visit12({value:source}));
+    function cycle(n){if(n)cycle(n-1);else f0(input)}";
+  for i in 0..139 {
+    source.push_str(&format!("function f{i}(n){{f{}(n)}}", i + 1));
+  }
+  source.push_str("function f139(n){if(n)f0(n-1);else report(7*6)} cycle(3)");
+  let (code, _) = shake(&source, true, true);
+  let leaf = code.split_once("function f139").unwrap().1;
+  assert_snapshot!(leaf, @"(n) {
+	if (n) f0(n - 1);
+	else report(42);
+}
+cycle(3);");
+
+  // Registering all the same functions together must not recursively
+  // flush every pending sibling before the first one can return.
+  let names = (0..140).map(|i| format!("f{i}")).collect::<Vec<_>>().join(",");
+  let published = source.replace("cycle(3)", &format!("publish({names})"));
+  let (code, _) = shake(&published, true, true);
+  let leaf = code.lines().rfind(|line| line.contains("report(")).unwrap();
+  assert_snapshot!(leaf.trim(), @"else report(42);");
+}
+
+#[test]
+fn queued_siblings_publish_callbacks_and_replay_captured_reads() {
+  let run = |order: &str| {
+    let mut source = visit_tree(12, false)
+      + "queue(()=>visit12({value:source}));
+      let ready=false;
+      function cycle(n){if(n)cycle(n-1);else {";
+    source.push_str(order);
+    source.push_str(
+      "}}
+       function read(){let value=0; write(x=>value=x); if(value) report(value);
+         if(ready) report(1+2); send(1)}
+       function write(cb){cb(42)}
+       function set(){ready=true; send(2,7)}
+       function send(x,k=3){log(x,k,arguments.length)}
+       cycle(3)",
+    );
+    let (code, _) = shake(&source, true, true);
+    code.split_once("function read").unwrap().1.to_owned()
+  };
+  let code = run("read();set()");
+  assert_eq!(code, run("set();read()"));
+  assert_snapshot!(code, @"() {
+	let value = 0;
+	write((x) => value = x);
+	if (value) report(value);
+	if (ready) report(3);
+	send(1);
+}
+function write(cb) {
+	cb(42);
+}
+function set() {
+	ready = true;
+	send(2, 7);
+}
+function send(x, k = 3) {
+	log(x, k, arguments.length);
+}
+cycle(3);");
+}
