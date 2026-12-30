@@ -398,25 +398,35 @@ fn callback_specializations_are_independent_of_cache_warmup() {
 }
 
 #[test]
-fn async_dispatch_is_independent_of_sibling_cache_hits() {
+fn repeated_calls_are_independent_of_sibling_cache_hits() {
   let reader = |task: &str, callbacks: &str| {
     let source = format!(
       "function read(item) {{ if (item.debug) fail(); log(item.id) }}
        function draw(x) {{ for (const id of [1,2,3,4,5]) read({{id:id+x}}) }}
-       function skip() {{}}
        {task}
-       function batch(x) {{ for (const n of [0,x]) run(n) }}
        expose({callbacks})"
     );
     let (code, _) = shake(&source, true, true);
     code.split_once("function draw").unwrap().0.trim().to_owned()
   };
-  let task = "async function run(x) { await (flag ? draw : skip)(x) }";
-  let arrow = "const run = async x => { await (flag ? draw : skip)(x) };";
-  let cold = reader(task, "batch, x => draw(x)");
-  assert_eq!(cold, reader(task, "x => draw(x), batch"));
-  assert_eq!(cold, reader(arrow, "x => draw(x), batch"));
-  assert_eq!(cold, reader(arrow, "batch, x => draw(x)"));
+  let dispatch = |run: &str| {
+    format!("function skip() {{}} {run} function batch(x) {{ for (const n of [0,x]) run(n) }}")
+  };
+  let task = dispatch("async function run(x) { await (flag ? draw : skip)(x) }");
+  let arrow = dispatch("const run = async x => { await (flag ? draw : skip)(x) };");
+  let loops = "function loop(next) { for (let x=0; next(); x=next()) draw(x) }
+               function later(next) { while (next()) expose(loop) }
+               function* list(next) { for (let x=0; next(); x=next()) { draw(x); yield x } }";
+  let cold = reader("", "x => draw(x)");
+  for (body, callback) in [
+    (task.as_str(), "batch"),
+    (arrow.as_str(), "batch"),
+    (loops, "later"),
+    (loops, "next => list(next)"),
+  ] {
+    assert_eq!(cold, reader(body, &format!("{callback}, x => draw(x)")), "{callback}");
+    assert_eq!(cold, reader(body, &format!("x => draw(x), {callback}")), "{callback}");
+  }
   assert_snapshot!(cold, @"function read(item) {
 	log(item.a);
 }");

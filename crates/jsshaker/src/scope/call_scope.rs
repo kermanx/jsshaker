@@ -27,6 +27,7 @@ pub(crate) struct SpecializationKey {
   pub callee: CalleeInstanceId,
   pub sites: [DepAtom; 3],
   pub arm: Option<(DepAtom, bool)>,
+  pub loop_entry: bool,
   pub arity: usize,
   pub trailing_undefined: usize,
   pub has_rest: bool,
@@ -34,6 +35,7 @@ pub(crate) struct SpecializationKey {
 
 pub struct CallScope<'a> {
   pub(crate) specializations: SpecializationMap<'a>,
+  pub(crate) loop_entry: bool,
   pub callsite: AstKind2<'a>,
   pub callee: CalleeInfo<'a>,
   pub old_module: ModuleId,
@@ -65,6 +67,7 @@ impl<'a> CallScope<'a> {
   ) -> Self {
     CallScope {
       specializations: FxHashMap::default(),
+      loop_entry: false,
       callsite,
       callee,
       old_module,
