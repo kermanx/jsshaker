@@ -58,14 +58,20 @@ impl<'a> ConstantFolder<'a> {
 }
 
 impl<'a> Analyzer<'a> {
-  fn get_foldable_literal(&mut self, value: Entity<'a>) -> Option<LiteralValue<'a>> {
-    if let Some(lit) = value.get_literal(self) {
-      match lit {
-        LiteralValue::BigInt(_) | LiteralValue::Symbol(_) => None,
-        _ => Some(lit),
+  fn get_foldable_literal(
+    &mut self,
+    node: AstKind2<'a>,
+    value: Entity<'a>,
+  ) -> Option<LiteralValue<'a>> {
+    let lit = value.get_literal(self)?;
+    match lit {
+      LiteralValue::BigInt(_) | LiteralValue::Symbol(_) => None,
+      LiteralValue::String(text, _) => {
+        // The original binding can stay live even after a single substitution.
+        let growth = text.len().saturating_sub(node.span().size() as usize);
+        (growth <= self.config.max_folding_string_length).then_some(lit)
       }
-    } else {
-      None
+      _ => Some(lit),
     }
   }
 
@@ -84,7 +90,7 @@ impl<'a> Analyzer<'a> {
       .or_insert_with(|| self.folder.bump.alloc(FoldingData::Initial));
     if let FoldingData::NonFoldable = self.folder.bump.get(data) {
       value
-    } else if let Some(literal) = self.get_foldable_literal(value) {
+    } else if let Some(literal) = self.get_foldable_literal(node, value) {
       let mangle_atom = match literal {
         LiteralValue::String(_, Some(atom)) => Some(atom),
         _ => None,
