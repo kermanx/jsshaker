@@ -30,38 +30,24 @@ impl<'a> Builtins<'a> {
     self.factory.implemented_builtin_fn("Array.from", |analyzer, dep, this, args| {
       let iterable = args.get(analyzer, 0);
       let map_fn = args.get(analyzer, 1);
-      let this_arg = args.get(analyzer, 2);
+
+      // Mapping can mutate the iterable or the state observed by its iterator.
+      // Keep the native call in that case instead of mapping a snapshot returned
+      // by `iterated` and losing those effects.
+      if map_fn.test_is_undefined() != Some(true) {
+        return escaped::builtin_call(analyzer, dep, this, args);
+      }
 
       let array = analyzer.new_empty_array();
 
       let (elements, rest, dep) = iterable.iterated(analyzer, dep);
-      let no_map_fn = map_fn.test_is_undefined();
 
-      for (i, element) in elements.into_iter().enumerate() {
-        let element = if no_map_fn != Some(true) {
-          let index = analyzer.factory.number(i as f64);
-          let args = analyzer.factory.arguments(analyzer.allocator.alloc([element, index]), None);
-          let mapped = map_fn.call(analyzer, dep, this_arg, args);
-          if no_map_fn == Some(false) { mapped } else { analyzer.factory.union((element, mapped)) }
-        } else {
-          element
-        };
+      for element in elements {
         array.push_element(element);
       }
 
       if let Some(rest) = rest {
-        analyzer.push_non_det_cf_scope();
-        let rest = if no_map_fn != Some(true) {
-          let args = analyzer
-            .factory
-            .arguments(analyzer.allocator.alloc([rest, analyzer.factory.unknown_number]), None);
-          let mapped = map_fn.call(analyzer, dep, this_arg, args);
-          if no_map_fn == Some(false) { mapped } else { analyzer.factory.union((rest, mapped)) }
-        } else {
-          rest
-        };
         array.init_rest(rest);
-        analyzer.pop_cf_scope();
       }
 
       analyzer.factory.computed(array.into(), (this, dep))
