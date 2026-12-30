@@ -51,6 +51,8 @@ impl<'a> ObjectPrototype<'a> {
     analyzer.builtins.object_prototype.has_escaped(analyzer)
       || std::ptr::eq(prototype, &analyzer.builtins.prototypes.array)
         && analyzer.builtins.array_prototype.has_escaped(analyzer)
+      || std::ptr::eq(prototype, &analyzer.builtins.prototypes.function)
+        && analyzer.builtins.function_prototype.has_escaped(analyzer)
   }
 
   fn include(&self, analyzer: &mut Analyzer<'a>) {

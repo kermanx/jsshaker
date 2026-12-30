@@ -33,15 +33,17 @@ impl<'a> ObjectValue<'a> {
     }
     if self.included.get() {
       let result = escaped::get_property(self, analyzer, dep, key);
-      // A write to globalThis invalidates its bindings. The original
-      // constructor can still be one of the possible values of Object.
+      // After a write to globalThis, a binding can still refer to the
+      // original constructor and expose its prototype.
       if self.global_namespace
         && analyzer.builtins.globals["globalThis"]
           .as_object()
           .is_some_and(|o| std::ptr::eq(o, self))
-        && matches!(key.get_literal(analyzer), Some(LiteralValue::String(k, _)) if k.as_str() == "Object")
+        && let Some(LiteralValue::String(name, _)) = key.get_literal(analyzer)
+        && (name.as_str() == "globalThis"
+          || analyzer.builtins.tracked_prototype(name.as_str()).is_some())
       {
-        return analyzer.factory.union((result, analyzer.builtins.globals["Object"]));
+        return analyzer.factory.union((result, analyzer.builtins.globals[name.as_str()]));
       }
       return result;
     }
@@ -219,6 +221,15 @@ impl<'a> ObjectValue<'a> {
         if std::ptr::eq(proto, &analyzer.builtins.prototypes.object) =>
       {
         Some(analyzer.builtins.object_prototype)
+      }
+      ObjectPrototype::Builtin(proto)
+        if std::ptr::eq(proto, &analyzer.builtins.prototypes.function) =>
+      {
+        Some(if std::ptr::eq(self, analyzer.builtins.function_prototype) {
+          analyzer.builtins.object_prototype
+        } else {
+          analyzer.builtins.function_prototype
+        })
       }
       ObjectPrototype::Custom(proto) => Some(proto),
       _ => None,

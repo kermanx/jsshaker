@@ -70,7 +70,7 @@ impl<'a> BuiltinPrototype<'a> {
     key: PropertyKeyValue,
     this: Value<'a>,
   ) -> Option<Entity<'a>> {
-    if matches!(self.name, "Object" | "Array")
+    if analyzer.builtins.tracked_prototype(self.name).is_some()
       && matches!(key, PropertyKeyValue::String(k) if k.as_str() == "constructor")
     {
       return Some(analyzer.builtins.globals[self.name]);
@@ -98,7 +98,10 @@ impl<'a> BuiltinPrototype<'a> {
     if let Some(key_literals) = key.get_literals(analyzer) {
       let mut values = analyzer.factory.vec();
       for &key_literal in &key_literals {
-        if let Some(property) = self.get_literal_keyed(key_literal) {
+        let (key, _) = key_literal.into();
+        if self.name == "Function" && key.is_proto() {
+          values.push(analyzer.builtins.function_prototype.into());
+        } else if let Some(property) = self.get_keyed(analyzer, key, target.value) {
           values.push(property);
         } else {
           values.push(analyzer.factory.unmatched_prototype_property);

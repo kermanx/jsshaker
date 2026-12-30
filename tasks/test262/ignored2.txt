@@ -18,8 +18,6 @@ built-ins/Function/prototype/toString/method-computed-property-name.js	|	使用�
 built-ins/Function/15.3.5.4_2-9gs.js	|	uses_illegal_features
 built-ins/Array/of/return-abrupt-from-data-property-using-proxy.js	|	使用了非法功能
 built-ins/Array/prototype/sort/bug_596_1.js	|	uses_illegal_features
-built-ins/Object/defineProperty/15.2.3.6-4-419.js	|	修改原型链
-built-ins/Object/defineProperty/15.2.3.6-4-595.js	|	非法使用特性
 built-ins/String/prototype/indexOf/S15.5.4.7_A4_T1.js	|	uses_illegal_features
 built-ins/String/prototype/toString/non-generic-realm.js	|	原始代碼使用跨域功能
 built-ins/String/prototype/slice/S15.5.4.13_A1_T13.js	|	uses_illegal_features
@@ -166,15 +164,12 @@ built-ins/Function/prototype/toString/async-method-class-expression.js	|	依赖�
 staging/sm/Array/from_length_setter.js	|	original relies on prototype chain
 built-ins/Function/internals/Call/class-ctor.js	|	依赖异常抛出行为
 built-ins/Function/prototype/toString/async-method-class-statement-static.js	|	依赖函数toString输出
-built-ins/Function/prototype/bind/15.3.4.5-11-1.js	|	测试用例使用了Function.prototype
 built-ins/BigInt/prototype/toString/radix-err.js	|	依赖异常抛出行为
-built-ins/Function/prototype/bind/15.3.4.5-6-2.js	|	非法用例
 language/eval-code/indirect/var-env-func-init-global-update-configurable.js	|	非法用例
 built-ins/Symbol/keyFor/arg-non-symbol.js	|	依賴異常行為
 built-ins/Function/prototype/toString/async-method-class-expression-static.js	|	function.toString
 built-ins/Function/prototype/toString/async-generator-method-class-statement.js	|	function.toString
 language/eval-code/indirect/var-env-func-init-global-new.js	|	eval
-built-ins/Function/prototype/bind/15.3.4.5-6-6.js	|	修改原型链
 
 built-ins/Math/hypot/Math.hypot_ToNumberErr.js	|	依赖异常抛出行为
 built-ins/Date/UTC/coercion-order.js	|	依赖副作用
@@ -184,7 +179,6 @@ language/expressions/class/decorator/syntax/class-valid/decorator-member-expr-pr
 built-ins/Math/min/Math.min_each-element-coerced.js	|	违反侧效应
 language/expressions/class/decorator/syntax/class-valid/decorator-member-expr-private-identifier.js	|	illegal_testcase
 language/statements/class/decorator/syntax/class-valid/decorator-member-expr-private-identifier.js	|	非法用例
-built-ins/Function/prototype/bind/15.3.4.5-6-6.js	|	修改了原型链
 staging/sm/String/string-pad-start-end.js	|	依赖异常行为
 built-ins/Symbol/for/to-string-err.js	|	依赖异常行为
 built-ins/Array/prototype/fill/return-abrupt-from-start-as-symbol.js	|	依赖异常行为
