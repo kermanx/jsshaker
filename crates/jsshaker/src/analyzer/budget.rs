@@ -7,11 +7,14 @@ const MAX_DEPTH: usize = 256;
 pub(crate) struct AnalysisBudget {
   depth: usize,
   remaining: usize,
+  arena_limit: usize,
 }
 
 impl Default for AnalysisBudget {
   fn default() -> Self {
-    Self { depth: 0, remaining: 250_000 }
+    // Keep room for the rest of the process on 32-bit targets.
+    let gib = if usize::BITS == 32 { 1 } else { 4 };
+    Self { depth: 0, remaining: 250_000, arena_limit: gib << 30 }
   }
 }
 
@@ -30,6 +33,14 @@ impl<'a> Analyzer<'a> {
     }
     if self.budget.remaining == 0 {
       self.abort_analysis("Analysis stopped because the total work limit was exceeded");
+      return false;
+    }
+    // The work allowance scales with input size, but a large graph can
+    // exhaust memory first. Sampling avoids walking arena chunks every step.
+    if self.budget.remaining.is_multiple_of(4096)
+      && self.allocator.used_bytes() > self.budget.arena_limit
+    {
+      self.abort_analysis("Analysis stopped because the arena memory limit was exceeded");
       return false;
     }
     self.budget.remaining -= 1;
@@ -77,6 +88,23 @@ mod tests {
       ..TreeShakeConfig::recommended()
     });
     Analyzer::new_in(Box::new(SingleFileFs(source.into())), config, allocator)
+  }
+
+  #[test]
+  fn exceeding_the_arena_budget_stops_before_entering_the_next_frame() {
+    let allocator = Allocator::default();
+    let mut analyzer = analyzer(&allocator, "");
+    analyzer.budget.remaining = 4097;
+    analyzer.budget.arena_limit = allocator.used_bytes();
+    analyzer.with_analysis_frame(|analyzer| {
+      allocator.alloc([0u8; 64]);
+      analyzer.with_analysis_frame(|_| panic!("entered an over-budget call"))
+    });
+    assert_eq!(analyzer.budget.depth, 0);
+    assert_snapshot!(
+      analyzer.diagnostics.first().unwrap(),
+      @"Analysis stopped because the arena memory limit was exceeded"
+    );
   }
 
   #[test]
