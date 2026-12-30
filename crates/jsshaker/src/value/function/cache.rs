@@ -335,8 +335,7 @@ impl<'a> FnCache<'a> {
 
     // A shallow caller can cache a wrapper that would hit the recursion
     // limit on the current stack. Revisit it with the remaining allowance.
-    let start = analyzer.recursion_start().max(analyzer.widening_base);
-    let calls = &analyzer.scoping.call[start..];
+    let calls = &analyzer.scoping.call[analyzer.widening_start()..];
     let limit = analyzer.config.max_recursion_depth.max(1);
     let valid_guards = cached.guards.iter().all(|&(target, changed, depth)| {
       if changed.get() {

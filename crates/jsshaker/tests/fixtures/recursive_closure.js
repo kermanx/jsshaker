@@ -24,3 +24,8 @@ function counter(again) {
   return read;
 }
 counter(true)();
+
+function wrap(f) {
+  return (value, extra) => f(value, extra);
+}
+wrap(() => register(() => wrap((a, b) => log(b))(1)))(2);
