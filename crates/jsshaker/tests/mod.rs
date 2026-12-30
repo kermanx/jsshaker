@@ -343,3 +343,45 @@ function __rows2_0(a) {
   let noisy = (0..256).map(|i| format!("{i}:[{i},{i},{i}],")).collect::<String>();
   assert!(!do_tree_shake(source.replace(&rows, &noisy)).contains("function __rows"));
 }
+
+#[test]
+fn dense_index_with_partial_inverse() {
+  let keys = (0..128).map(|i| format!("\t\"k{i}\"")).collect::<Vec<_>>().join(",\n");
+  let index = (0..128).map(|i| format!("k{i}:{},", (i + 3) % 128)).collect::<String>();
+  let inverse =
+    (0..128).step_by(2).map(|i| format!(r#"{}:"k{i}","#, (i + 3) % 128)).collect::<String>();
+  let gap = " ".repeat(32768);
+  let source = format!(
+    "{gap}show(__indexPair); const codes={{forward:{{{index}}},back:{{{inverse}}}}};keep(codes);"
+  );
+  let compact =
+    do_tree_shake(source.clone()).replace(&keys, "\tkeys").replace(&"10".repeat(64), "flags");
+  assert_snapshot!(compact, @r#"
+show(__indexPair);
+const codes = { ...__indexPair_0([
+	keys
+], 3, "flags", "forward", "back") };
+keep(codes);
+function __indexPair_0(a, k, m, x, y) {
+	let t = { __proto__: null }, r = { __proto__: null };
+	for (let i = 0; i < a.length; i++) {
+		t[a[i]] = k;
+		if (m[i] === "1") r[k] = a[i];
+		if (++k === a.length) k = 0;
+	}
+	return {
+		[x]: { ...t },
+		[y]: { ...r }
+	};
+}
+"#);
+
+  // Below half coverage, one flag per forward key costs too much.
+  assert!(!do_tree_shake(source.replace(r#"3:"k0","#, "")).contains("function __indexPair"));
+  for first in ["k0:4", "k0:read()", "__proto__:3", "[name()]:3"] {
+    assert!(!do_tree_shake(source.replace("k0:3", first)).contains("function __indexPair"));
+  }
+  for back in [r#"3:"other""#, r#""03":"k0""#, r#"3:"k0",3:"k0""#, "3:read()"] {
+    assert!(!do_tree_shake(source.replace(r#"3:"k0""#, back)).contains("function __indexPair"));
+  }
+}
