@@ -28,7 +28,12 @@ pub struct BranchAccesses<'a> {
   writes: FxHashSet<ReadWriteTarget<'a>>,
 }
 
-impl BranchAccesses<'_> {
+impl<'a> BranchAccesses<'a> {
+  fn write(&mut self, target: ReadWriteTarget<'a>) {
+    self.writes.insert(target);
+    self.writes.extend(target.object_write_extra());
+  }
+
   /// Check across alternatives only. A read and write inside one arm
   /// follow JavaScript evaluation order.
   pub fn merge(&mut self, arm: Self) -> bool {
@@ -111,6 +116,16 @@ impl<'a> Analyzer<'a> {
     tracker_dep
   }
 
+  // Escaping an object only invalidates its shape once, but each dispatch
+  // arm exposing it can independently affect a sibling's earlier read.
+  pub(crate) fn track_escaped_write(&mut self, target: ReadWriteTarget<'a>) {
+    for scope in self.scoping.cf.iter_stack_mut() {
+      if let CfScopeKind::Dispatch(accesses) = &mut scope.kind {
+        accesses.write(target);
+      }
+    }
+  }
+
   /// Invalidate summaries without asking an already exhausted loop to run again.
   pub fn invalidate_fn_cache_since(&mut self, depth: usize) {
     for scope in self.scoping.cf.iter_stack_mut().skip(depth) {
@@ -128,8 +143,7 @@ impl<'a> Analyzer<'a> {
     for depth in scope_depth..self.scoping.cf.stack_len() {
       let scope = self.scoping.cf.data_at_mut(depth);
       if let CfScopeKind::Dispatch(accesses) = &mut scope.kind {
-        accesses.writes.insert(target);
-        accesses.writes.extend(target.object_write_extra());
+        accesses.write(target);
       }
       // Publication already invalidates cached calls via their registration
       // flag and notifies callbacks when the shared body is installed.

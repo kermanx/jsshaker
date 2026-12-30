@@ -28,7 +28,6 @@ use crate::{
   entity::Entity,
   mangling::{BUILTIN_ATOM, MangleAtom, UniquenessGroupId, is_literal_mangable},
   scope::CfScopeVer,
-  use_included_flag,
   utils::ast::AstKind2,
   value::{UnionHint, literal::PossibleLiterals},
 };
@@ -112,7 +111,10 @@ impl<'a> ValueTrait<'a> for ObjectValue<'a> {
       return;
     }
 
-    use_included_flag!(self);
+    if self.included.replace(true) {
+      analyzer.track_escaped_write(ReadWriteTarget::ObjectAll(self.object_id()));
+      return;
+    }
 
     self.include_as_prototype(analyzer);
     analyzer.include(self.non_configurable_dep.get());
@@ -134,6 +136,7 @@ impl<'a> ValueTrait<'a> for ObjectValue<'a> {
       self.include(analyzer);
     }
     if self.included_as_prototype.get() {
+      analyzer.track_escaped_write(ReadWriteTarget::ObjectAll(self.object_id()));
       return escaped::unknown_mutate(analyzer, dep);
     }
 

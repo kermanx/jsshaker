@@ -85,6 +85,7 @@ impl<'a> ObjectValue<'a> {
     }
 
     if self.included.get() {
+      analyzer.track_escaped_write(ReadWriteTarget::ObjectAll(self.object_id()));
       return escaped::set_property(analyzer, dep, key, value);
     }
 
