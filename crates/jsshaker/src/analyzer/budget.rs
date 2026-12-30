@@ -195,4 +195,33 @@ mod tests {
       @"Analysis stopped because the total work limit was exceeded"
     );
   }
+
+  #[test]
+  fn wide_table_reads_preserve_columns_within_budget() {
+    const ROWS: usize = 256;
+    let allocator = Allocator::default();
+    let mut analyzer = analyzer(&allocator, "");
+    let f = analyzer.factory;
+    let mut rows = f.vec();
+    for i in 0..ROWS {
+      let row = analyzer.new_empty_array();
+      row.push_element(f.number(7.0));
+      row.push_element(if i == 0 { f.undefined } else { f.number(9.0) });
+      rows.push(row.into());
+    }
+    let table = f.union(rows);
+    analyzer.budget.arena_limit = allocator.used_bytes() + ROWS * 14 * size_of::<Entity>();
+    let columns = ["0", "1"].map(|k| {
+      let column = table.get_property(&mut analyzer, (), f.unmangable_string(k));
+      let literals = column.get_literals(&analyzer).unwrap();
+      let mut labels: Vec<_> =
+        literals.into_iter().map(|v| v.to_string(&allocator).as_str()).collect();
+      labels.sort_unstable();
+      labels.join(" | ")
+    });
+    // Sample the budget immediately, without needing another 4,096 reads.
+    analyzer.budget.remaining = 4096;
+    assert!(analyzer.analysis_step());
+    assert_snapshot!(columns.join("\n"), @"7\n9 | undefined");
+  }
 }
