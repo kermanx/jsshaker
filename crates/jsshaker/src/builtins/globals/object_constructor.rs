@@ -142,6 +142,7 @@ impl<'a> Builtins<'a> {
   fn create_object_values_impl(&self) -> Entity<'a> {
     self.factory.implemented_builtin_fn("Object.values", |analyzer, dep, _, args| {
       let object = args.get(analyzer, 0);
+      object.observe_property_query(analyzer, dep, PropertyQuery::Own);
       let enumerated = object.enumerate_properties(analyzer, dep);
 
       let array = analyzer.new_empty_array();
@@ -169,6 +170,7 @@ impl<'a> Builtins<'a> {
   fn create_object_entries_impl(&self) -> Entity<'a> {
     self.factory.implemented_builtin_fn("Object.entries", |analyzer, dep, _, args| {
       let object = args.get(analyzer, 0);
+      object.observe_property_query(analyzer, dep, PropertyQuery::Own);
       let enumerated = object.enumerate_properties(analyzer, dep);
 
       let array = analyzer.new_empty_array();
@@ -236,15 +238,18 @@ impl<'a> Builtins<'a> {
   }
 
   fn create_object_create_impl(&self) -> Entity<'a> {
-    self.factory.implemented_builtin_fn("Object.create", |analyzer, dep, _, args| {
+    self.factory.implemented_builtin_fn("Object.create", |analyzer, dep, this, args| {
       let proto = args.get(analyzer, 0);
       let properties = args.get(analyzer, 1);
-      if properties.test_is_undefined() != Some(true) {
-        // Has properties
-        let enumerated = properties.enumerate_properties(analyzer, (proto, dep));
-        if !enumerated.known.is_empty() || enumerated.unknown.is_some() {
-          return analyzer.factory.computed_unknown((enumerated.dep, properties));
-        }
+      let valid = TypeofResult::Object | TypeofResult::Function;
+      let types = proto.test_typeof();
+      // Even an unused result must validate the prototype and read each
+      // descriptor, including inherited getters on the descriptors themselves.
+      if !types.intersects(valid)
+        || (analyzer.config.preserve_exceptions && !valid.contains(types))
+        || properties.test_is_undefined() != Some(true)
+      {
+        return escaped::builtin_call(analyzer, dep, this, args);
       }
       let (deps, prototype) = if proto.test_nullish() == Some(true) {
         (analyzer.dep((proto, dep)), ObjectPrototype::ImplicitOrNull)
