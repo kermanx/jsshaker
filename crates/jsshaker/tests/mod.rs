@@ -465,3 +465,26 @@ show(a, b);
     assert!(!compact_layout(&other).contains("const __callbacks"));
   }
 }
+
+#[test]
+fn frequent_data_keys_preserve_special_properties() {
+  let source = r#"keep($a, {data: run()}, {"data": 1}, {data: x}, "gap");
+    keep({data: y}, {data: 2}, {data: run()}, "gap");
+    keep({data: function() {}}, {get data() {}}, {["data"]: 2});"#;
+  assert_snapshot!(compact_layout(source), @r#"
+const $a_0 = "gap", $b = "data";
+keep($a, { [$b]: run() }, { [$b]: 1 }, { [$b]: x }, $a_0);
+keep({ [$b]: y }, { [$b]: 2 }, { [$b]: run() }, $a_0);
+keep({ data: function() {} }, { get data() {} }, { ["data"]: 2 });
+"#);
+  let proto = r#"keep({__proto__: proto}, "gap");"#.repeat(12);
+  assert_eq!(compact_layout(&proto).matches("__proto__:").count(), 12);
+  for fallback in [
+    source.replace("gap", "near"),
+    format!("// @script\n{source}"),
+    format!("eval('0'); {source}"),
+    format!("export function early() {{ {source} }}"),
+  ] {
+    assert!(!compact_layout(&fallback).contains("[$"));
+  }
+}
