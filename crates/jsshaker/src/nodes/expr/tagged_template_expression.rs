@@ -29,9 +29,10 @@ impl<'a> Analyzer<'a> {
     }
 
     let callsite = AstKind2::TaggedTemplateExpression(node);
+    let args = self.factory.arguments(arguments.into_bump_slice(), None);
+    self.retain_invalid_call(callsite, tag, &args);
     let previous = std::mem::replace(&mut self.scoping.current_callsite, callsite);
-    let result =
-      tag.call(self, callsite, this, self.factory.arguments(arguments.into_bump_slice(), None));
+    let result = tag.call(self, callsite, this, args);
     self.scoping.current_callsite = previous;
     result
   }

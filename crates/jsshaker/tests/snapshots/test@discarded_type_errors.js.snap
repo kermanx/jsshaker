@@ -1,0 +1,28 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/discarded_type_errors.js
+---
+export function read() {
+	try {
+		null[key()];
+	} catch (e) {
+		log(e.name);
+	}
+}
+export function write() {
+	(void 0).field = value();
+}
+export function invoke(flag) {
+	try {
+		(flag ? 0 : false)(arg());
+	} catch (e) {
+		log(e.name);
+	}
+}
+export function build() {
+	new null();
+}
+export function tag() {
+	0`tag${value()}`;
+}

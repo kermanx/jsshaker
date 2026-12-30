@@ -47,12 +47,28 @@ impl<'a> Analyzer<'a> {
       self.exec_arguments(&node.arguments)
     };
 
+    self.retain_invalid_call(callsite, callee, &args);
     // An inner invocation can return to a different candidate of the same call.
     let previous = std::mem::replace(&mut self.scoping.current_callsite, callsite);
     let ret_val = callee.call(self, callsite, this, args);
     self.scoping.current_callsite = previous;
 
     Ok((scope_count, ret_val, undefined))
+  }
+
+  // Check the whole callee before dispatch. A nullish alternative of
+  // an optional call can be skipped, but a non-callable target still throws.
+  pub(super) fn retain_invalid_call(
+    &mut self,
+    callsite: AstKind2<'a>,
+    callee: Entity<'a>,
+    args: &crate::value::ArgumentsValue<'a>,
+  ) {
+    let ty = callee.test_typeof();
+    if !ty.is_empty() && !ty.intersects(crate::value::TypeofResult::Function) {
+      self.include((callsite, callee, *args));
+      self.global_effect();
+    }
   }
 
   // Finish resolving optional chains before descending into the callee.
