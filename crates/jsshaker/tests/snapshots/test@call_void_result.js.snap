@@ -1,0 +1,17 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/call_void_result.js
+---
+const next = nativeFrame ? (cb) => request(cb) : (cb) => delay(() => cb(now()));
+function tick(t) {
+	draw(t);
+	if (again()) next(tick);
+}
+export function play() {
+	next(tick);
+}
+function update() {
+	return notify(), void 0;
+}
+observe(update(), void 0);

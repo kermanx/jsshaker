@@ -17,7 +17,7 @@ function receive(task) {
 	}, task);
 	if (failed) recover();
 }
-publish((task) => (receive(task), void 0));
+publish((task) => receive(task));
 publish(() => notify?.());
 const state = {};
 publish((task) => {

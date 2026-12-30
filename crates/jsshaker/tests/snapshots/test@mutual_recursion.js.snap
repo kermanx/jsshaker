@@ -10,4 +10,4 @@ function left(value) {
 function right(x) {
 	left(x !== void 0 ? x : defaultValue);
 }
-publish([() => (left(), void 0), () => (right(), void 0)]);
+publish([() => left(), () => right()]);
