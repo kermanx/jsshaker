@@ -153,8 +153,7 @@ impl<'a> Mangler<'a> {
           // This is quite weird, isn't it?
           "_"
         } else {
-          let name = resolve_uniqueness_constrains(&mut self.uniqueness_groups, uniq_constraints);
-          self.allocator.alloc_str(&name)
+          resolve_unique_name(self.allocator, &mut self.uniqueness_groups, uniq_constraints)
         };
         self.states[atom] = AtomState::Constant(resolved);
         Some(resolved)
@@ -195,16 +194,16 @@ impl<'a> Mangler<'a> {
         }
         return constant;
       }
-      let name = resolve_uniqueness_constrains(uniqueness_groups, &uniq_constraints);
-      self.allocator.alloc_str(&name)
+      resolve_unique_name(self.allocator, uniqueness_groups, &uniq_constraints)
     })
   }
 }
 
-fn resolve_uniqueness_constrains<'a: 'b, 'b, I>(
+fn resolve_unique_name<'a: 'b, 'b, I>(
+  allocator: &'a Allocator,
   uniqueness_groups: &mut UniquenessGroups<'a>,
   constraints: &'b I,
-) -> String
+) -> &'a str
 where
   &'b I: IntoIterator<Item = &'b UniquenessConstraint<'a>>,
 {
@@ -212,7 +211,15 @@ where
     .into_iter()
     .map(|&c| match c {
       UniquenessConstraint::Constant(_) => 0,
-      UniquenessConstraint::Group(group) => uniqueness_groups[group].1,
+      UniquenessConstraint::Group(group) => {
+        let (_, next, reserved) = &mut uniqueness_groups[group];
+        if !reserved.is_empty() {
+          while reserved.contains(get_mangled_name(*next).as_str()) {
+            *next += 1;
+          }
+        }
+        *next
+      }
     })
     .max()
     .unwrap_or(0);
@@ -222,13 +229,20 @@ where
       UniquenessConstraint::Constant(s) => s != name.as_str(),
       UniquenessConstraint::Group(group) => !uniqueness_groups[group].2.contains(name.as_str()),
     }) {
-      break (n, name);
+      break (n, allocator.alloc_str(&name));
     }
     n += 1;
   };
   for c in constraints {
     if let UniquenessConstraint::Group(group) = c {
-      uniqueness_groups[*group].1 = n + 1;
+      // A different group can force this spelling past some free names.
+      // Reserve just that spelling and leave this group's gap available.
+      let (_, next, reserved) = &mut uniqueness_groups[*group];
+      if *next == n {
+        *next += 1;
+      } else {
+        reserved.insert(name);
+      }
     }
   }
   name

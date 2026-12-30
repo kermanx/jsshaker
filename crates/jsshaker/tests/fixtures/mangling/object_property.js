@@ -66,3 +66,9 @@ export function dunder_proto(aaa) {
   }
   console.log(obj.prop);
 }
+
+export function overlapping_keys(flag, x, y, z) {
+  const left = { first: x, shared: y };
+  const right = { shared: y, second: z, third: x };
+  log(left.first, (flag ? left : right).shared, right.second, right.third);
+}

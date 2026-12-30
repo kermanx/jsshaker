@@ -1,7 +1,7 @@
 ---
-source: src/tests/mod.rs
-expression: tree_shake(input)
-input_file: src/tests/fixtures/mangling/string_literal.js
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/mangling/string_literal.js
 ---
 export function test1() {
 	function f(x) {
@@ -24,3 +24,13 @@ export function test2(unknown) {
 		console.log("unreachable");
 	}
 }
+function previous(node) {
+	return edge(node, "a");
+}
+function edge(node, side) {
+	return side === "b" ? node.first : node.last;
+}
+function next(node) {
+	return edge(node, "b") || edge(node, "a");
+}
+export { next, previous };
