@@ -4,15 +4,19 @@ use std::{cell::RefCell, collections::VecDeque, mem};
 
 use line_index::LineIndex;
 use oxc::{
-  allocator::{Allocator, FromIn},
+  allocator::{Allocator, FromIn, TakeIn},
   ast::{
-    AstKind,
-    ast::{Expression, Program, PropertyKind, Statement, VariableDeclarationKind},
+    AstBuilder, AstKind,
+    ast::{
+      AssignmentExpression, AssignmentOperator, AssignmentTarget, AssignmentTargetWithDefault,
+      Expression, NumberBase, Program, PropertyKind, Statement, VariableDeclarationKind,
+    },
   },
   parser::{Parser, ParserReturn},
   semantic::{Semantic, SemanticBuilder, SymbolId},
-  span::{Atom, SourceType},
+  span::{Atom, GetSpan, SPAN, SourceType},
 };
+use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_index::{IndexVec, define_index_type};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -56,11 +60,45 @@ pub(crate) fn parse_source<'a>(
   let source = allocator.alloc_str(&source);
   let source_type =
     SourceType::mjs().with_script(config.script && entry).with_jsx(config.jsx.is_enabled());
-  let parsed = Parser::new(allocator, source, source_type).parse();
+  let mut parsed = Parser::new(allocator, source, source_type).parse();
   if let Some(error) = parsed.errors.first() {
     return Err(input_error(path, source, error));
   }
+  PreserveAssignmentNames(AstBuilder::new(allocator)).visit_program(&mut parsed.program);
   Ok(parsed)
+}
+
+// Oxc drops parentheses around assignment targets, but only a bare identifier
+// names an anonymous RHS. Normalize (x) = () => {} to x = (0, () => {})
+// before analysis so even paths that skip transformation keep the empty name.
+struct PreserveAssignmentNames<'a>(AstBuilder<'a>);
+
+impl<'a> PreserveAssignmentNames<'a> {
+  fn normalize(&self, start: u32, target: &AssignmentTarget<'a>, init: &mut Expression<'a>) {
+    if let AssignmentTarget::AssignmentTargetIdentifier(id) = target
+      && start < id.span.start
+      && init.is_anonymous_function_definition()
+    {
+      let ast = self.0;
+      let value = init.take_in(ast);
+      let zero = ast.expression_numeric_literal(SPAN, 0.0, None, NumberBase::Decimal);
+      *init = ast.expression_sequence(value.span(), ast.vec_from_array([zero, value]));
+    }
+  }
+}
+
+impl<'a> VisitMut<'a> for PreserveAssignmentNames<'a> {
+  fn visit_assignment_expression(&mut self, node: &mut AssignmentExpression<'a>) {
+    walk_mut::walk_assignment_expression(self, node);
+    if node.operator == AssignmentOperator::Assign || node.operator.is_logical() {
+      self.normalize(node.span.start, &node.left, &mut node.right);
+    }
+  }
+
+  fn visit_assignment_target_with_default(&mut self, node: &mut AssignmentTargetWithDefault<'a>) {
+    walk_mut::walk_assignment_target_with_default(self, node);
+    self.normalize(node.span.start, &node.binding, &mut node.init);
+  }
 }
 
 pub(crate) fn checked_semantic<'a>(
