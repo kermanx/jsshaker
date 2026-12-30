@@ -218,7 +218,7 @@ impl<'a> Entity<'a> {
   ) {
     let check_proto = !matches!(query, PropertyQuery::Own);
     let throws = match query {
-      PropertyQuery::Own => self.test_nullish() == Some(true),
+      PropertyQuery::Own => self.test_nullish().unwrap_or(analyzer.config.preserve_exceptions),
       PropertyQuery::In => {
         self.test_nullish() == Some(true)
           || !self.test_typeof().intersects(TypeofResult::Object | TypeofResult::Function)
