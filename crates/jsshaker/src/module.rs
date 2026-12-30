@@ -406,7 +406,10 @@ impl<'a> Analyzer<'a> {
         for node in &program.body {
           analyzer.declare_statement(node);
         }
-        analyzer.declare_module_hoisted_vars(program, analyzer.module_info().variable_scope);
+        analyzer.declare_hoisted_vars(
+          program.scope_id.get().unwrap(),
+          analyzer.module_info().variable_scope,
+        );
       });
     }
     // Importers also wait for their transitive async dependencies. While

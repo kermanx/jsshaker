@@ -1,0 +1,24 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/var_before_branch.js
+---
+function setup() {
+	{
+		var local = {};
+	}
+	local.name = input;
+	return local;
+}
+const read = (flag) => {
+	const get = () => value;
+	if (flag) var value = 1;
+	return [void 0, get()];
+};
+class Box {
+	constructor() {
+		this.before = void 0;
+		this.after = 2;
+	}
+}
+log(setup(), read(flag), new Box());
