@@ -21,7 +21,7 @@ pub(crate) struct Specializations<'a> {
 
 pub(crate) const MAX_SPECIALIZATIONS: u8 = 8;
 pub(crate) type SpecializationMap<'a> =
-  FxHashMap<(CalleeInstanceId, [DepAtom; 3], usize, bool), Specializations<'a>>;
+  FxHashMap<(CalleeInstanceId, [DepAtom; 3], usize, usize, bool), Specializations<'a>>;
 
 pub struct CallScope<'a> {
   pub(crate) specializations: SpecializationMap<'a>,

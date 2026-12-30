@@ -332,3 +332,33 @@ fn unrelated_subscribers_do_not_widen_a_replayed_call() {
   assert_eq!(alone, reader("for (const i of [1,2,3,4,5,6,7,8]) queue(() => {if(ready) ping(i)});"));
   assert_snapshot!(alone, @"if (ready) log(42);");
 }
+
+#[test]
+fn forwarded_defaults_survive_call_site_widening() {
+  let helpers = |extra: &str| {
+    let source = format!(
+      "function emit(i, after=()=>{{}}) {{ log(i); after() }}
+       function forward(i, cb) {{ emit(i, cb) }}
+       function run() {{
+         for (const i of [1,2,3,4,5,6,7,8,9]) forward(i);
+         {extra}
+       }}
+       run()"
+    );
+    let (code, _) = shake(&source, true, true);
+    code.split_once("function run").unwrap().0.trim().to_owned()
+  };
+  assert_snapshot!(helpers(""), @"function emit(i) {
+	log(i);
+}
+function forward(i) {
+	emit(i);
+}");
+  assert_snapshot!(helpers("forward(10, done)"), @"function emit(i, after = () => {}) {
+	log(i);
+	after();
+}
+function forward(i, cb) {
+	emit(i, cb);
+}");
+}

@@ -21,6 +21,15 @@ impl<'a> CustomDepTrait<'a> for ArgumentsValue<'a> {
 }
 
 impl<'a> ArgumentsValue<'a> {
+  // Only call-site summaries distinguish the defaulted suffix. A
+  // function-wide summary can see different arguments at the next call.
+  pub(crate) fn trailing_undefined(&self) -> usize {
+    if self.source.is_none() {
+      return 0;
+    }
+    self.elements.iter().rev().take_while(|arg| arg.test_is_undefined() == Some(true)).count()
+  }
+
   pub(crate) fn is_literal(&self, index: usize) -> bool {
     self.source.is_some_and(|args| {
       matches!(
