@@ -380,3 +380,24 @@ fn callback_specializations_are_independent_of_cache_warmup() {
   let once = cold.lines().find(|line| line.contains("log(")).unwrap();
   assert_snapshot!(once.trim(), @"log(2);");
 }
+
+#[test]
+fn retry_does_not_invalidate_every_prototype_reader_again() {
+  let mut source = visit_tree(6, false);
+  source.push_str(
+    "function listen(id){queue(()=>{report(()=>id); if(({}).active) visit6({value:id})})}",
+  );
+  for id in 0..10 {
+    source.push_str(&format!("listen({id});"));
+  }
+  source.push_str("install(external.__proto__);");
+  let (code, stats) = shake(&source, true, true);
+  let guard = code.lines().find(|line| line.contains(".active")).unwrap();
+  // Seven visit helpers, one listener factory and two closures per subscriber.
+  // Replaying the inherited read allocates the reported closure a second time.
+  let instances = stats.overall.function_instances;
+  assert_snapshot!(format!("{instances} functions\n{}", guard.trim()), @"
+  28 functions
+  if ({}.active) visit6({ value: id });
+  ");
+}

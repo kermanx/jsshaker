@@ -64,7 +64,7 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
   config.normalize();
   let config = &config;
   let mut input: Box<dyn Vfs> = Box::new(vfs);
-  let mut summarize = false;
+  let mut retry = None;
   loop {
     let allocator = Allocator::default();
     let generate = |path: &str, mut program| {
@@ -107,7 +107,14 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
       ..
     } = {
       let mut analyzer = Analyzer::new_in(input, config, &allocator);
-      analyzer.summarize_callbacks = summarize;
+      if let Some(prototype_escaped) = retry {
+        analyzer.summarize_callbacks = true;
+        // Losing the inherited-property assumption can replay every
+        // subscriber. Start conservative if the first pass already lost it.
+        if prototype_escaped {
+          analyzer.include(analyzer.builtins.object_prototype);
+        }
+      }
       if let Some(module_id) = analyzer.parse_module(entry.clone()) {
         analyzer.exec_module(module_id);
         analyzer.post_analysis();
@@ -115,9 +122,9 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
       // Never transform a partially analyzed graph. On a resource limit,
       // discard the arena and try once with summaries inside callbacks.
       // Syntax, resolution and recursion errors are final.
-      if analyzer.budget.exhausted && !summarize {
+      if analyzer.budget.exhausted && retry.is_none() {
         input = analyzer.vfs;
-        summarize = true;
+        retry = Some(analyzer.builtins.object_prototype.included.get());
         continue;
       }
       if analyzer.analysis_aborted() {
