@@ -538,6 +538,63 @@ fn repeated_calls_are_independent_of_sibling_cache_hits() {
 }
 
 #[test]
+fn hot_calls_only_keep_observed_instance_fields() {
+  let grid = |fill: &str| {
+    // The ninth call reaches the same site through two common callers.
+    let calls = (0..9).map(|i| format!("block({i});")).collect::<String>();
+    let source = format!(
+      "class Grid {{
+         constructor(x) {{ this.used=x; this.extra=9 }}
+         set(v,d) {{ this.used=v+d }}
+       }}
+       function run() {{
+         function fill(n) {{ {fill} }}
+         function row(n) {{ fill(n) }}
+         function block(n) {{ row(n) }}
+         {calls}
+       }}
+       publish(run)"
+    );
+    let (code, _) = shake(&source, true, true);
+    code.split_once("function run").unwrap().0.trim().to_owned()
+  };
+  assert_snapshot!(grid("const g=new Grid(n);log(g.used)"), @"class Grid {
+	constructor(x) {
+		this.a = x;
+	}
+}");
+  let update = |ops| grid(&format!("const g=new Grid(0);{ops};log(g.used)"));
+  let first = update("g.set(n,1);g.set(n,2)");
+  assert_eq!(first, update("g.set(n,2);g.set(n,1)"));
+  assert_snapshot!(first, @"class Grid {
+	constructor(x) {
+		this.a = 0;
+	}
+	b(v, d) {
+		this.a = v + d;
+	}
+}");
+}
+
+#[test]
+fn nested_allocations_still_share_the_callers_budget() {
+  let mut source = "class T0 { constructor(x) { this.value=x } }".to_owned();
+  for i in 0..10 {
+    source.push_str(&format!(
+      "class T{} {{ constructor(x) {{
+          this.value=new T{i}(x).value + new T{i}(x+1).value
+       }} }}",
+      i + 1
+    ));
+  }
+  source.push_str("publish(() => log(new T10(1).value))");
+  let (_, stats) = shake(&source, true, true);
+  // A full expansion would reach 1,024 leaves alone.
+  let calls = stats.overall.total_calls;
+  assert!(calls < 1024, "expanded the entire constructor tree ({calls} calls)");
+}
+
+#[test]
 fn cached_wrapper_observes_nested_recursion_limit() {
   let compile = |callbacks: &str| {
     let source = format!(
