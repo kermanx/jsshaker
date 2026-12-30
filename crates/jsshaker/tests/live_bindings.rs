@@ -631,3 +631,17 @@ fn implicit_super_forwards_values_across_modules() {
     .unwrap();
   assert_snapshot!(call.trim(), @"for (const Derived of choices) new Derived(12e4);");
 }
+
+#[test]
+fn imported_reader_follows_a_writer_published_before_initialization() {
+  let result = shake(
+    "import {read} from './dep.mjs'; log(read()); fire(); log(read())",
+    &[("dep.mjs", "register(v => state = v); let state = 0; export function read(){return state}")],
+  );
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+    import { read } from "./dep.mjs";
+    log(0);
+    fire();
+    log(read());
+    "#);
+}

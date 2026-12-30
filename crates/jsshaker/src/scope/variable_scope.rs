@@ -195,10 +195,10 @@ impl<'a> Analyzer<'a> {
         // Only the declaration is hoisted. Its initializer assigns to
         // the closest binding, which may be a catch parameter.
         self.write_symbol(symbol, self.factory.computed(value, init_node));
-      } else {
-        // Do nothing
       }
-    } else if let Some(deps) = variable.exhausted {
+      return;
+    }
+    if let Some(deps) = variable.exhausted {
       variable.value = Some(self.factory.unknown);
       drop(variable);
       deps.push(self, self.dep((init_node, value)));
@@ -206,8 +206,8 @@ impl<'a> Analyzer<'a> {
       variable.value =
         Some(self.factory.computed(value.unwrap_or(self.factory.undefined), init_node));
       drop(variable);
-      self.request_exhaustive_callbacks(ReadWriteTarget::Variable(scope, symbol));
     }
+    self.resume_tdz_callbacks(ReadWriteTarget::Variable(scope, symbol));
   }
 
   /// None: not in this scope
@@ -232,6 +232,7 @@ impl<'a> Analyzer<'a> {
       variable.kind.is_var().then(|| self.factory.computed(self.factory.undefined, decl_node))
     });
 
+    let cf_scope = variable.cf_scope;
     let value = if let Some(dep) = variable.exhausted {
       // A definite assignment may replace this lazy dependency even though
       // the variable's abstract value stays unknown.
@@ -242,11 +243,11 @@ impl<'a> Analyzer<'a> {
       if let Some(value) = value {
         Some(self.factory.computed(value, dep))
       } else {
+        self.track_read(cf_scope, ReadWriteTarget::Variable(scope, symbol), None);
         self.include(dep);
         None
       }
     } else {
-      let cf_scope = variable.cf_scope;
       let may_change = if variable.value.is_none() {
         true
       } else if variable.kind.is_const() {
@@ -314,8 +315,9 @@ impl<'a> Analyzer<'a> {
       }
     } else if variable.value.is_none() && !kind.is_redeclarable() {
       drop(variable);
-      self.handle_tdz();
-      self.include((decl_node, new_val));
+      // A writer also depends on initialization: it may succeed on a later call.
+      self.read_on_scope(self.current_module, scope, symbol);
+      self.include(new_val);
     } else if kind.is_const() {
       drop(variable);
       self.throw_builtin_error("Cannot assign to const variable");
@@ -391,7 +393,8 @@ impl<'a> Analyzer<'a> {
       } else {
         let old_variable = *variable;
         variable.exhausted = Some(self.factory.included_lazy_dep);
-        if variable.value.is_some() || variable.kind.is_var() {
+        let initialized = variable.value.is_some() || variable.kind.is_var();
+        if initialized {
           variable.value = Some(self.factory.unknown);
         }
         drop(variable);
@@ -400,7 +403,10 @@ impl<'a> Analyzer<'a> {
         // like an assignment, even before any exported writer runs.
         let target = ReadWriteTarget::Variable(scope, symbol);
         self.track_write(self.find_first_different_cf_scope(old_variable.cf_scope), target);
-        self.request_exhaustive_callbacks(target);
+        // Widening does not end the TDZ. Keep its waiters until initialization.
+        if initialized {
+          self.request_exhaustive_callbacks(target);
+        }
         self.include(old_variable.decl_node);
         self.include(old_variable.value);
       }

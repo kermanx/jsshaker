@@ -1,0 +1,27 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/callback_tdz.js
+---
+register((value) => {
+	active = value;
+	changed();
+});
+let active = false;
+register(() => {
+	if (active) run();
+});
+function set() {
+	count = 1;
+}
+try {
+	set();
+} catch (error) {
+	log(error.name);
+}
+let count;
+log(1);
+(function(a = expose(arguments), b = register(() => {
+	x = 2;
+	done();
+}), x = 0) {})();
