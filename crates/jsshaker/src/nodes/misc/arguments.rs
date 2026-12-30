@@ -102,6 +102,11 @@ impl<'a> Transformer<'a> {
 
   fn transform_argument_no_call(&self, node: &'a Argument<'a>) -> Option<Expression<'a>> {
     match node {
+      // Evaluating the operand alone skips GetIterator and the iterator steps.
+      Argument::SpreadElement(node) if self.is_included(AstKind2::SpreadElement(node)) => {
+        let spread = self.transform_array_spread_element(node)?;
+        Some(self.ast.expression_array(node.span, self.ast.vec1(spread)))
+      }
       Argument::SpreadElement(node) => self.transform_expression(&node.argument, false),
       _ => self.transform_expression(node.to_expression(), false),
     }

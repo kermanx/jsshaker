@@ -1,5 +1,5 @@
 use oxc::{
-  ast::ast::{ArrayExpression, ArrayExpressionElement, Expression, SpreadElement},
+  ast::ast::{ArrayExpression, ArrayExpressionElement, Expression},
   span::GetSpan,
 };
 
@@ -97,21 +97,11 @@ impl<'a> Transformer<'a> {
       if transformed_elements.is_empty() {
         return None;
       }
-      if transformed_elements.len() == 1 {
-        return Some(match transformed_elements.pop().unwrap() {
-          ArrayExpressionElement::SpreadElement(inner) => {
-            if self.config.iterate_side_effects {
-              self.ast.expression_array(
-                *span,
-                self.ast.vec1(ArrayExpressionElement::SpreadElement(inner)),
-              )
-            } else {
-              let SpreadElement { argument, .. } = inner.unbox();
-              argument
-            }
-          }
-          node => node.try_into().unwrap(),
-        });
+      // A spread that survived analysis must still run its iterator.
+      if transformed_elements.len() == 1
+        && !matches!(transformed_elements[0], ArrayExpressionElement::SpreadElement(_))
+      {
+        return Some(transformed_elements.pop().unwrap().try_into().unwrap());
       }
     }
 

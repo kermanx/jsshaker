@@ -1,0 +1,12 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/known_iterator_effects.js
+---
+// @smallest
+const items = { *[Symbol.iterator]() {
+	log("step");
+} };
+[...items];
+Array.from(items);
+[...items];

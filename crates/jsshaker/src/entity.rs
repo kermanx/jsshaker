@@ -149,7 +149,17 @@ impl<'a> Entity<'a> {
     analyzer: &mut Analyzer<'a>,
     dep: impl DepTrait<'a> + 'a,
   ) -> AbstractIterator<'a> {
-    self.value.iterate(analyzer, self.forward_dep(dep, analyzer))
+    let dep = self.forward_dep(dep, analyzer);
+    // An explicitly supplied iterable can run user code even when iteration
+    // of unknown inputs is assumed to have no side effects.
+    if !analyzer.config.iterate_side_effects
+      && self.test_typeof() != TypeofResult::_Unknown
+      && self.value.may_call_custom_iterator()
+    {
+      analyzer.include((*self, dep));
+      analyzer.global_effect();
+    }
+    self.value.iterate(analyzer, dep)
   }
   pub fn iterated(
     &self,
