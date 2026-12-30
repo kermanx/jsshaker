@@ -1,0 +1,35 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/shared_pattern_input.js
+---
+function read() {
+	const { item: { id } } = state;
+	return 7;
+}
+if (early) read();
+let state = { item: { id: 7 } };
+publish(read);
+function assign() {
+	({} = record);
+	return 3;
+}
+if (before) assign();
+var record = {};
+publish(assign);
+function check() {
+	const [] = values;
+}
+if (empty) check();
+var values = [,];
+publish(check);
+function copy() {
+	const { ...__unused_AF3E } = row;
+	return 12;
+}
+if (preview) copy();
+let row = {};
+publish(copy);
+publish(() => {
+	const { a: {} } = { a: null };
+});

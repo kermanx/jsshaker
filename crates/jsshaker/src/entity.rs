@@ -276,6 +276,43 @@ impl<'a> Entity<'a> {
     self.value.test_is_undefined()
   }
 
+  pub fn destruct_as_object(
+    &self,
+    analyzer: &mut Analyzer<'a>,
+    dep: impl Into<DepAtom>,
+    preserve_unknown: bool,
+  ) {
+    let dep = dep.into();
+    if analyzer.config.advanced {
+      analyzer.add_callsite_value_dep(dep, *self);
+    }
+    match self.test_nullish() {
+      Some(true) => {
+        // Even an empty pattern checks its input before reading any keys.
+        analyzer.include((*self, dep));
+        analyzer.global_effect();
+        analyzer.throw_builtin_error("Cannot destructure nullish value");
+      }
+      None if preserve_unknown => analyzer.include((*self, dep)),
+      _ => {}
+    }
+  }
+
+  pub fn destruct_property(
+    &self,
+    analyzer: &mut Analyzer<'a>,
+    dep: impl Into<DepAtom>,
+    key: Entity<'a>,
+  ) -> Entity<'a> {
+    let dep = dep.into();
+    let value = self.get_property(analyzer, dep, key);
+    // A property can survive independently of the pattern's nullish check.
+    if analyzer.config.advanced {
+      analyzer.add_callsite_value_dep(dep, value);
+    }
+    value
+  }
+
   pub fn destruct_as_array(
     &self,
     analyzer: &mut Analyzer<'a>,
@@ -288,6 +325,10 @@ impl<'a> Entity<'a> {
     // invocation keeps the destructuring pattern.
     if analyzer.config.advanced {
       analyzer.add_callsite_value_dep(dep, *self);
+    }
+    if self.test_nullish() == Some(true) {
+      analyzer.include((*self, dep));
+      analyzer.global_effect();
     }
     self.value.destruct_as_array(analyzer, self.forward_dep(dep, analyzer), length, need_rest)
   }
