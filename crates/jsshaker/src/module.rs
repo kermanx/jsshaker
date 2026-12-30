@@ -494,6 +494,19 @@ impl<'a> Analyzer<'a> {
           for variable in analyzer.variable_scope().variables.values() {
             variable.borrow_mut().cf_scope = current;
           }
+          // Classic scripts share their global environment. An earlier script
+          // may already hold a callback that reads these bindings during init.
+          if program.source_type.is_script() && analyzer.config.external_global_writes {
+            let scope = analyzer.module_info().variable_scope;
+            let mut symbols =
+              analyzer.variable_scope().variables.keys().copied().collect::<Vec<_>>();
+            symbols.sort_unstable();
+            analyzer.with_deferred_calls(|analyzer| {
+              for symbol in symbols {
+                analyzer.include_on_scope(scope, symbol);
+              }
+            });
+          }
           for node in &program.body {
             analyzer.init_statement(node);
           }
