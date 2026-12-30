@@ -358,6 +358,8 @@ impl<'a> FunctionValue<'a> {
       return;
     }
 
+    // A function-wide summary may be reused at other call sites.
+    args.source = None;
     // An unrestricted call needs one slot per named parameter and a joined tail.
     let count = match self.callee.node {
       CalleeNode::Function(f) => f.params.items.len(),

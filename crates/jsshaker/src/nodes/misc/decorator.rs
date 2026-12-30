@@ -1,9 +1,6 @@
 use oxc::{allocator, ast::ast::Decorator};
 
-use crate::{
-  analyzer::Analyzer, ast::AstKind2, entity::Entity, transformer::Transformer,
-  value::ArgumentsValue,
-};
+use crate::{analyzer::Analyzer, ast::AstKind2, entity::Entity, transformer::Transformer};
 
 impl<'a> Analyzer<'a> {
   /// Execute a single ES2025 Stage 3 decorator.
@@ -30,7 +27,7 @@ impl<'a> Analyzer<'a> {
     let mut elements = self.factory.vec();
     elements.push(self.factory.computed(value, dep));
     elements.push(self.factory.computed_unknown(dep));
-    let args_value = ArgumentsValue { elements: elements.into_bump_slice(), rest: None };
+    let args_value = self.factory.arguments(elements.into_bump_slice(), None);
 
     // 4. Call the decorator function (for side effects)
     // But don't use the result directly to avoid deep recursion

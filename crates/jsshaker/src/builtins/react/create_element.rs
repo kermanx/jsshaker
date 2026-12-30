@@ -21,7 +21,7 @@ pub fn create_react_create_element_impl<'a>(factory: &'a Factory<'a>) -> Entity<
     }
 
     let children =
-      ArgumentsValue { elements: args.elements.get(2..).unwrap_or_default(), rest: args.rest };
+      analyzer.factory.arguments(args.elements.get(2..).unwrap_or_default(), args.rest);
     analyzer.init_react_children(props, children);
     let props = Entity::from(props);
 

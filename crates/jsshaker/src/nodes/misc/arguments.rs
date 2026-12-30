@@ -17,6 +17,7 @@ impl<'a> Analyzer<'a> {
     let mut elements = self.factory.vec();
     let mut rest = self.factory.vec();
 
+    let mut source = Some(node);
     let mut prefix = None;
     for element in node {
       let mut push_element = |element: Entity<'a>| {
@@ -28,6 +29,7 @@ impl<'a> Analyzer<'a> {
       };
       match element {
         Argument::SpreadElement(node) => {
+          source = None;
           let (els, r, d) = self.exec_spread_element(node);
           // A retained argument needs preceding spreads to stay at its index.
           if let Some(previous) = prefix {
@@ -54,7 +56,11 @@ impl<'a> Analyzer<'a> {
       }
     }
 
-    ArgumentsValue { elements: elements.into_bump_slice(), rest: self.factory.try_union(rest) }
+    ArgumentsValue {
+      elements: elements.into_bump_slice(),
+      rest: self.factory.try_union(rest),
+      source,
+    }
   }
 }
 

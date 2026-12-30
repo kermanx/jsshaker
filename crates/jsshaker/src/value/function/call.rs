@@ -150,7 +150,12 @@ impl<'a> FunctionValue<'a> {
     // independent wrappers. Separate the two nearest callers without using
     // activation IDs, which would reset the bound on every invocation.
     let mut sites = [DepAtom::placeholder(); 3];
-    sites[0] = analyzer.scoping.current_callsite.into();
+    // Direct calls can keep literal arguments when widened. Forwarded or
+    // synthetic calls can inherit the same call site with different inputs.
+    sites[0] = match args.source.and_then(|args| args.first()) {
+      Some(arg) => crate::ast::AstKind2::Argument(arg).into(),
+      None => analyzer.scoping.current_callsite.into(),
+    };
     if start != 0 {
       for (slot, caller) in sites[1..].iter_mut().zip(analyzer.scoping.call[root..].iter().rev()) {
         *slot = caller.callsite.into();
