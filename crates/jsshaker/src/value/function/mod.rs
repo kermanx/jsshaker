@@ -8,6 +8,7 @@ pub mod stats;
 use std::cell::{Cell, OnceCell};
 
 use oxc::span::GetSpan;
+use rustc_hash::FxHashMap;
 
 use super::{
   AbstractIterator, EnumeratedProperties, ObjectId, ObjectPrototype, ObjectValue, PropertyKeyValue,
@@ -33,13 +34,8 @@ pub use arguments::*;
 pub use builtin::*;
 pub use stats::FnStats;
 
-#[derive(PartialEq, Eq, Hash)]
-pub(crate) struct ReceiverKey {
-  callee: CalleeInstanceId,
-  receiver: ObjectId,
-  trailing_undefined: usize,
-  literal_site: DepAtom,
-}
+pub(crate) type ReceiverSummaries<'a> =
+  FxHashMap<(CalleeInstanceId, ObjectId), FxHashMap<(DepAtom, usize), &'a FnCacheTrackDeps<'a>>>;
 
 #[derive(Debug)]
 pub struct FunctionValue<'a> {
@@ -135,7 +131,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     }
 
     if self.check_recursion(analyzer, this.as_object()) {
-      if self.summarize_receiver(analyzer, dep, this, args) {
+      if self.summarize_receiver::<true>(analyzer, dep, this, args) {
         return self.widened_return(analyzer);
       }
       analyzer.global_effect();
@@ -484,7 +480,7 @@ impl<'a> FunctionValue<'a> {
   // Widen the arguments of a hot or recursive method without making every
   // member of its receiver escape. The included body tracks actual field
   // reads and writes, and a real escape still includes the whole object.
-  fn summarize_receiver(
+  fn summarize_receiver<const RECURSIVE: bool>(
     &'a self,
     analyzer: &mut Analyzer<'a>,
     dep: Dep<'a>,
@@ -519,19 +515,22 @@ impl<'a> FunctionValue<'a> {
     } else {
       DepAtom::placeholder()
     };
-    let key = ReceiverKey {
-      callee: self.callee.instance_id,
-      receiver: receiver.object_id(),
-      trailing_undefined,
-      literal_site,
-    };
-    let summary = analyzer.receiver_summaries.get(&key).copied();
+    let key = (self.callee.instance_id, receiver.object_id());
+    let shape = (literal_site, trailing_undefined);
+    let sites = analyzer.receiver_summaries.get(&key);
+    let summary = sites.and_then(|sites| sites.get(&shape)).copied();
     let factory = analyzer.factory;
     if summary.is_none() {
+      // A hot call already has a site-local fallback. Once it sees incompatible
+      // inputs, use that fallback instead of expanding the same receiver again.
+      if !RECURSIVE && sites.is_some() {
+        return false;
+      }
       // Recursive factories can allocate a fresh receiver at every step.
       // Reuse an active summary, but do not nest new ones for this method.
       if analyzer.scoping.call[analyzer.callback_base.unwrap_or(0)..].iter().any(|scope| {
-        scope.callee.instance_id == key.callee && scope.callsite == AstKind2::ENVIRONMENT
+        scope.callee.instance_id == self.callee.instance_id
+          && scope.callsite == AstKind2::ENVIRONMENT
       }) {
         return false;
       }
@@ -543,7 +542,11 @@ impl<'a> FunctionValue<'a> {
         &mut args,
       );
       // Install the tracker before following recursive edges.
-      analyzer.receiver_summaries.insert(key, analyzer.allocator.alloc(tracker));
+      analyzer
+        .receiver_summaries
+        .entry(key)
+        .or_default()
+        .insert(shape, analyzer.allocator.alloc(tracker));
     }
     analyzer.include((dep, this.get_shallow_dep(factory)));
     analyzer.global_effect();
