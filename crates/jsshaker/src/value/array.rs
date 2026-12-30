@@ -12,7 +12,6 @@ use crate::{
   dep::{Dep, DepCollector, DepVec},
   entity::Entity,
   scope::CfScopeVer,
-  use_included_flag,
   utils::{parse_canonical_index, snapshot_vec::SnapshotVec, version::Version},
   value::{literal::string::ToAtomRef, object::ObjectPrototype},
 };
@@ -36,7 +35,10 @@ pub struct ArrayValue<'a> {
 
 impl<'a> ValueTrait<'a> for ArrayValue<'a> {
   fn include(&'a self, analyzer: &mut Analyzer<'a>) {
-    use_included_flag!(self);
+    if self.included.replace(true) {
+      analyzer.track_escaped_write(ReadWriteTarget::Array(self.id));
+      return;
+    }
 
     self.version.untrack();
     analyzer.with_deferred_calls(|analyzer| {
@@ -52,6 +54,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
 
   fn unknown_mutate(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) {
     if self.included.get() {
+      analyzer.track_escaped_write(ReadWriteTarget::Array(self.id));
       return escaped::unknown_mutate(analyzer, dep);
     }
 
@@ -287,6 +290,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
 
   fn delete_property(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>, key: Entity<'a>) {
     if self.included.get() {
+      analyzer.track_escaped_write(ReadWriteTarget::Array(self.id));
       return escaped::delete_property(analyzer, dep, key);
     }
 
