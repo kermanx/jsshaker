@@ -135,7 +135,11 @@ mod tests {
   #[test]
   fn callbacks_that_requeue_forever_restore_try_catch_depth() {
     fn requeue<'a>(analyzer: &mut Analyzer<'a>) -> Entity<'a> {
-      analyzer.pending_deps.insert(ExhaustiveCallback { handler: Rc::new(requeue), drain: true });
+      analyzer.pending_deps.insert(ExhaustiveCallback {
+        first: 0,
+        handler: Rc::new(requeue),
+        drain: true,
+      });
       analyzer.factory.never
     }
     let allocator = Allocator::default();

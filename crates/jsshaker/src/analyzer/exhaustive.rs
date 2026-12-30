@@ -1,14 +1,19 @@
 use std::{
+  cell::Cell,
   hash::{Hash, Hasher},
   mem,
+  ops::Range,
   rc::Rc,
 };
 
-use oxc::allocator;
+use oxc::{allocator, span::Span};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
   analyzer::{Analyzer, rw_tracking::ReadWriteTarget},
+  dep::CustomDepTrait,
   entity::Entity,
+  module::ModuleId,
   scope::{CfScopeKind, cf_scope::IncludeState},
   utils::ast::AstKind2,
 };
@@ -26,6 +31,8 @@ type Runner<'a> = Rc<dyn Fn(&mut Analyzer<'a>) -> Entity<'a> + 'a>;
 
 #[derive(Clone)]
 pub struct ExhaustiveCallback<'a> {
+  // The first execution and every replay share this registration point.
+  pub first: usize,
   pub handler: Runner<'a>,
   pub drain: bool,
 }
@@ -41,7 +48,116 @@ impl Hash for ExhaustiveCallback<'_> {
   }
 }
 
+// A deferred store can expose the value long after the store itself. Its
+// inclusion cannot affect a read that preceded that store. Protect just
+// that observation, so another alias or a later read can still invalidate.
+#[derive(Debug)]
+struct FieldWrite<'a> {
+  value: Entity<'a>,
+  read: usize,
+}
+
+impl<'a> CustomDepTrait<'a> for FieldWrite<'a> {
+  fn include(&self, analyzer: &mut Analyzer<'a>) {
+    let previous = analyzer.replay_reads.published.replace(self.read);
+    analyzer.include(self.value);
+    analyzer.replay_reads.published = previous;
+  }
+}
+
+struct LocalRead<'a> {
+  callback: ExhaustiveCallback<'a>,
+  observed: usize,
+  changed: &'a Cell<bool>,
+  replay_site: Option<(ModuleId, Span)>,
+}
+
+#[derive(Default)]
+pub(crate) struct ReplayReads<'a> {
+  // Registrations and local observations share a clock. During a replay
+  // only observations between registration and replay can become stale.
+  next: usize,
+  published: Option<usize>,
+  active: Option<ExhaustiveCallback<'a>>,
+  eligible: Range<usize>,
+  locals: FxHashMap<ReadWriteTarget<'a>, LocalRead<'a>>,
+  widened: FxHashSet<(ModuleId, Span)>,
+}
+
+impl<'a> ReplayReads<'a> {
+  pub(crate) fn subscribe(
+    &mut self,
+    target: ReadWriteTarget<'a>,
+    site: Option<(ModuleId, Span)>,
+    allocator: &'a allocator::Allocator,
+  ) -> Option<&'a Cell<bool>> {
+    let callback = self.active.as_ref()?;
+    let read = self.locals.entry(target).or_insert_with(|| LocalRead {
+      callback: callback.clone(),
+      observed: 0,
+      changed: allocator.alloc(Cell::new(false)),
+      replay_site: None,
+    });
+    // First try the caller again with the helper's new facts. Only a read
+    // made by a replay needs widening if the conflict recurs.
+    read.replay_site = site.filter(|_| self.eligible.contains(&callback.first));
+    read.observed = self.next;
+    self.next += 1;
+    Some(read.changed)
+  }
+
+  fn invalidate(&mut self, id: ReadWriteTarget<'a>) -> Option<ExhaustiveCallback<'a>> {
+    let observed = self.locals.get(&id)?.observed;
+    if !self.eligible.contains(&observed) || self.published == Some(observed) {
+      return None;
+    }
+    let read = self.locals.remove(&id)?;
+    read.changed.set(true);
+    if let Some(site) = read.replay_site {
+      self.widened.insert(site);
+    }
+    Some(read.callback)
+  }
+}
+
 impl<'a> Analyzer<'a> {
+  pub(crate) fn defer_field_write(&self, value: Entity<'a>) -> Entity<'a> {
+    let Some(obj) = value.as_object() else { return value };
+    let reads = &self.replay_reads;
+    if !reads.eligible.is_empty() {
+      return value;
+    }
+    let id = ReadWriteTarget::ObjectAll(obj.object_id());
+    for key in std::iter::once(id).chain(id.object_write_extra()) {
+      if let Some(read) = reads.locals.get(&key)
+        && Some(&read.callback) == reads.active.as_ref()
+      {
+        return self.factory.computed_unknown(FieldWrite { value, read: read.observed });
+      }
+    }
+    value
+  }
+
+  pub(crate) fn read_is_dynamic(&self) -> bool {
+    !self.replay_reads.widened.is_empty()
+      && self.replay_reads.active.is_some()
+      && self
+        .span_stack
+        .last()
+        .is_some_and(|span| self.replay_reads.widened.contains(&(self.current_module, *span)))
+  }
+
+  pub(crate) fn request_local_callbacks(&mut self, id: ReadWriteTarget<'a>) -> bool {
+    let mut found = false;
+    for key in std::iter::once(id).chain(id.object_write_extra()) {
+      if let Some(callback) = self.replay_reads.invalidate(key) {
+        self.pending_deps.insert(callback);
+        found = true;
+      }
+    }
+    found
+  }
+
   pub fn exec_loop(&mut self, runner: impl Fn(&mut Analyzer<'a>)) {
     // A cache hit from a sibling can skip the entry or a later iteration.
     // Distinguish them in a fresh callback and in resumable generators.
@@ -97,30 +213,37 @@ impl<'a> Analyzer<'a> {
       analyzer.scoping.current_callsite = previous;
       ret_val
     });
-    self.exec_exhaustively(kind, true, true, runner)
+    self.exec_exhaustively(
+      kind,
+      ExhaustiveCallback { first: self.replay_reads.next, drain: true, handler: runner },
+    )
   }
 
   pub fn exec_async_or_generator_fn(
     &mut self,
     runner: impl Fn(&mut Analyzer<'a>) -> Entity<'a> + 'a,
   ) -> Entity<'a> {
-    self.exec_exhaustively("async/generator", false, true, Rc::new(runner))
+    self.exec_exhaustively(
+      "async/generator",
+      ExhaustiveCallback { first: self.replay_reads.next, drain: false, handler: Rc::new(runner) },
+    )
   }
 
-  fn exec_exhaustively(
-    &mut self,
-    _kind: &str,
-    drain: bool,
-    register: bool,
-    runner: Runner<'a>,
-  ) -> Entity<'a> {
+  fn exec_exhaustively(&mut self, _kind: &str, callback: ExhaustiveCallback<'a>) -> Entity<'a> {
     #[cfg(feature = "flame")]
-    let _kind = &format!("{_kind}@{:06X}", (Rc::as_ptr(&runner) as *const () as usize) & 0xFFFFFF);
-    let (result, data) = self.run_to_stability(_kind, drain, register, |analyzer| runner(analyzer));
+    let _kind =
+      &format!("{_kind}@{:06X}", (Rc::as_ptr(&callback.handler) as *const () as usize) & 0xFFFFFF);
+    self.replay_reads.next += 1;
+    let old = self.replay_reads.active.replace(callback.clone());
+    let (result, data) =
+      self.run_to_stability(_kind, callback.drain, true, |analyzer| (callback.handler)(analyzer));
+    self.replay_reads.active = old;
     if !self.analysis_aborted()
-      && let Some(register_deps) = data.register_deps
+      && let Some(deps) = data.register_deps
     {
-      self.register_exhaustive_callbacks(drain, runner, register_deps);
+      for target in deps {
+        self.exhaustive_callbacks.entry(target).or_default().insert(callback.clone());
+      }
     }
     result
   }
@@ -168,23 +291,8 @@ impl<'a> Analyzer<'a> {
     (first_ret.unwrap_or(self.factory.unknown), data)
   }
 
-  fn register_exhaustive_callbacks(
-    &mut self,
-    drain: bool,
-    handler: Runner<'a>,
-    deps: allocator::HashSet<ReadWriteTarget<'a>>,
-  ) {
-    for id in deps {
-      self
-        .exhaustive_callbacks
-        .entry(id)
-        .or_default()
-        .insert(ExhaustiveCallback { handler: handler.clone(), drain });
-    }
-  }
-
   pub fn request_exhaustive_callbacks(&mut self, id: ReadWriteTarget<'a>) -> bool {
-    let mut found = false;
+    let mut found = self.request_local_callbacks(id);
     let mut do_request = |id: ReadWriteTarget<'a>| {
       if let Some(callbacks) = self.exhaustive_callbacks.get_mut(&id)
         && !callbacks.is_empty()
@@ -240,7 +348,14 @@ impl<'a> Analyzer<'a> {
   fn replay_callback(&mut self, callback: ExhaustiveCallback<'a>) {
     self.with_callback_scope(|analyzer| {
       let callsite = mem::replace(&mut analyzer.scoping.current_callsite, AstKind2::ENVIRONMENT);
-      analyzer.exec_exhaustively("dep", callback.drain, true, callback.handler);
+      // A previously registered helper can acquire a new write on this run.
+      // A callback first published after a read could not have caused it.
+      let old = mem::replace(
+        &mut analyzer.replay_reads.eligible,
+        callback.first..analyzer.replay_reads.next,
+      );
+      analyzer.exec_exhaustively("dep", callback);
+      analyzer.replay_reads.eligible = old;
       analyzer.scoping.current_callsite = callsite;
     });
   }

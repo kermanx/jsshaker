@@ -75,6 +75,9 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     dep: Dep<'a>,
     key: Entity<'a>,
   ) -> Entity<'a> {
+    if analyzer.read_is_dynamic() {
+      self.include(analyzer);
+    }
     if self.may_hit_inherited_accessor(analyzer, key) {
       analyzer.include((self, dep, key));
       analyzer.global_effect();
@@ -257,6 +260,9 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     analyzer: &mut Analyzer<'a>,
     dep: Dep<'a>,
   ) -> EnumeratedProperties<'a> {
+    if analyzer.read_is_dynamic() {
+      analyzer.include(self);
+    }
     if self.included.get() {
       return escaped::enumerate_properties(self, analyzer, dep);
     }
@@ -348,6 +354,9 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
   }
 
   fn iterate(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) -> AbstractIterator<'a> {
+    if analyzer.read_is_dynamic() {
+      self.include(analyzer);
+    }
     // Iterators perform a property read even for holes.
     if self.elements.borrow().iter().any(Option::is_none)
       && ObjectPrototype::Builtin(&analyzer.builtins.prototypes.array)
@@ -430,6 +439,10 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
   }
 
   fn track_shape_read(&'a self, analyzer: &mut Analyzer<'a>, _key: Option<PropertyKeyValue<'a>>) {
+    if analyzer.read_is_dynamic() {
+      self.include(analyzer);
+      return;
+    }
     if !self.included.get() {
       analyzer.track_read(self.cf_scope.0, ReadWriteTarget::Array(self.id), None);
     }

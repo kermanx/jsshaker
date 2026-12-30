@@ -161,6 +161,10 @@ pub trait ValueTrait<'a>: Debug {
       && !object.immutable
       && !object.included.get()
     {
+      if analyzer.read_is_dynamic() {
+        analyzer.include(object);
+        return;
+      }
       let id = object.object_id();
       let target = match key {
         Some(key) => ReadWriteTarget::ObjectField(id, key),

@@ -48,6 +48,7 @@ pub struct Analyzer<'a> {
   pub scoping: Scoping<'a>,
 
   pub data: ExtraData,
+  pub(crate) replay_reads: exhaustive::ReplayReads<'a>,
   pub exhaustive_callbacks: FxHashMap<ReadWriteTarget<'a>, FxHashSet<ExhaustiveCallback<'a>>>,
   pub included_atoms: IncludedAtoms,
   pub assoc_deps: AssocDepMap<'a>,
@@ -98,6 +99,7 @@ impl<'a> Analyzer<'a> {
       scoping,
 
       data: Default::default(),
+      replay_reads: Default::default(),
       exhaustive_callbacks: Default::default(),
       included_atoms: Default::default(),
       assoc_deps: Default::default(),

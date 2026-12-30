@@ -28,6 +28,9 @@ impl<'a> ObjectValue<'a> {
     dep: Dep<'a>,
     key: Entity<'a>,
   ) -> Entity<'a> {
+    if analyzer.read_is_dynamic() {
+      analyzer.include(self);
+    }
     if self.included.get() {
       let result = escaped::get_property(self, analyzer, dep, key);
       // A write to globalThis invalidates its bindings. The original
