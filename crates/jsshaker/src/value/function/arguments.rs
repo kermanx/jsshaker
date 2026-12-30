@@ -1,4 +1,7 @@
-use oxc::{allocator, ast::ast::Argument};
+use oxc::{
+  allocator,
+  ast::{AstKind, ast::Expression},
+};
 
 use crate::{
   analyzer::Analyzer,
@@ -30,17 +33,26 @@ impl<'a> ArgumentsValue<'a> {
     self.elements.iter().rev().take_while(|arg| arg.test_is_undefined() == Some(true)).count()
   }
 
-  pub(crate) fn is_literal(&self, index: usize) -> bool {
-    self.source.is_some_and(|args| {
-      matches!(
-        args[index],
-        Argument::StringLiteral(_)
-          | Argument::BooleanLiteral(_)
-          | Argument::NumericLiteral(_)
-          | Argument::NullLiteral(_)
-          | Argument::BigIntLiteral(_)
-      )
-    })
+  pub(crate) fn is_literal(&self, analyzer: &Analyzer<'a>, index: usize) -> bool {
+    let Some(args) = self.source else { return false };
+    let mut expr = args[index].to_expression();
+    if let Expression::Identifier(id) = expr {
+      // A const initializer can still differ between activations. Only
+      // follow a simple binding to a primitive literal in the source.
+      let semantic = analyzer.semantic();
+      let Some(symbol) = semantic.scoping().get_reference(id.reference_id()).symbol_id() else {
+        return false;
+      };
+      let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(symbol).kind() else {
+        return false;
+      };
+      if !decl.kind.is_const() || !decl.id.is_binding_identifier() {
+        return false;
+      }
+      let Some(init) = &decl.init else { return false };
+      expr = init;
+    }
+    expr.is_literal() && !matches!(expr, Expression::RegExpLiteral(_))
   }
 
   pub fn unknown_mutate(&self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) {
