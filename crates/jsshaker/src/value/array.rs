@@ -14,7 +14,7 @@ use crate::{
   scope::CfScopeVer,
   use_included_flag,
   utils::{parse_canonical_index, snapshot_vec::SnapshotVec, version::Version},
-  value::literal::string::ToAtomRef,
+  value::{literal::string::ToAtomRef, object::ObjectPrototype},
 };
 
 const MAX_TRACKED_ARRAY_LENGTH: usize = 1024;
@@ -72,6 +72,11 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     dep: Dep<'a>,
     key: Entity<'a>,
   ) -> Entity<'a> {
+    if self.may_hit_inherited_accessor(analyzer, key) {
+      analyzer.include((self, dep, key));
+      analyzer.global_effect();
+      return analyzer.factory.unknown;
+    }
     if self.included.get() {
       return escaped::get_property(self, analyzer, dep, key);
     }
@@ -143,7 +148,8 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     key: Entity<'a>,
     value: Entity<'a>,
   ) {
-    if self.included.get() {
+    if self.included.get() || self.may_hit_inherited_accessor(analyzer, key) {
+      self.include(analyzer);
       return escaped::set_property(analyzer, dep, key, value);
     }
 
@@ -338,6 +344,14 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
   }
 
   fn iterate(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) -> AbstractIterator<'a> {
+    // Iterators perform a property read even for holes.
+    if self.elements.borrow().iter().any(Option::is_none)
+      && ObjectPrototype::Builtin(&analyzer.builtins.prototypes.array)
+        .may_have_unknown_accessors(analyzer)
+    {
+      analyzer.include((self, dep));
+      analyzer.global_effect();
+    }
     if self.included.get() {
       return escaped::iterate(analyzer, dep);
     }
@@ -444,6 +458,21 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
 }
 
 impl<'a> ArrayValue<'a> {
+  fn may_hit_inherited_accessor(&self, analyzer: &mut Analyzer<'a>, key: Entity<'a>) -> bool {
+    // A present index and length are own properties. A hole or missing
+    // index may instead invoke an inherited getter or setter.
+    if let Some(LiteralValue::String(name, _)) = key.get_literal(analyzer)
+      && (name.as_str() == "length"
+        || self.version.trackable()
+          && array_index(name)
+            .is_some_and(|i| self.elements.borrow().get(i).is_some_and(Option::is_some)))
+    {
+      return false;
+    }
+    ObjectPrototype::Builtin(&analyzer.builtins.prototypes.array)
+      .may_have_unknown_accessors(analyzer)
+  }
+
   pub fn push_element(&self, element: Entity<'a>) {
     if self.rest.borrow().is_empty() {
       self.elements.borrow_mut().push(Some(element));

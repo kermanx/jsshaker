@@ -44,7 +44,7 @@ pub enum ObjectPrototype<'a> {
 impl<'a> ObjectPrototype<'a> {
   // A mutation through an alias of Object.prototype can install accessors
   // on any ordinary object. Track the assumption for cached calls and replays.
-  fn may_have_unknown_accessors(self, analyzer: &mut Analyzer<'a>) -> bool {
+  pub(super) fn may_have_unknown_accessors(self, analyzer: &mut Analyzer<'a>) -> bool {
     match self {
       Self::Custom(prototype) => return prototype.global_namespace,
       Self::Builtin(_) => {}
