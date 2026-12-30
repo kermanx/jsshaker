@@ -1,0 +1,16 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/class/method_identity.js
+---
+class Pair {
+	a() {}
+	b() {}
+	static a() {}
+	static ["b"]() {}
+}
+log(Pair.prototype.a === Pair.prototype.b, Pair.a === Pair.b);
+class Named {
+	["a"]() {}
+}
+log(Named !== Named.prototype.a, 1);

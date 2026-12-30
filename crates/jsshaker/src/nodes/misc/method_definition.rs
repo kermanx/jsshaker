@@ -34,7 +34,7 @@ impl<'a> Transformer<'a> {
     let need_brand = matches!(key, PropertyKey::PrivateIdentifier(id) if self.is_included(AstKind2::PrivateIdentifier(id)));
     // An effectful computed method key must stay on a method. A field
     // would add an enumerable own property to every instance.
-    let need_key = *computed && self.is_included(AstKind2::PropertyKey(key));
+    let need_key = self.is_included(AstKind2::PropertyKey(key));
     let value = self.transform_function(value, need_brand || need_key);
     self.has_super_class.borrow_mut().pop();
 
