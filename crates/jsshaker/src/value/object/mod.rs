@@ -41,24 +41,16 @@ pub enum ObjectPrototype<'a> {
 }
 
 impl<'a> ObjectPrototype<'a> {
-  // A mutation through an alias of Object.prototype can install accessors
-  // on any ordinary object. Track the assumption for cached calls and replays.
+  // A mutation through a prototype alias can install inherited accessors.
   pub(super) fn may_have_unknown_accessors(self, analyzer: &mut Analyzer<'a>) -> bool {
-    match self {
+    let prototype = match self {
       Self::Custom(prototype) => return prototype.global_namespace,
-      Self::Builtin(_) => {}
+      Self::Builtin(prototype) => prototype,
       _ => return false,
-    }
-    let object = analyzer.builtins.object_prototype;
-    if object.included.get() {
-      return true;
-    }
-    analyzer.track_read(
-      object.cf_scope.0,
-      ReadWriteTarget::ObjectAll(object.object_id()),
-      Some(TrackReadCacheable::InvalidatedBy(&object.included)),
-    );
-    false
+    };
+    analyzer.builtins.object_prototype.has_escaped(analyzer)
+      || std::ptr::eq(prototype, &analyzer.builtins.prototypes.array)
+        && analyzer.builtins.array_prototype.has_escaped(analyzer)
   }
 
   fn include(&self, analyzer: &mut Analyzer<'a>) {
@@ -379,6 +371,19 @@ impl<'a> ValueTrait<'a> for ObjectValue<'a> {
 impl<'a> ObjectValue<'a> {
   pub fn object_id(&self) -> ObjectId {
     self.id
+  }
+
+  // Cache entries and replays depend on the prototype still being pristine.
+  pub(super) fn has_escaped(&'a self, analyzer: &mut Analyzer<'a>) -> bool {
+    if self.included.get() {
+      return true;
+    }
+    analyzer.track_read(
+      self.cf_scope.0,
+      ReadWriteTarget::ObjectAll(self.object_id()),
+      Some(TrackReadCacheable::InvalidatedBy(&self.included)),
+    );
+    false
   }
 
   fn include_as_prototype(&self, analyzer: &mut Analyzer<'a>) {

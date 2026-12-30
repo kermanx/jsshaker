@@ -70,10 +70,13 @@ impl<'a> BuiltinPrototype<'a> {
     key: PropertyKeyValue,
     this: Value<'a>,
   ) -> Option<Entity<'a>> {
-    if self.name == "Object"
+    if matches!(self.name, "Object" | "Array")
       && matches!(key, PropertyKeyValue::String(k) if k.as_str() == "constructor")
     {
-      return Some(analyzer.builtins.globals["Object"]);
+      return Some(analyzer.builtins.globals[self.name]);
+    }
+    if self.name == "Array" && key.is_proto() {
+      return Some(analyzer.builtins.array_prototype.into());
     }
     let (is_getter, value) = self.get(&key)?;
     Some(if is_getter { analyzer.factory.computed(value, this) } else { value })

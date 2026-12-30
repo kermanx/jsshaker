@@ -24,6 +24,7 @@ pub struct Builtins<'a> {
 
   pub prototypes: &'a BuiltinPrototypes<'a>,
   pub object_prototype: &'a ObjectValue<'a>,
+  pub array_prototype: &'a ObjectValue<'a>,
   pub globals: FxHashMap<&'static str, Entity<'a>>,
   pub known_modules: FxHashMap<&'static str, KnownModule<'a>>,
 
@@ -31,16 +32,25 @@ pub struct Builtins<'a> {
 }
 
 impl<'a> Builtins<'a> {
+  // An unknown receiver can still expose a tracked prototype for mutation.
+  pub(crate) fn with_possible_prototypes(&self, result: Entity<'a>) -> Entity<'a> {
+    let result = self.factory.union((result, self.array_prototype.into()));
+    self.factory.union((result, self.object_prototype.into()))
+  }
+
   pub fn new(config: &'a TreeShakeConfig, factory: &'a Factory<'a>) -> Self {
     let prototypes = Self::create_builtin_prototypes(factory);
     let object_prototype = factory.global_namespace(ObjectPrototype::ImplicitOrNull);
     object_prototype.init_rest(factory, ObjectPropertyValue::Field(factory.unknown, true));
+    let array_prototype = factory.global_namespace(ObjectPrototype::Builtin(&prototypes.object));
+    array_prototype.init_rest(factory, ObjectPropertyValue::Field(factory.unknown, true));
     let mut builtins = Self {
       config,
       factory,
 
       prototypes,
       object_prototype,
+      array_prototype,
       globals: Default::default(),       // Initialize later
       known_modules: Default::default(), // Initialize later
 

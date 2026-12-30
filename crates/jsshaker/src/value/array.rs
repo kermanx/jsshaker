@@ -362,6 +362,11 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     if analyzer.read_is_dynamic() {
       self.include(analyzer);
     }
+    // A changed prototype can replace the iterator even for dense arrays.
+    if analyzer.builtins.array_prototype.has_escaped(analyzer) {
+      analyzer.include((self, dep));
+      analyzer.global_effect();
+    }
     // Iterators perform a property read even for holes.
     if self.elements.borrow().iter().any(Option::is_none)
       && ObjectPrototype::Builtin(&analyzer.builtins.prototypes.array)
