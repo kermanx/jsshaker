@@ -3,12 +3,13 @@ source: crates/jsshaker/tests/mod.rs
 expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/module_declaration.js
 ---
-import { foo } from "source" with { type: "json" };
+import { foo, unused } from "source" with { type: "json" };
 import "side-effect-only";
-import {} from "default-export-unused";
+import unused2 from "default-export-unused";
 import de from "default-export";
 export * as ns from "export-all";
 export function f0() {
+	unused, unused2;
 	foo(() => 1);
 	return de + "1";
 }
