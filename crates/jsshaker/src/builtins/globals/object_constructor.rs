@@ -296,15 +296,21 @@ impl<'a> Builtins<'a> {
   }
 
   fn create_object_set_prototype_of_impl(&self) -> Entity<'a> {
-    self.factory.implemented_builtin_fn("Object.setPrototypeOf", |analyzer, dep, _, args| {
+    self.factory.implemented_builtin_fn("Object.setPrototypeOf", |analyzer, dep, this, args| {
       let object = args.get(analyzer, 0);
       let proto = args.get(analyzer, 1);
 
       analyzer.add_callsite_dep(object.get_shallow_dep(analyzer.factory));
       analyzer.add_callsite_dep(proto.get_shallow_dep(analyzer.factory));
 
+      if object.test_nullish() != Some(false)
+        || proto.test_typeof().intersects(TypeofResult::_Primitive)
+      {
+        return escaped::builtin_call(analyzer, dep, this, args);
+      }
       if let Some(object) = object.as_object() {
-        object.set_prototype_from_value(analyzer, false, dep, builtin_string!("__proto__"), proto);
+        // The same write can be conditional or observable through an escaped receiver.
+        object.set_property(analyzer, dep, builtin_string!("__proto__"), proto);
       } else {
         object.unknown_mutate(analyzer, analyzer.factory.dep((dep, proto)));
       }

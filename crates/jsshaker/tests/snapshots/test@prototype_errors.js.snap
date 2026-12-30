@@ -1,0 +1,18 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/prototype_errors.js
+---
+export function cycle() {
+	const a = {};
+	Object.setPrototypeOf(a, Object.create(a));
+	return a.value;
+}
+export function frozen() {
+	const a = {};
+	Object.freeze(a);
+	a.__proto__ = {};
+}
+export function invalid() {
+	Object.setPrototypeOf({}, 0);
+}
