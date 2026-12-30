@@ -10,6 +10,7 @@ function right(items, f) {
 	return f(items[1]);
 }
 function map(items, f) {
+	if (typeof f !== "function") throw 0;
 	return (choose ? left : right)(items, f);
 }
 function walk(x) {

@@ -525,13 +525,10 @@ impl<'a> FunctionValue<'a> {
     #[cfg(not(feature = "flame"))]
     let name = "";
 
-    // An escaped callback starts its own invocation chain even when a
-    // helper publishes it. Re-entering the same closure site still counts
-    // toward recursion, including factories creating fresh instances.
-    let previous = analyzer.widening_base;
+    // Only a fresh callback starts a new recursion budget. Resetting it
+    // at a recursive cutoff would let the next member of the cycle keep
+    // facts that depend on which entry point was analyzed first.
     let calls = &analyzer.scoping.call;
-    let active =
-      calls[previous..].iter().any(|scope| scope.callee.instance_id == self.callee.instance_id);
     let escaped = self.body_included.get().is_some();
     let fresh = (escaped || self.lexical_scope == analyzer.scoping.variable.top())
       && !calls.iter().any(|scope| {
@@ -540,7 +537,7 @@ impl<'a> FunctionValue<'a> {
     analyzer.exec_included_fn(name, move |analyzer| {
       // Registration can precede execution. Use the stack of the actual invocation.
       let previous = analyzer.widening_base;
-      if active || fresh {
+      if fresh {
         analyzer.widening_base = analyzer.scoping.call.len();
       }
       let parent = analyzer.specialization_base;

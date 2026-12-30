@@ -1,0 +1,13 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/mutual_recursion.js
+---
+function left(value) {
+	emit(value);
+	if (again()) right(true);
+}
+function right(x) {
+	left(x !== void 0 ? x : defaultValue);
+}
+publish([() => (left(), void 0), () => (right(), void 0)]);
