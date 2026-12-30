@@ -483,16 +483,17 @@ fn callback_specializations_are_independent_of_cache_warmup() {
 
 #[test]
 fn repeated_calls_are_independent_of_sibling_cache_hits() {
-  let reader = |task: &str, callbacks: &str| {
+  let compile = |read: &str, task: &str, callbacks: &str| {
     let source = format!(
       "function read(item) {{ if (item.debug) fail(); log(item.id) }}
-       function draw(x) {{ for (const id of [1,2,3,4,5]) read({{id:id+x}}) }}
+       function draw(x) {{ for (const id of [1,2,3,4,5]) {read}({{id:id+x}}) }}
        {task}
        expose({callbacks})"
     );
     let (code, _) = shake(&source, true, true);
     code.split_once("function draw").unwrap().0.trim().to_owned()
   };
+  let reader = |task: &str, callbacks: &str| compile("read", task, callbacks);
   let dispatch = |run: &str| {
     format!("function skip() {{}} {run} function batch(x) {{ for (const n of [0,x]) run(n) }}")
   };
@@ -501,18 +502,37 @@ fn repeated_calls_are_independent_of_sibling_cache_hits() {
   let loops = "function loop(next) { for (let x=0; next(); x=next()) draw(x) }
                function later(next) { while (next()) expose(loop) }
                function* list(next) { for (let x=0; next(); x=next()) { draw(x); yield x } }";
+  let mixed = "function batch(x) { for (const n of [x,0]) draw(n) }";
+  let captured = "function relay(a,b) { function outer(y) { draw(b) } outer(a) }
+                  function batch(x) { for (const [a,b] of [[0,x],[x,0]]) relay(a,b) }";
   let cold = reader("", "x => draw(x)");
   for (body, callback) in [
     (task.as_str(), "batch"),
     (arrow.as_str(), "batch"),
     (loops, "later"),
     (loops, "next => list(next)"),
+    (mixed, "batch"),
+    (
+      "function forward(x) { draw(x) } function bridge(x) { forward(x) }
+      function batch(x) { bridge(0); bridge(x) }",
+      "batch",
+    ),
+    (captured, "batch"),
   ] {
     assert_eq!(cold, reader(body, &format!("{callback}, x => draw(x)")), "{callback}");
     assert_eq!(cold, reader(body, &format!("x => draw(x), {callback}")), "{callback}");
   }
+  // The distinguishing caller is beyond the nearest machine word.
+  let deep = (0..64).fold("read".to_owned(), |f, _| format!("(i => {f}(i))"));
+  assert_eq!(cold, compile(&deep, mixed, "batch, x => draw(x)"));
   assert_snapshot!(cold, @"function read(item) {
 	log(item.a);
+}");
+  // Two concrete calls through the same site still share one budget.
+  let local = "function batch() { for (const n of [0,1]) draw(n) }";
+  assert_snapshot!(reader(local, "batch"), @"function read(item) {
+	if (item.debug) fail();
+	log(item.id);
 }");
 }
 

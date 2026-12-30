@@ -10,6 +10,7 @@ pub mod rw_tracking;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 
+pub(crate) use budget::MAX_DEPTH;
 use conditional::ConditionalDataMap;
 use exhaustive::ExhaustiveCallback;
 pub use factory::Factory;

@@ -106,6 +106,7 @@ impl<'a> Analyzer<'a> {
       is_async,
       is_generator,
     ));
+    self.call_scope_mut().cache_scope = info.cache_scope;
     if info.include {
       self.call_scope_mut().literal_returns = info.func.literal_returns(self);
     }

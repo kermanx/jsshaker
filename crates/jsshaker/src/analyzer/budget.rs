@@ -2,7 +2,7 @@ use crate::{Analyzer, entity::Entity};
 
 // The recursion setting controls repeated calls to one function instance. These
 // limits also cover fresh closures, mutually recursive functions and callbacks.
-const MAX_DEPTH: usize = 256;
+pub(crate) const MAX_DEPTH: usize = 256;
 
 pub(crate) struct AnalysisBudget {
   depth: usize,

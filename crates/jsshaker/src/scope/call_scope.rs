@@ -10,7 +10,10 @@ use crate::{
   entity::Entity,
   module::ModuleId,
   utils::{CalleeInfo, CalleeInstanceId, ast::AstKind2},
-  value::{FunctionValue, cache::FnCacheTrackDeps},
+  value::{
+    FunctionValue,
+    cache::{CacheScope, FnCacheTrackDeps},
+  },
 };
 
 #[derive(Default)]
@@ -28,6 +31,7 @@ pub(crate) struct SpecializationKey {
   pub sites: [DepAtom; 3],
   pub arm: Option<(DepAtom, bool)>,
   pub loop_entry: bool,
+  pub cache_path: [u64; crate::analyzer::MAX_DEPTH.div_ceil(64)],
   pub arity: usize,
   pub trailing_undefined: usize,
   pub has_rest: bool,
@@ -36,6 +40,7 @@ pub(crate) struct SpecializationKey {
 pub struct CallScope<'a> {
   pub(crate) specializations: SpecializationMap<'a>,
   pub(crate) loop_entry: bool,
+  pub(crate) cache_scope: Option<CacheScope>,
   pub callsite: AstKind2<'a>,
   pub callee: CalleeInfo<'a>,
   pub old_module: ModuleId,
@@ -69,6 +74,7 @@ impl<'a> CallScope<'a> {
     CallScope {
       specializations: FxHashMap::default(),
       loop_entry: false,
+      cache_scope: None,
       callsite,
       callee,
       old_module,

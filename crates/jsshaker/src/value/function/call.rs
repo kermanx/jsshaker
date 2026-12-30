@@ -7,7 +7,7 @@ use crate::{
   utils::CalleeNode,
   value::{
     ArgumentsValue, FunctionValue, ObjectPrototype, TypeofResult,
-    cache::{FnCache, FnCacheTrackDeps},
+    cache::{CacheScope, FnCache, FnCacheTrackDeps},
   },
 };
 
@@ -16,7 +16,7 @@ pub struct FnCallInfo<'a> {
   pub func: &'a FunctionValue<'a>,
   pub call_dep: Dep<'a>,
   pub call_id: DepAtom,
-  pub track_cache: bool,
+  pub(crate) cache_scope: Option<CacheScope>,
   pub this: Entity<'a>,
   pub args: ArgumentsValue<'a>,
   pub include: bool,
@@ -68,7 +68,9 @@ impl<'a> FunctionValue<'a> {
       return ret;
     }
 
-    if !include && self.widen_repeated_call::<IS_CTOR>(analyzer, dep, this, args) {
+    if !include
+      && self.widen_repeated_call::<IS_CTOR>(analyzer, dep, this, args, cache_key.is_some())
+    {
       // Even an empty constructor can expose its allocated receiver and
       // the prototype in effect at this call, independently of its body.
       return if IS_CTOR {
@@ -84,7 +86,7 @@ impl<'a> FunctionValue<'a> {
       func: self,
       call_id,
       call_dep,
-      track_cache: cache_key.is_some(),
+      cache_scope: cache_key.as_ref().map(|key| key.scope()),
       this,
       args,
       include,
@@ -139,6 +141,7 @@ impl<'a> FunctionValue<'a> {
     dep: Dep<'a>,
     mut this: Entity<'a>,
     mut args: ArgumentsValue<'a>,
+    cacheable: bool,
   ) -> bool {
     let base = analyzer.callback_base.max(analyzer.specialization_base);
     let start = base.unwrap_or(0);
@@ -202,11 +205,12 @@ impl<'a> FunctionValue<'a> {
     };
     // Explicit undefined selects a default too, but still counts towards
     // arguments.length. Keep arity and the shape of the suffix separate.
-    let key = SpecializationKey {
+    let mut key = SpecializationKey {
       callee: self.callee.instance_id,
       sites,
       arm,
       loop_entry: analyzer.scoping.call[root].loop_entry,
+      cache_path: Default::default(),
       arity: args.elements.len(),
       trailing_undefined: args.trailing_undefined(),
       has_rest: args.rest.is_some(),
@@ -214,6 +218,17 @@ impl<'a> FunctionValue<'a> {
     // Module initialization builds concrete objects and prototype chains.
     // Only replayable callbacks switch to immediate summaries on retry.
     let summarize = analyzer.summarize_callbacks && base.is_some();
+    // A shared hit skips its entire subtree. A cold traversal of that
+    // subtree must not spend the budget of a callback-local path, even
+    // when both reach this site through the same forwarding functions.
+    if cacheable && base.is_some() && !summarize {
+      let path = calls[root..].iter().rev().filter_map(|s| s.cache_scope);
+      for (depth, scope) in path.enumerate() {
+        if scope == CacheScope::Callback {
+          key.cache_path[depth / 64] |= 1 << (depth % 64);
+        }
+      }
+    }
     let site = analyzer.specializations(owner).entry(key).or_default();
     if !summarize && site.count < MAX_SPECIALIZATIONS {
       site.count += 1;
