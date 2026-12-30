@@ -1,0 +1,19 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/shared_conditional_value.js
+---
+function defineStore(id, setup) {
+	const factory = typeof setup === "function";
+	const options = factory ? void 0 : setup;
+	return () => factory ? start("a", void 0) : log("b", options);
+}
+globalThis.first = defineStore(0, () => 0);
+globalThis.second = defineStore(0, { state: input });
+function highlighter(options) {
+	effect();
+	const { a: scope } = options || {};
+	return scope;
+}
+highlighter();
+log(highlighter({ a: input }));
