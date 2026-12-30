@@ -259,3 +259,22 @@ fn global_replacement_invalidates_deferred_reads() {
     log(read(), initial.abs(-1));
     "#);
 }
+
+#[test]
+fn nested_registrations_share_the_outer_specialization_budget() {
+  // Eight shallow layers can expand to 4^8 visits when each registration
+  // restarts specialization. Keep the leaf effect in the residual program.
+  let mut source = String::from("function visit0(item) { report(item.value) }");
+  for i in 0..8 {
+    let calls = ["a", "b", "c", "d"].map(|key| format!("visit{i}({{value:item.value.{key}}});"));
+    source.push_str(&format!(
+      "function visit{}(item) {{ publish(() => {{ {} }}) }}",
+      i + 1,
+      calls.join("")
+    ));
+  }
+  source.push_str("visit8({value: tree})");
+  let (code, _) = shake(&source, true, true);
+  let leaf = code.lines().find(|line| line.contains("report(")).unwrap();
+  assert_snapshot!(leaf.trim(), @"report(item.value);");
+}
