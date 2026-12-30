@@ -62,6 +62,8 @@ pub struct Analyzer<'a> {
   pub(crate) callback_cf_base: usize,
   pub widening_base: usize,
   pub(crate) specialization_base: Option<usize>,
+  /// Call depth at the current union alternative and whether it is being replayed.
+  pub(crate) dispatch_arm: Option<(usize, bool)>,
   pub(crate) refinement_budget: Option<u8>,
   pub(crate) deferred_calls: Option<Vec<&'a FunctionValue<'a>>>,
   pub pending_deps: FxHashSet<ExhaustiveCallback<'a>>,
@@ -106,6 +108,7 @@ impl<'a> Analyzer<'a> {
       callback_cf_base: 0,
       widening_base: 0,
       specialization_base: None,
+      dispatch_arm: None,
       refinement_budget: None,
       deferred_calls: None,
       pending_deps: Default::default(),

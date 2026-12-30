@@ -20,8 +20,17 @@ pub(crate) struct Specializations<'a> {
 }
 
 pub(crate) const MAX_SPECIALIZATIONS: u8 = 8;
-pub(crate) type SpecializationMap<'a> =
-  FxHashMap<(CalleeInstanceId, [DepAtom; 3], usize, usize, bool), Specializations<'a>>;
+pub(crate) type SpecializationMap<'a> = FxHashMap<SpecializationKey, Specializations<'a>>;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct SpecializationKey {
+  pub callee: CalleeInstanceId,
+  pub sites: [DepAtom; 3],
+  pub arm: Option<(DepAtom, bool)>,
+  pub arity: usize,
+  pub trailing_undefined: usize,
+  pub has_rest: bool,
+}
 
 pub struct CallScope<'a> {
   pub(crate) specializations: SpecializationMap<'a>,

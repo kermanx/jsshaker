@@ -371,6 +371,11 @@ impl<'a, V: UnionValues<'a> + Debug> UnionValue<'a, V> {
   ) {
     use crate::{analyzer::rw_tracking::BranchAccesses, scope::CfScopeKind};
 
+    let mut run_arm = |analyzer: &mut Analyzer<'a>, value, replay| {
+      let parent = analyzer.dispatch_arm.replace((analyzer.scoping.call.len(), replay));
+      run(analyzer, value);
+      analyzer.dispatch_arm = parent;
+    };
     let mut combined = BranchAccesses::default();
     let mut conflict = false;
     for value in self.values.iter() {
@@ -378,7 +383,7 @@ impl<'a, V: UnionValues<'a> + Debug> UnionValue<'a, V> {
         return;
       }
       analyzer.push_cf_scope(CfScopeKind::Dispatch(BranchAccesses::default()), true);
-      run(analyzer, value);
+      run_arm(analyzer, value, false);
       let CfScopeKind::Dispatch(accesses) = analyzer.pop_cf_scope().kind else { unreachable!() };
       conflict |= combined.merge(accesses);
     }
@@ -391,7 +396,7 @@ impl<'a, V: UnionValues<'a> + Debug> UnionValue<'a, V> {
             break;
           }
           analyzer.cf_scope_mut().reset_non_det();
-          run(analyzer, value);
+          run_arm(analyzer, value, true);
         }
         analyzer.factory.never
       });

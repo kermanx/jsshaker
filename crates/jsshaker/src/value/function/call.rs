@@ -3,7 +3,7 @@ use crate::{
   ast::AstKind2,
   dep::{Dep, DepAtom},
   entity::Entity,
-  scope::call_scope::{MAX_SPECIALIZATIONS, SpecializationMap},
+  scope::call_scope::{MAX_SPECIALIZATIONS, SpecializationKey, SpecializationMap},
   utils::CalleeNode,
   value::{
     ArgumentsValue, FunctionValue, ObjectPrototype, TypeofResult,
@@ -178,15 +178,25 @@ impl<'a> FunctionValue<'a> {
         *slot = caller.callsite.into();
       }
     }
+    // Alternatives can reach the same helper through common wrappers.
+    // A conflict replay must not spend the original arm's budget again.
+    let arm = analyzer.dispatch_arm.and_then(|(depth, replay)| {
+      if base.is_none() || depth < root {
+        return None;
+      }
+      let caller = analyzer.scoping.call.get(depth)?;
+      Some((caller.callee.into_node().into(), replay))
+    });
     // Explicit undefined selects a default too, but still counts towards
     // arguments.length. Keep arity and the shape of the suffix separate.
-    let key = (
-      self.callee.instance_id,
+    let key = SpecializationKey {
+      callee: self.callee.instance_id,
       sites,
-      args.elements.len(),
-      args.trailing_undefined(),
-      args.rest.is_some(),
-    );
+      arm,
+      arity: args.elements.len(),
+      trailing_undefined: args.trailing_undefined(),
+      has_rest: args.rest.is_some(),
+    };
     // Module initialization builds concrete objects and prototype chains.
     // Only replayable callbacks switch to immediate summaries on retry.
     let summarize = analyzer.summarize_callbacks && base.is_some();

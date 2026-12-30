@@ -1,0 +1,22 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/dispatch_specialization.js
+---
+function hook() {}
+const label = (item) => item.a;
+const cell = (item) => "[" + label(item) + "]";
+const row = (item) => cell(item) + "\n";
+function list(data) {
+	for (let id = 0; id < data.a; id++) log(row({ a: id }));
+}
+const publish = () => expose(hook);
+const left = (length) => {
+	publish();
+	list({ a: length });
+};
+const right = (length) => {
+	hook();
+	list({ a: length });
+};
+expose((n) => (flag ? left : right)(n), publish);
