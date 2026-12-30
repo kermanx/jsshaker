@@ -1,7 +1,7 @@
 use crate::{
   Analyzer,
   analyzer::Factory,
-  dep::{CustomDepTrait, Dep, DepTrait},
+  dep::{CustomDepTrait, Dep, DepAtom, DepTrait},
   value::{
     AbstractIterator, ArgumentsValue, EnumeratedProperties, IteratedElements, LiteralValue,
     ObjectPrototype, ObjectValue, TypeofResult, UnionHint, Value, ValueTrait, cacheable::Cacheable,
@@ -259,10 +259,16 @@ impl<'a> Entity<'a> {
   pub fn destruct_as_array(
     &self,
     analyzer: &mut Analyzer<'a>,
-    dep: impl DepTrait<'a> + 'a,
+    dep: impl Into<DepAtom>,
     length: usize,
     need_rest: bool,
   ) -> (Vec<Entity<'a>>, Option<Entity<'a>>, Dep<'a>) {
+    let dep = dep.into();
+    // Even an unused binding still requires a valid iterator when another
+    // invocation keeps the destructuring pattern.
+    if analyzer.config.advanced {
+      analyzer.add_callsite_value_dep(dep, *self);
+    }
     self.value.destruct_as_array(analyzer, self.forward_dep(dep, analyzer), length, need_rest)
   }
 

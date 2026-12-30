@@ -24,6 +24,18 @@ impl<'a> CustomDepTrait<'a> for EntityTrackerDep {
   }
 }
 
+#[derive(Debug)]
+struct CallsiteValueDep<'a> {
+  callsite: DepAtom,
+  dep: Dep<'a>,
+}
+
+impl<'a> CustomDepTrait<'a> for CallsiteValueDep<'a> {
+  fn include(&self, analyzer: &mut Analyzer<'a>) {
+    analyzer.add_assoc_dep(self.callsite, self.dep);
+  }
+}
+
 #[derive(Debug, Default)]
 pub struct AssocDepMap<'a> {
   to_deps: FxHashMap<DepAtom, Vec<Dep<'a>>>,
@@ -42,6 +54,14 @@ impl<'a> AssocDepMap<'a> {
 impl<'a> Analyzer<'a> {
   pub fn add_assoc_dep(&mut self, base: impl Into<DepAtom>, dep: Dep<'a>) {
     self.assoc_deps.to_deps.entry(base.into()).or_default().push(dep);
+  }
+
+  // A shared expression can be emitted because of another call. Retain its
+  // input at this call only if the call itself survives tree shaking.
+  pub fn add_callsite_value_dep(&mut self, site: impl Into<DepAtom>, value: Entity<'a>) {
+    let callsite = self.call_scope().callsite.into();
+    let dep = value.get_shallow_dep(self.factory);
+    self.add_assoc_dep(site, self.dep(CallsiteValueDep { callsite, dep }));
   }
 
   pub fn add_callsite_dep(&mut self, dep: Dep<'a>) {
