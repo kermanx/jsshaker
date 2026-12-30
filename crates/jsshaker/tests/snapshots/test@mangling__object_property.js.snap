@@ -60,3 +60,15 @@ export function dunder_proto(aaa) {
 	};
 	console.log(obj.a);
 }
+export function overlapping_keys(flag, x, y, z) {
+	const left = {
+		a: x,
+		b: y
+	};
+	const right = {
+		b: y,
+		a: z,
+		c: x
+	};
+	log(left.a, (flag ? left : right).b, right.a, right.c);
+}
