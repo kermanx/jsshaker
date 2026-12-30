@@ -2,7 +2,6 @@ harness/asyncHelpers-asyncTest-rejects-non-callable.js	|	definitely_correct
 harness/asyncHelpers-asyncTest-return-not-thenable.js	|	语义等效
 harness/detachArrayBuffer-host-detachArrayBuffer.js	|	移除注释不影响行为
 staging/sm/Array/from_proxy.js	|	uses_illegal_features
-staging/sm/regress/regress-469625-02.js	|	原始代码依赖于数组原型修改
 staging/sm/expressions/computed-property-side-effects.js	|	uses_illegal_features
 staging/sm/JSON/stringify-special-escapes.js	|	合法特征
 staging/sm/String/replaceAll.js	|	uses_illegal_features
@@ -103,7 +102,6 @@ language/expressions/class/cpn-class-expr-computed-property-name-from-async-arro
 language/statements/class/cpn-class-decl-fields-methods-computed-property-name-from-async-arrow-function-expression.js	|	非法使用异步函数
 language/expressions/call/spread-err-sngl-err-itr-value.js	|	依赖异常行为
 staging/sm/class/derivedConstructorTDZExplicitThis.js	|	依赖异常行为
-staging/sm/String/match-defines-match-elements.js	|	修改内置原型
 staging/sm/expressions/object-literal-computed-property-evaluation.js	|	依赖动态属性名称转换
 built-ins/Function/prototype/toString/getter-class-statement.js	|	非法特性
 built-ins/Array/prototype/toLocaleString/S15.4.4.3_A1_T1.js	|	使用不合法特性
@@ -199,7 +197,6 @@ built-ins/Function/prototype/bind/15.3.4.5-6-2.js	|	非法用例
 language/eval-code/indirect/var-env-func-init-global-update-configurable.js	|	非法用例
 built-ins/Symbol/keyFor/arg-non-symbol.js	|	依賴異常行為
 staging/sm/generators/iterator-next-non-object.js	|	依赖异常行为
-staging/sm/Array/set-with-indexed-property-on-prototype-chain.js	|	依赖原型修改
 built-ins/Function/prototype/toString/async-method-class-expression-static.js	|	function.toString
 built-ins/Function/prototype/toString/async-generator-method-class-statement.js	|	function.toString
 language/eval-code/indirect/var-env-func-init-global-new.js	|	eval
@@ -214,9 +211,6 @@ built-ins/Math/min/Math.min_each-element-coerced.js	|	违反侧效应
 language/expressions/class/decorator/syntax/class-valid/decorator-member-expr-private-identifier.js	|	illegal_testcase
 language/statements/class/decorator/syntax/class-valid/decorator-member-expr-private-identifier.js	|	非法用例
 built-ins/Function/prototype/bind/15.3.4.5-6-6.js	|	修改了原型链
-built-ins/Array/prototype/toLocaleString/S15.4.4.3_A3_T1.js	|	修改了内置对象
-built-ins/Array/prototype/concat/S15.4.4.4_A3_T2.js	|	修改了内置对象
-built-ins/Array/S15.4.5.1_A1.2_T2.js	|	修改了内置对象
 staging/sm/String/string-pad-start-end.js	|	依赖异常行为
 built-ins/Symbol/for/to-string-err.js	|	依赖异常行为
 built-ins/Array/prototype/fill/return-abrupt-from-start-as-symbol.js	|	依赖异常行为

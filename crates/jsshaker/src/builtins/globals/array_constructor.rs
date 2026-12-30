@@ -1,7 +1,7 @@
 use crate::{
   builtins::Builtins,
   entity::Entity,
-  init_object,
+  init_namespace, init_object,
   value::{ObjectPropertyValue, ObjectPrototype, escaped},
 };
 
@@ -13,7 +13,7 @@ impl<'a> Builtins<'a> {
     statics.init_rest(factory, ObjectPropertyValue::Field(factory.unknown, true));
 
     init_object!(statics, factory, {
-      "prototype" => factory.unknown,
+      "prototype" => self.array_prototype.into(),
       "from" => self.create_array_from_impl(),
       "fromAsync" => factory.pure_fn_returns_unknown,
       "isArray" => factory.pure_fn_returns_boolean,
@@ -24,6 +24,9 @@ impl<'a> Builtins<'a> {
       "Array",
       self.factory.implemented_builtin_fn_with_statics("Array", escaped::builtin_call, statics),
     );
+    init_namespace!(self.array_prototype, factory, {
+      "constructor" => self.globals["Array"],
+    });
   }
 
   fn create_array_from_impl(&self) -> Entity<'a> {

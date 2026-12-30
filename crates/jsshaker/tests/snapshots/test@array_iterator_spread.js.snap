@@ -1,0 +1,14 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/array_iterator_spread.js
+---
+// @smallest
+[].__proto__[Symbol.iterator] = function* () {
+	yield 42;
+};
+function report(value) {
+	log(value);
+}
+report(...[0]);
+for (const item of [1]) log(item);

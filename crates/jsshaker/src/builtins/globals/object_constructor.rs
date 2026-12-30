@@ -30,7 +30,7 @@ fn get_prototype_of<'a>(
     let result = escaped::builtin_call(analyzer, dep, this, args);
     // Comparing two prototypes exposes neither object. Keep the possible
     // alias as a value so a write through the result still reaches it.
-    analyzer.factory.union((result, analyzer.builtins.object_prototype.into()))
+    analyzer.builtins.with_possible_prototypes(result)
   }
 }
 

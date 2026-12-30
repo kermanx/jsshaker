@@ -26,7 +26,7 @@ pub fn get_property<'a>(
       .into_iter()
       .any(|k| matches!(k, super::LiteralValue::String(k, _) if k.as_str() == "__proto__"))
   }) {
-    analyzer.factory.union((result, analyzer.builtins.object_prototype.into()))
+    analyzer.builtins.with_possible_prototypes(result)
   } else {
     result
   }

@@ -1,0 +1,21 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/array_inherited_index.js
+---
+Object.defineProperty([].constructor.prototype, 1, {
+	get() {
+		log("get");
+		return 7;
+	},
+	set(value) {
+		log("set", value);
+	}
+});
+const items = [
+	0,
+	,
+	2
+];
+items[1] = 8;
+log(items[1]);

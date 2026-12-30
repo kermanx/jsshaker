@@ -332,7 +332,10 @@ impl<'a> Entity<'a> {
     }
     // A hole calls next() but skips the iterator result's value getter.
     // Keep real bindings for every invocation that can use a custom iterator.
-    let custom = analyzer.config.advanced && self.value.may_call_custom_iterator();
+    let custom = analyzer.config.advanced
+      && (self.value.may_call_custom_iterator()
+        || self.test_typeof().contains(TypeofResult::Object)
+          && analyzer.builtins.array_prototype.included.get());
     if custom {
       analyzer.data.iterator_value_reads.insert(dep);
     }
