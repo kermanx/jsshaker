@@ -130,7 +130,8 @@ impl<'a> FunctionValue<'a> {
     mut args: ArgumentsValue<'a>,
   ) -> bool {
     const MAX_SPECIALIZATIONS: u8 = 8;
-    let start = analyzer.callback_base.unwrap_or(0).max(analyzer.specialization_base);
+    let base = analyzer.callback_base.max(analyzer.specialization_base);
+    let start = base.unwrap_or(0);
     let calls = &analyzer.scoping.call[start..];
     let Some(first) = calls
       .iter()
@@ -156,7 +157,7 @@ impl<'a> FunctionValue<'a> {
       Some(arg) => crate::ast::AstKind2::Argument(arg).into(),
       None => analyzer.scoping.current_callsite.into(),
     };
-    if start != 0 {
+    if base.is_some() {
       for (slot, caller) in sites[1..].iter_mut().zip(analyzer.scoping.call[root..].iter().rev()) {
         *slot = caller.callsite.into();
       }

@@ -412,8 +412,8 @@ impl<'a> FunctionValue<'a> {
       && !calls.iter().any(|scope| {
         scope.callee.module_id == self.callee.module_id && scope.callee.node == self.callee.node
       });
-    // An escaped callback owns its own specialization budget. Widening a
-    // hot call in an existing activation must keep sharing that budget.
+    // The outer escaped callback owns the specialization budget. Nested
+    // closures can be recreated on every call to the same helper.
     analyzer.exec_included_fn(name, move |analyzer| {
       // Registration can precede execution. Use the stack of the actual invocation.
       let previous = analyzer.widening_base;
@@ -421,8 +421,8 @@ impl<'a> FunctionValue<'a> {
         analyzer.widening_base = analyzer.scoping.call.len();
       }
       let parent = analyzer.specialization_base;
-      if escaped {
-        analyzer.specialization_base = analyzer.scoping.call.len();
+      if escaped && parent.is_none() {
+        analyzer.specialization_base = Some(analyzer.scoping.call.len());
       }
       let ret = self.call_impl::<false>(analyzer, analyzer.factory.no_dep, this, args, true);
       analyzer.specialization_base = parent;
