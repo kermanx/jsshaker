@@ -233,6 +233,8 @@ export function main() {
 
 In advanced mode, JsShaker can factor distant copies of the same function expression or regular expression into a module-local factory. Each call creates a fresh object, so functions keep separate prototypes and regular expressions keep separate `lastIndex` values. This trades a call at creation time for a smaller bundle.
 
+For two large functions with the same bindings and a few different statements, a factory can also select between the alternatives using the factory index. The returned function checks this index at each point of difference. Its source text and debugging locations can change.
+
 Large ES modules can also reuse distant string literals and property names through local constants. JsShaker skips this step if an exported function can run before module initialization in an import cycle.
 
 When measuring dead code elimination, report the savings from sharing separately.

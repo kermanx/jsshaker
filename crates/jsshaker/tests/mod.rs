@@ -159,3 +159,81 @@ function read() {
 export { read as get };
 "#);
 }
+
+#[test]
+fn function_variants_keep_local_bindings() {
+  let gap = "g".repeat(32768);
+  let text = "t".repeat(1200);
+  let site = |key, n| {
+    format!(
+      r#"keep(function(__which) {{
+    var v = read({n});
+    function Store() {{ this.{key} = v }}
+    use("{text}");
+    report(__which, {n});
+    return Store;
+  }});"#
+    )
+  };
+  let source = format!(r#"{} show("{gap}"); {}"#, site("a", 1), site("b", 2));
+  assert_snapshot!(do_tree_shake(source).replace(&gap, "gap").replace(&text, "body"), @r#"
+keep(__create(0));
+show("gap");
+keep(__create(1));
+function __create(__which_0) {
+	switch (__which_0) {
+		case 0:
+		case 1: return function(__which) {
+			if (__which_0 === 0) var v = read(1);
+			else var v = read(2);
+			function Store() {
+				if (__which_0 === 0) {
+					this.a = v;
+				} else {
+					this.b = v;
+				}
+			}
+			use("body");
+			if (__which_0 === 0) report(__which, 1);
+			else report(__which, 2);
+			return Store;
+		};
+	}
+}
+"#);
+
+  // A conditional block would hide a lexical binding. Hoisting both
+  // alternatives would shadow a global read if the declared names differ.
+  for (left, right) in [("let x", "let x"), ("var x", "var y")] {
+    let source = format!(
+      r#"
+      keep(function() {{ use("{text}"); {left} = read(1); log(x); log(y) }});
+      show("{gap}");
+      keep(function() {{ use("{text}"); {right} = read(2); log(x); log(y) }});
+    "#
+    );
+    assert!(!do_tree_shake(source).contains("__create"));
+  }
+}
+
+#[test]
+fn rejected_variants_keep_nested_sharing() {
+  let gap = "g".repeat(32768);
+  let text = "t".repeat(1200);
+  let site = |n| {
+    format!(
+      r#"keep(function() {{ keep(function() {{ use("{text}") }}); let x = read({n}); log(x); return x; }});"#
+    )
+  };
+  let source = format!(r#"{} show("{gap}"); {}"#, site(1), site(2));
+  let output = do_tree_shake(source);
+  let uses: Vec<_> = output
+    .lines()
+    .map(str::trim)
+    .filter(|s| s.starts_with("keep(__") || s.starts_with("let x"))
+    .collect();
+  assert_snapshot!(uses.join("\n"), @"keep(__create(0));
+let x = read(1);
+keep(__create(0));
+let x = read(2);");
+}
