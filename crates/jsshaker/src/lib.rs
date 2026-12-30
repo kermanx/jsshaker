@@ -58,23 +58,41 @@ pub struct JsShakerReturn {
 }
 
 pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) -> JsShakerReturn {
-  let JsShakerOptions { vfs, config, minify_options, codegen_options, source_map } = options;
+  let JsShakerOptions { vfs, mut config, minify_options, codegen_options, source_map } = options;
 
   let entry = normalize_path::normalize_str(&entry);
-  let allocator = Allocator::default();
-  let config = allocator.alloc(config);
   config.normalize();
-  let generate = |path: &str, mut program| {
-    let scoping =
-      minify_options.clone().and_then(|options| minify(&allocator, &mut program, options));
-    let mut options = codegen_options.clone();
-    if source_map {
-      options.source_map_path = Some(path.into());
-    }
-    Codegen::new().with_options(options).with_scoping(scoping).build(&program)
-  };
+  let config = &config;
+  let mut input: Box<dyn Vfs> = Box::new(vfs);
+  let mut summarize = false;
+  loop {
+    let allocator = Allocator::default();
+    let generate = |path: &str, mut program| {
+      let scoping =
+        minify_options.clone().and_then(|options| minify(&allocator, &mut program, options));
+      let mut options = codegen_options.clone();
+      if source_map {
+        options.source_map_path = Some(path.into());
+      }
+      Codegen::new().with_options(options).with_scoping(scoping).build(&program)
+    };
 
-  if config.enabled {
+    if !config.enabled {
+      let failed =
+        |error| JsShakerReturn { diagnostics: BTreeSet::from([error]), ..Default::default() };
+      let program = match module::parse_source(&allocator, &*input, &entry, config, true) {
+        Ok(parsed) => parsed.program,
+        Err(error) => return failed(error),
+      };
+      if let Err(error) = module::checked_semantic(&entry, &program) {
+        return failed(error);
+      }
+      let mut codegen_return = FxHashMap::default();
+      let output = generate(&entry, program);
+      codegen_return.insert(entry, output);
+      return JsShakerReturn { codegen_return, ..Default::default() };
+    }
+
     // Step 1: Analyze
     let Analyzer {
       vfs,
@@ -88,10 +106,19 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
       fn_stats,
       ..
     } = {
-      let mut analyzer = Analyzer::new_in(Box::new(vfs), config, &allocator);
-      if let Some(module_id) = analyzer.parse_module(entry) {
+      let mut analyzer = Analyzer::new_in(input, config, &allocator);
+      analyzer.summarize_callbacks = summarize;
+      if let Some(module_id) = analyzer.parse_module(entry.clone()) {
         analyzer.exec_module(module_id);
         analyzer.post_analysis();
+      }
+      // Never transform a partially analyzed graph. On a resource limit,
+      // discard the arena and try once with summaries inside callbacks.
+      // Syntax, resolution and recursion errors are final.
+      if analyzer.budget.exhausted && !summarize {
+        input = analyzer.vfs;
+        summarize = true;
+        continue;
       }
       if analyzer.analysis_aborted() {
         return JsShakerReturn { diagnostics: analyzer.diagnostics, ..Default::default() };
@@ -134,26 +161,12 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
         codegen_return.insert(path.clone(), generate(&path, parsed.program));
       }
     }
-    JsShakerReturn {
+    return JsShakerReturn {
       codegen_return,
       diagnostics,
       fn_stats: fn_stats.map(|stats| stats.into_inner()),
       mangling_stats: mangling_stats.as_ref().map(|s| s.borrow().clone()),
-    }
-  } else {
-    let failed =
-      |error| JsShakerReturn { diagnostics: BTreeSet::from([error]), ..Default::default() };
-    let program = match module::parse_source(&allocator, &vfs, &entry, config, true) {
-      Ok(parsed) => parsed.program,
-      Err(error) => return failed(error),
     };
-    if let Err(error) = module::checked_semantic(&entry, &program) {
-      return failed(error);
-    }
-    let mut codegen_return = FxHashMap::default();
-    let output = generate(&entry, program);
-    codegen_return.insert(entry, output);
-    JsShakerReturn { codegen_return, ..Default::default() }
   }
 }
 

@@ -8,13 +8,14 @@ pub(crate) struct AnalysisBudget {
   depth: usize,
   remaining: usize,
   arena_limit: usize,
+  pub(crate) exhausted: bool,
 }
 
 impl Default for AnalysisBudget {
   fn default() -> Self {
     // Keep room for the rest of the process on 32-bit targets.
     let gib = if usize::BITS == 32 { 1 } else { 4 };
-    Self { depth: 0, remaining: 250_000, arena_limit: gib << 30 }
+    Self { depth: 0, remaining: 250_000, arena_limit: gib << 30, exhausted: false }
   }
 }
 
@@ -32,6 +33,7 @@ impl<'a> Analyzer<'a> {
       return false;
     }
     if self.budget.remaining == 0 {
+      self.budget.exhausted = true;
       self.abort_analysis("Analysis stopped because the total work limit was exceeded");
       return false;
     }
@@ -40,6 +42,7 @@ impl<'a> Analyzer<'a> {
     if self.budget.remaining.is_multiple_of(4096)
       && self.allocator.used_bytes() > self.budget.arena_limit
     {
+      self.budget.exhausted = true;
       self.abort_analysis("Analysis stopped because the arena memory limit was exceeded");
       return false;
     }
