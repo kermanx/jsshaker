@@ -70,6 +70,11 @@ impl<'a> BuiltinPrototype<'a> {
     key: PropertyKeyValue,
     this: Value<'a>,
   ) -> Option<Entity<'a>> {
+    if self.name == "Object"
+      && matches!(key, PropertyKeyValue::String(k) if k.as_str() == "constructor")
+    {
+      return Some(analyzer.builtins.globals["Object"]);
+    }
     let (is_getter, value) = self.get(&key)?;
     Some(if is_getter { analyzer.factory.computed(value, this) } else { value })
   }
