@@ -12,5 +12,5 @@ pub use dep::*;
 pub use mangler::*;
 pub use stats::*;
 pub use transformer::*;
-pub(crate) use utils::get_mangled_name;
 pub use utils::is_literal_mangable;
+pub(crate) use utils::{SINGLE_CHAR_NAMES, get_mangled_name};

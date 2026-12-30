@@ -148,6 +148,33 @@ import("method");
 }
 
 #[test]
+fn string_pool_prioritizes_frequent_members_when_short_names_run_out() {
+  let gap = "g".repeat(32769);
+  let pad = "x".repeat(32);
+  let output = |count| {
+    let items = (0..count).map(|i| format!(r#""item{i}{pad}","#)).collect::<String>();
+    let source = format!(
+      r#"keep($a, $_, obj.hot{pad}(), obj.cold{pad}());
+         keep({items}"{gap}");
+         keep({items}"{gap}", "hot{pad}", obj.hot{pad}, "cold{pad}");"#
+    );
+    let code = do_tree_shake(source).replace(&pad, "").replace(&gap, "gap");
+    let mut lines = code.lines();
+    let keys: Vec<_> = lines.next().unwrap().split(", ").filter(|s| !s.contains("item")).collect();
+    format!("{}\n{}", keys.join(", "), lines.next().unwrap())
+  };
+  // Include the hot and cold keys and the gap itself in the pool size.
+  assert_snapshot!(output(51), @r#"
+const $a_0 = "hot", $b = "cold", $__0 = "gap";
+keep($a, $_, obj[$a_0](), obj[$b]());
+"#);
+  assert_snapshot!(output(52), @r#"
+const $a_0 = "cold", $$ = "gap", $__0 = "hot"
+keep($a, $_, obj[$__0](), obj[$a_0]());
+"#);
+}
+
+#[test]
 fn hoisted_export_can_run_before_string_initializers() {
   let text = "x".repeat(32769);
   let source =

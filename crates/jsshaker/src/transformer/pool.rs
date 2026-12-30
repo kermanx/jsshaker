@@ -1,6 +1,7 @@
 use super::{Transformer, share::WINDOW};
+use crate::mangling::{SINGLE_CHAR_NAMES, get_mangled_name};
 use oxc::{
-  allocator::{TakeIn, Vec},
+  allocator::TakeIn,
   ast::{AstType, NONE, ast::*},
   span::{Atom, SPAN},
 };
@@ -9,7 +10,9 @@ use rustc_hash::FxHashMap;
 
 #[derive(Default)]
 struct Uses<'a> {
-  last: Option<usize>,
+  first: usize,
+  last: usize,
+  count: usize,
   distant: usize,
   saved: usize,
   name: Option<Atom<'a>>,
@@ -19,7 +22,7 @@ struct Strings<'a, 't> {
   transformer: &'t Transformer<'a>,
   uses: FxHashMap<Atom<'a>, Uses<'a>>,
   pos: usize,
-  declarations: Option<Vec<'a, VariableDeclarator<'a>>>,
+  replacing: bool,
 }
 
 impl<'a> Strings<'a, '_> {
@@ -27,34 +30,19 @@ impl<'a> Strings<'a, '_> {
     if value.len() < 4 {
       return None;
     }
-    let Some(declarations) = &mut self.declarations else {
-      let entry = self.uses.entry(value).or_default();
-      if let Some(last) = entry.last {
-        if self.pos > last + WINDOW {
-          entry.distant += value.len();
-          entry.last = Some(self.pos);
-        }
-      } else {
-        entry.last = Some(self.pos);
-      }
-      entry.saved += value.len().saturating_sub(overhead);
-      return None;
-    };
-    let entry = self.uses.get_mut(&value)?;
-    Some(*entry.name.get_or_insert_with(|| {
-      let ast = self.transformer.ast;
-      let name = crate::mangling::get_mangled_name(declarations.len());
-      let name = self.transformer.reserve_generated_name(&format!("${name}"));
-      declarations.push(ast.variable_declarator(
-        SPAN,
-        VariableDeclarationKind::Const,
-        ast.binding_pattern_binding_identifier(SPAN, name),
-        NONE,
-        Some(ast.expression_string_literal(SPAN, value, None)),
-        false,
-      ));
-      name
-    }))
+    if self.replacing {
+      return self.uses.get(&value)?.name;
+    }
+    let first = self.uses.len();
+    let entry =
+      self.uses.entry(value).or_insert_with(|| Uses { first, last: self.pos, ..Uses::default() });
+    if self.pos > entry.last + WINDOW {
+      entry.distant += value.len();
+      entry.last = self.pos;
+    }
+    entry.saved += value.len().saturating_sub(overhead);
+    entry.count += 1;
+    None
   }
 }
 
@@ -130,7 +118,7 @@ impl<'a> Transformer<'a> {
     }
     let ast = self.ast;
     let mut strings =
-      Strings { transformer: self, uses: FxHashMap::default(), pos: 0, declarations: None };
+      Strings { transformer: self, uses: FxHashMap::default(), pos: 0, replacing: false };
     strings.visit_program(program);
     // Require a raw size benefit after counting a three-character name
     // (plus brackets for members), and substantial reuse across windows.
@@ -138,9 +126,37 @@ impl<'a> Transformer<'a> {
     if strings.uses.values().map(|u| u.distant).sum::<usize>() < WINDOW {
       return;
     }
-    strings.declarations = Some(ast.vec());
+
+    // Manglers often reserve the first names in nested scopes for locals.
+    // Eight bindings covered 95% of measured function scopes. Put the least
+    // used strings there, then move the most used into the remaining short
+    // slots. Keep the rest in source order for compression locality.
+    const LOCALS: usize = 8;
+    let mut entries: Vec<_> = strings.uses.iter_mut().collect();
+    let mut start = 0;
+    if entries.len() > SINGLE_CHAR_NAMES {
+      entries.sort_unstable_by_key(|(_, u)| (u.count, u.first));
+      entries[LOCALS..].rotate_right(SINGLE_CHAR_NAMES - LOCALS);
+      start = SINGLE_CHAR_NAMES;
+    }
+    entries[start..].sort_unstable_by_key(|(_, u)| u.first);
+
+    let mut declarations = ast.vec_with_capacity(entries.len());
+    for (&value, entry) in entries {
+      let name = get_mangled_name(declarations.len());
+      let name = self.reserve_generated_name(&format!("${name}"));
+      entry.name = Some(name);
+      declarations.push(ast.variable_declarator(
+        SPAN,
+        VariableDeclarationKind::Const,
+        ast.binding_pattern_binding_identifier(SPAN, name),
+        NONE,
+        Some(ast.expression_string_literal(SPAN, value, None)),
+        false,
+      ));
+    }
+    strings.replacing = true;
     strings.visit_program(program);
-    let declarations = strings.declarations.unwrap();
     program.body.insert(
       0,
       Statement::from(ast.declaration_variable(
