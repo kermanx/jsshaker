@@ -588,3 +588,46 @@ export function __asyncValues(x) {
 }
 "#);
 }
+
+#[test]
+fn repeated_imported_calls_keep_only_invariant_arguments() {
+  let result = shake(
+    "import { report } from './dep.mjs';
+     function run() {
+       for (const n of [1,2,3,4,5,6,7,8,9]) {
+         const id = n, timeout = 120000;
+         report(id, timeout);
+       }
+     }
+     run()",
+    &[("dep.mjs", "export function report(id, timeout) { log(id, timeout) }")],
+  );
+  assert_snapshot!(result.codegen_return["dep.mjs"].code, @"export function report(id) {
+	log(id, 12e4);
+}");
+}
+
+#[test]
+fn implicit_super_forwards_values_across_modules() {
+  // A logical argument bypasses the call cache and reaches the implicit super call intact.
+  let result = shake(
+    "import { make } from './dep.mjs';
+     const choices=[make(),make(),make(),make(),make(),make(),make(),make(),make()];
+     const timeout=120000;
+     function run() {
+       for (const Derived of choices) new Derived(timeout, flag || true);
+     }
+     run()",
+    &[(
+      "dep.mjs",
+      "class Base { constructor(ms) { log(ms) } }
+       export function make() { return class extends Base {} }",
+    )],
+  );
+  let call = result.codegen_return["entry.mjs"]
+    .code
+    .lines()
+    .find(|line| line.contains("new Derived("))
+    .unwrap();
+  assert_snapshot!(call.trim(), @"for (const Derived of choices) new Derived(12e4);");
+}

@@ -328,7 +328,10 @@ impl<'a> Analyzer<'a> {
       let ret_val = self.factory.computed(ret_val, dep);
       (ret_val, FnCacheTrackingData::worst_case())
     } else if data.super_class.is_some() {
-      let ret_val = self.call_super_constructor(AstKind2::ClassConstructor(node), info.args);
+      // An implicit super call forwards values, but the original argument
+      // syntax can belong to a different module and symbol table.
+      let args = ArgumentsValue { source: None, ..info.args };
+      let ret_val = self.call_super_constructor(AstKind2::ClassConstructor(node), args);
       self.pop_call_scope();
       (ret_val, FnCacheTrackingData::worst_case())
     } else {
