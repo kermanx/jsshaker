@@ -24,3 +24,13 @@ function counter(again) {
   return read;
 }
 counter(true)();
+
+function wrap(f) {
+  return (value, extra) => f(value, extra);
+}
+wrap(() => register(() => wrap((a, b) => log(b))(1)))(2);
+
+register(() => {
+  const make = f => x => f(x);
+  make(() => register(() => make(y => log(y))(4)))();
+});

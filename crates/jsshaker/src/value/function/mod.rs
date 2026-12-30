@@ -686,9 +686,11 @@ impl<'a> Analyzer<'a> {
     let prototype = has_prototype.then(|| self.attach_prototype_object(function, node.into()));
 
     // A component can recursively create a fresh closure on every render.
-    // A replay can interrupt another caller at the same closure site.
-    // Only the current invocation chain can recursively create this closure.
-    let calls = &self.scoping.call[self.recursion_start()..];
+    // An independent callback can interrupt an older call at this site.
+    // Closures created by that callback still share its recursion budget,
+    // even if one gets a fresh widening budget for its own arguments.
+    let owner = self.specialization_base.unwrap_or(0).min(self.widening_base);
+    let calls = &self.scoping.call[self.recursion_start().max(owner)..];
     let calls = calls.iter().rev().map(|scope| &scope.callee);
     let renders =
       self.builtins.react_data.render_stack.iter().rev().filter_map(|frame| frame.callee);

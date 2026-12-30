@@ -26,3 +26,11 @@ function counter(again) {
 	return read;
 }
 counter(true)();
+function wrap(f) {
+	return () => f();
+}
+wrap(() => register(() => wrap(() => log(void 0))()))();
+register(() => {
+	const make = (f) => (x) => f(x);
+	make(() => register(() => make((y) => log(y))(4)))();
+});
