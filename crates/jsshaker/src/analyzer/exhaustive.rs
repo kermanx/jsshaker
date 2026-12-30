@@ -238,12 +238,20 @@ impl<'a> Analyzer<'a> {
   }
 
   fn replay_callback(&mut self, callback: ExhaustiveCallback<'a>) {
+    self.with_callback_scope(|analyzer| {
+      let callsite = mem::replace(&mut analyzer.scoping.current_callsite, AstKind2::ENVIRONMENT);
+      analyzer.exec_exhaustively("dep", callback.drain, true, callback.handler);
+      analyzer.scoping.current_callsite = callsite;
+    });
+  }
+
+  // Publishing a callback does not call it on the publisher's stack. Its
+  // first analysis and later replays must both stop at their own boundary.
+  pub(crate) fn with_callback_scope(&mut self, run: impl FnOnce(&mut Self)) {
     let cf_base = mem::replace(&mut self.callback_cf_base, self.scoping.cf.stack_len());
-    let callsite = mem::replace(&mut self.scoping.current_callsite, AstKind2::ENVIRONMENT);
     let try_catch_depth = self.scoping.try_catch_depth.take();
-    self.exec_exhaustively("dep", callback.drain, true, callback.handler);
+    run(self);
     self.callback_cf_base = cf_base;
-    self.scoping.current_callsite = callsite;
     self.scoping.try_catch_depth = try_catch_depth;
   }
 

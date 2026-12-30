@@ -462,7 +462,9 @@ impl<'a> FunctionValue<'a> {
       if calls.iter().any(|s| s.callee.instance_id == self.callee.instance_id) {
         analyzer.publication_base = calls.len();
       }
-      self.include_body(analyzer, analyzer.factory.unknown, analyzer.factory.unknown_arguments);
+      analyzer.with_callback_scope(|analyzer| {
+        self.include_body(analyzer, analyzer.factory.unknown, analyzer.factory.unknown_arguments);
+      });
       analyzer.publication_base = previous;
     }
   }
