@@ -281,3 +281,38 @@ use(x0, x1, x2, x3);
     assert!(!do_tree_shake(other).contains("const __init"));
   }
 }
+
+#[test]
+fn numeric_table_columns_keep_keys_and_row_order() {
+  let rows = (0..255).map(|i| format!(r#""{}":[1,-2],"#, 3 * i)).collect::<String>()
+    + r#""4294967295":[1,-2]"#;
+  let gap = " ".repeat(32768);
+  let source = format!("{gap}show(__rows2); const dict={{data:{{{rows}}}}}; keep(dict);");
+  let deltas = format!("\t0,\n{}\t4294966533,\n", "\t3,\n".repeat(254));
+  let columns = format!("{deltas}{}{}\t-2", "\t1,\n".repeat(256), "\t-2,\n".repeat(255));
+  let compact = do_tree_shake(source.clone()).replace(&columns, "\tcolumns");
+  assert_snapshot!(compact, @r#"
+show(__rows2);
+const dict = { data: __rows2_0([
+	columns
+]) };
+keep(dict);
+function __rows2_0(a) {
+	let t = { __proto__: null }, k = 0;
+	for (let i = 0, n = a.length / 3; i < n; i++) t[k += a[i]] = [a[i + 1 * n], a[i + 2 * n]];
+	return { ...t };
+}
+"#);
+
+  assert!(!do_tree_shake(source.replace("4294967295", "4294967296")).contains("function __rows"));
+  for key in [r#""00""#, "3", "4", "[key()]"] {
+    assert!(!do_tree_shake(source.replace(r#""0""#, key)).contains("function __rows"));
+  }
+  for first in ["0:[,1]", "0:[1,-2,3]", "0:[log(1),-2]", "...other"] {
+    let input = source.replace(r#""0":[1,-2]"#, first);
+    assert!(!do_tree_shake(input).contains("function __rows"));
+  }
+  // Whole rows that change together would lose their correlation.
+  let noisy = (0..256).map(|i| format!("{i}:[{i},{i},{i}],")).collect::<String>();
+  assert!(!do_tree_shake(source.replace(&rows, &noisy)).contains("function __rows"));
+}
