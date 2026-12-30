@@ -19,7 +19,7 @@ use crate::{
   entity::Entity,
   scope::variable_scope::DerivedConstructor,
   transformer::Transformer,
-  utils::{CalleeNode, ClassData},
+  utils::{CalleeNode, ClassData, PrivateMethod},
   value::{
     ArgumentsValue, ObjectPrototype, TypeofResult, cache::FnCacheTrackingData, call::FnCallInfo,
   },
@@ -32,6 +32,7 @@ impl<'a> Analyzer<'a> {
       included: false,
       constructor: None,
       keys: self.factory.vec(),
+      private_methods: self.factory.vec(),
       super_class: None,
     }));
 
@@ -135,7 +136,8 @@ impl<'a> Analyzer<'a> {
     self.pop_variable_scope();
 
     // 3. Register methods
-    for (key, element) in data.keys.iter().zip(node.body.body.iter()) {
+    let mut private_methods = self.factory.vec();
+    for (index, (key, element)) in data.keys.iter().zip(node.body.body.iter()).enumerate() {
       if let ClassElement::MethodDefinition(node) = element {
         let kind = match node.kind {
           MethodDefinitionKind::Constructor => continue,
@@ -153,11 +155,16 @@ impl<'a> Analyzer<'a> {
         self.replace_variable_scope(Some(class_scope));
         if node.r#static {
           class.statics.init_property(self, kind, key.unwrap(), value, true);
+        } else if matches!(node.key, PropertyKey::PrivateIdentifier(_)) {
+          private_methods.push(PrivateMethod { index, kind, value: value.into() });
         } else {
           prototype.init_property(self, kind, key.unwrap(), value, true);
         }
       }
     }
+    drop(data);
+    data_cell.borrow_mut().private_methods = private_methods;
+    let data = data_cell.borrow();
 
     // 3.5. Execute member decorators (ES2025 Stage 3)
     for (index, element) in node.body.body.iter().enumerate() {
@@ -170,16 +177,14 @@ impl<'a> Analyzer<'a> {
 
           let key = data.keys[index].unwrap();
           let is_static = method.r#static;
+          if let Some(slot) = data.private_methods.iter().find(|entry| entry.index == index) {
+            slot.value.set(self.exec_decorators(&method.decorators, slot.value.get()));
+            continue;
+          }
           let target = if is_static { class.statics } else { prototype };
-
-          // Get the original method value
           let this: crate::value::Value<'a> = if is_static { class } else { prototype };
           let original_value = target.get_property(self, this, self.factory.no_dep, key);
-
-          // Execute decorators
           let decorated_value = self.exec_decorators(&method.decorators, original_value);
-
-          // Update the method value
           target.set_property(self, self.factory.no_dep, key, decorated_value);
         }
         ClassElement::PropertyDefinition(prop) if !prop.decorators.is_empty() => {
@@ -361,23 +366,49 @@ impl<'a> Analyzer<'a> {
   }
 
   fn init_instance_fields(&mut self, node: &'a Class<'a>, data: &ClassData<'a>, this: Entity<'a>) {
+    // Private methods and accessors are installed on each instance before any
+    // field initializer runs, including on a receiver returned by super().
+    for method in &data.private_methods {
+      self.init_instance_property(
+        this,
+        data.keys[method.index].unwrap(),
+        method.value.get(),
+        method.kind,
+      );
+    }
     for (key, element) in data.keys.iter().zip(node.body.body.iter()) {
       if let ClassElement::PropertyDefinition(node) = element
         && !node.r#static
       {
         let value = self.exec_property_definition(node);
-        let key = self.factory.computed(key.unwrap(), value.get_shallow_dep(self.factory));
-        // DefineField bypasses inherited accessors. A base constructor can
-        // also return a receiver that has already escaped.
-        if let Some(object) = this.value.as_object()
-          && object.try_init_instance_field(self, this.get_shallow_dep(self.factory), key, value)
-        {
-          continue;
-        }
-        self.include((this, key, value));
-        self.global_effect();
+        self.init_instance_property(this, key.unwrap(), value, PropertyKind::Init);
       }
     }
+  }
+
+  fn init_instance_property(
+    &mut self,
+    this: Entity<'a>,
+    key: Entity<'a>,
+    value: Entity<'a>,
+    kind: PropertyKind,
+  ) {
+    let key = self.factory.computed(key, value.get_shallow_dep(self.factory));
+    // DefineField bypasses inherited accessors. A base constructor can also
+    // return a receiver that has already escaped.
+    if let Some(object) = this.value.as_object()
+      && object.try_init_instance_property(
+        self,
+        this.get_shallow_dep(self.factory),
+        key,
+        value,
+        kind,
+      )
+    {
+      return;
+    }
+    self.include((this, key, value));
+    self.global_effect();
   }
 }
 

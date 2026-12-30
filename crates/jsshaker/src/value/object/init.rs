@@ -109,12 +109,13 @@ impl<'a> ObjectValue<'a> {
     true
   }
 
-  pub fn try_init_instance_field(
+  pub fn try_init_instance_property(
     &'a self,
     analyzer: &mut Analyzer<'a>,
     dep: Dep<'a>,
     key: Entity<'a>,
     value: Entity<'a>,
+    kind: PropertyKind,
   ) -> bool {
     if self.immutable
       || self.included_as_prototype.get()
@@ -140,7 +141,7 @@ impl<'a> ObjectValue<'a> {
     let dep = analyzer.dep(deps);
     let key = analyzer.factory.computed(key, dep);
     let value = analyzer.factory.computed(value, dep);
-    self.init_property(analyzer, PropertyKind::Init, key, value, !non_det);
+    self.init_property(analyzer, kind, key, value, !non_det);
     analyzer.track_write(depth, target);
     analyzer.request_exhaustive_callbacks(target);
     true

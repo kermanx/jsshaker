@@ -8,10 +8,10 @@ class Pair {
 	set #value(__unused_6668) {
 		log(8);
 	}
-	check(other) {
+	a(other) {
 		this.#value = 8;
 		return #value in other;
 	}
 }
 const pair = new Pair();
-log(pair.check({ ...pair }));
+log(pair.a({ ...pair }));
