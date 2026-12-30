@@ -214,7 +214,14 @@ impl<'a> Analyzer<'a> {
         ClassElement::PropertyDefinition(node) if node.r#static => {
           let key = data.keys[index].unwrap();
           let value = self.exec_property_definition(node);
-          class.statics.init_property(self, PropertyKind::Init, key, value, true);
+          // The initializer or an earlier static block can expose the class
+          // before this field exists. Its key and value are then observable.
+          if class.statics.included_as_prototype.get() {
+            self.include((class.statics, key, value));
+            self.global_effect();
+          } else {
+            class.statics.init_property(self, PropertyKind::Init, key, value, true);
+          }
         }
         _ => {}
       }
