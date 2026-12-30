@@ -36,6 +36,7 @@ pub struct TreeShakeConfig {
   /// Other chunks may replace globals or observe top-level bindings in a classic script.
   #[serde(default)]
   pub external_global_writes: bool,
+  /// Reading an unknown global can call a getter or throw a ReferenceError.
   pub unknown_global_side_effects: bool,
   pub preserve_function_name: bool,
   pub preserve_function_length: bool,
@@ -90,7 +91,6 @@ impl TreeShakeConfig {
 
   pub fn recommended() -> Self {
     Self {
-      unknown_global_side_effects: false,
       preserve_function_name: false,
       preserve_function_length: false,
       preserve_exceptions: false,

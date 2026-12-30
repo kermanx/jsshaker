@@ -613,7 +613,7 @@ fn implicit_super_forwards_values_across_modules() {
   let result = shake(
     "import { make } from './dep.mjs';
      const choices=[make(),make(),make(),make(),make(),make(),make(),make(),make()];
-     const timeout=120000;
+     const timeout=120000, flag=choose();
      function run() {
        for (const Derived of choices) new Derived(timeout, flag || true);
      }
@@ -635,7 +635,7 @@ fn implicit_super_forwards_values_across_modules() {
 #[test]
 fn imported_reader_follows_a_writer_published_before_initialization() {
   let result = shake(
-    "import {read} from './dep.mjs'; log(read()); fire(); log(read())",
+    "import {read} from './dep.mjs'; const before=read(); log(before); fire(); log(read())",
     &[("dep.mjs", "register(v => state = v); let state = 0; export function read(){return state}")],
   );
   assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
