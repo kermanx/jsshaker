@@ -10,7 +10,7 @@ function refresh(node) {
 function dirty(node) {
 	return refresh(node), node.changed;
 }
-subscribe((node) => (refresh(node), void 0), (node) => dirty(node));
+subscribe((node) => refresh(node), (node) => dirty(node));
 const load = async () => {};
 function* stream() {}
 function choose(flag) {

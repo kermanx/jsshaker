@@ -12,4 +12,4 @@ function first() {
 function second() {
 	schedule(done);
 }
-register(() => (schedule(first), void 0), () => (schedule(second), void 0));
+register(() => schedule(first), () => schedule(second));

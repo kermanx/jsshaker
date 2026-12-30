@@ -14,7 +14,7 @@ function send(value) {
 	notify(value);
 }
 const source = {
-	input: (value) => (send(value), void 0),
+	input: (value) => send(value),
 	send
 };
 for (const key in source) register(key, source[key]);

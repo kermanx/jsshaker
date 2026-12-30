@@ -91,6 +91,14 @@ impl<'a> Analyzer<'a> {
     if let FoldingData::NonFoldable = self.folder.bump.get(data) {
       value
     } else if let Some(literal) = self.get_foldable_literal(node, value) {
+      // If the call survives, keep its actual return dependencies instead
+      // of emitting `(call(), void 0)` only on paths that proved it void.
+      if self.config.advanced
+        && let AstKind2::Expression(Expression::CallExpression(call)) = node
+        && matches!(literal, LiteralValue::Undefined)
+      {
+        self.add_assoc_dep(AstKind2::CallExpression(call), self.dep(NonFoldableDep { data }));
+      }
       let mangle_atom = match literal {
         LiteralValue::String(_, Some(atom)) => Some(atom),
         _ => None,
