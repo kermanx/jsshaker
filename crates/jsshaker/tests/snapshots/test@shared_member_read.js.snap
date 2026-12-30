@@ -1,0 +1,17 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/shared_member_read.js
+---
+function read() {
+	return state.value, 7;
+}
+if (early) read();
+var state = { value: 7 };
+publish(read);
+function first() {
+	return rows[0].id, 3;
+}
+if (early) first();
+const rows = [{ id: 3 }];
+publish(first);
