@@ -112,7 +112,7 @@ impl Builtins<'_> {
       // "AsyncGenerator" => builtin_function,
       // "AsyncFunction" => builtin_function,
 
-      // // Reflection
+      // // Reflection (Reflect is in object_constructor.rs)
       // "Proxy" => builtin_function,
 
       // // Internationalization
