@@ -334,11 +334,13 @@ impl<'a> Analyzer<'a> {
           drop(variable);
           self.include(dep);
         } else if non_det || variable.exhausted_forever {
+          deps.track_writer(self, target_cf_scope, new_val);
           deps.push(self, self.dep(dep));
         } else {
           drop(variable);
-          variable_cell.borrow_mut().exhausted =
-            Some(self.factory.lazy_dep(self.factory.vec1(self.dep(dep))));
+          let deps = self.factory.lazy_dep(self.factory.vec1(self.dep(dep)));
+          deps.track_writer(self, target_cf_scope, new_val);
+          variable_cell.borrow_mut().exhausted = Some(deps);
           self.request_exhaustive_callbacks(ReadWriteTarget::Variable(scope, symbol));
         }
       } else {
@@ -357,11 +359,11 @@ impl<'a> Analyzer<'a> {
           {
             self.call_scope_mut().exhausted_variables.insert(symbol);
           }
-          variable.exhausted = Some(
-            self
-              .factory
-              .lazy_dep(self.factory.vec1(self.dep((exec_dep, decl_node, new_val, old_val)))),
-          );
+          let deps = self
+            .factory
+            .lazy_dep(self.factory.vec1(self.dep((exec_dep, decl_node, new_val, old_val))));
+          deps.track_writer(self, target_cf_scope, new_val);
+          variable.exhausted = Some(deps);
           variable.exhausted_forever = exhaustive_forever;
           variable.value = Some(self.factory.unknown);
         } else {

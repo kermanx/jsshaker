@@ -138,7 +138,7 @@ impl<'a> ObjectValue<'a> {
           let key = if property.definite { key } else { analyzer.factory.computed(key, deps) };
           if property.set(
             analyzer,
-            is_exhaustive,
+            is_exhaustive.then_some(target_depth),
             analyzer.symbol_registry.is_private_name(key_str),
             non_det,
             key,
@@ -161,7 +161,7 @@ impl<'a> ObjectValue<'a> {
         if let Some(rest) = &self.rest {
           if rest.borrow_mut().set(
             analyzer,
-            false,
+            None,
             false,
             true,
             key,
@@ -193,7 +193,11 @@ impl<'a> ObjectValue<'a> {
             definite: !non_det && found.must_not_found(),
             enumerable: !analyzer.symbol_registry.is_private_name(key_str),
             possible_values: analyzer.factory.vec1(if is_exhaustive {
-              ObjectPropertyValue::new_included(analyzer, analyzer.factory.vec1(value))
+              ObjectPropertyValue::new_included(
+                analyzer,
+                target_depth,
+                analyzer.factory.vec1(value),
+              )
             } else {
               ObjectPropertyValue::Field(value, false)
             }),

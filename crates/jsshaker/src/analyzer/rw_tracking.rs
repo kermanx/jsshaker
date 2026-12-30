@@ -14,6 +14,7 @@ pub enum ReadWriteTarget<'a> {
   Variable(VariableScopeId, SymbolId),
   DefaultExport(ModuleId),
   FunctionBody(crate::utils::CalleeInstanceId),
+  Publication(usize),
   BuiltinProperties(&'static str),
   ObjectAll(ObjectId),
   ObjectField(ObjectId, PropertyKeyValue<'a>),
