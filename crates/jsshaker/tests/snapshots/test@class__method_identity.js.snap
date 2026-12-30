@@ -11,6 +11,6 @@ class Pair {
 }
 log(Pair.prototype.a === Pair.prototype.b, Pair.a === Pair.b);
 class Named {
-	["a"]() {}
+	["constructor"]() {}
 }
-log(Named !== Named.prototype.a, 1);
+log(Named !== Named.prototype.constructor, 1);

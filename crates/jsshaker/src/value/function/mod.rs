@@ -446,9 +446,6 @@ impl<'a> Analyzer<'a> {
 
     let statics = self.new_function_object(node.into());
 
-    let prototype =
-      if has_prototype { Some(self.attach_prototype_object(statics, node.into())) } else { None };
-
     let function = self.factory.alloc(FunctionValue {
       callee: self.new_callee_info(node),
       lexical_scope: self.scoping.variable.top(),
@@ -459,6 +456,8 @@ impl<'a> Analyzer<'a> {
       cache: FnCache::new_in(self.allocator),
       returns_undefined: OnceCell::new(),
     });
+
+    let prototype = has_prototype.then(|| self.attach_prototype_object(function, node.into()));
 
     // A component can recursively create a fresh closure on every render.
     let calls = self.scoping.call.iter().rev().map(|scope| &scope.callee);

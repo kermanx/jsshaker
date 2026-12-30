@@ -15,11 +15,17 @@ class Derived extends Base {
 	get #current() {
 		return this.#value();
 	}
-	static a(receiver) {
+	static read(receiver) {
 		return receiver.#current;
+	}
+}
+class WithInitializer extends Base {
+	observed = this.#value();
+	#value() {
+		return 7;
 	}
 }
 const receiver = Object.preventExtensions({});
 const instance = new Derived(receiver);
-log(instance === receiver, Derived.a(instance));
-log(7);
+log(instance === receiver, Derived.read(instance));
+log(new WithInitializer({}).observed);

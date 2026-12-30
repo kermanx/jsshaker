@@ -1,0 +1,10 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/class/prototype_constructor.js
+---
+function Callable() {}
+log(7);
+log(true, Object.keys(Callable.prototype));
+log(false, false);
+log(false);

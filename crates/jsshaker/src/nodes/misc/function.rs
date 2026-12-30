@@ -1,8 +1,8 @@
 use oxc::{
   allocator,
   ast::{
-    NONE,
-    ast::{Expression, Function, FunctionType},
+    AstKind, NONE,
+    ast::{Expression, Function, FunctionType, PropertyKind},
   },
 };
 
@@ -36,7 +36,14 @@ impl<'a> Analyzer<'a> {
     if self.has_no_shake_notation(node.span) {
       return self.factory.computed_unknown(AstKind2::FunctionNoShake(node));
     }
-    self.new_function(CalleeNode::Function(node), true).0.into()
+    let node_id = self.semantic().scoping().get_node_id(node.scope_id());
+    let method = match self.semantic().nodes().parent_kind(node_id) {
+      AstKind::MethodDefinition(_) => true,
+      AstKind::ObjectProperty(property) => property.method || property.kind != PropertyKind::Init,
+      _ => false,
+    };
+    let has_prototype = node.generator || (!node.r#async && !method);
+    self.new_function(CalleeNode::Function(node), has_prototype).0.into()
   }
 
   pub fn declare_function(
