@@ -11,8 +11,8 @@ use oxc::span::GetSpan;
 use rustc_hash::FxHashMap;
 
 use super::{
-  AbstractIterator, EnumeratedProperties, ObjectId, ObjectPrototype, ObjectValue, PropertyKeyValue,
-  TypeofResult, ValueTrait, cacheable::Cacheable, escaped,
+  AbstractIterator, EnumeratedProperties, LiteralValue, ObjectId, ObjectPrototype, ObjectValue,
+  PropertyKeyValue, TypeofResult, ValueTrait, cacheable::Cacheable, escaped,
 };
 use crate::{
   analyzer::{
@@ -57,6 +57,20 @@ pub struct FunctionValue<'a> {
   literal_returns: OnceCell<LazyDep<'a, DepAtom>>,
 }
 
+// Function.prototype has throwing accessors for caller and arguments.
+// The initial name and length properties are also read-only. An own
+// property may shadow a restriction, so leave the operation to the runtime.
+fn may_be_restricted<'a>(analyzer: &Analyzer<'a>, key: Entity<'a>, write: bool) -> bool {
+  key.test_typeof().contains(TypeofResult::String)
+    && key.get_literals(analyzer).is_none_or(|keys| {
+      keys.into_iter().any(|key| {
+        let LiteralValue::String(name, _) = key else { return false };
+        matches!(name.as_str(), "caller" | "arguments")
+          || write && matches!(name.as_str(), "length" | "name")
+      })
+    })
+}
+
 impl<'a> ValueTrait<'a> for FunctionValue<'a> {
   fn include(&'a self, analyzer: &mut Analyzer<'a>) {
     // Exposing a function makes its result observable. Sharing the body
@@ -96,6 +110,16 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     dep: Dep<'a>,
     key: Entity<'a>,
   ) -> Entity<'a> {
+    if may_be_restricted(analyzer, key, false) {
+      // An uncalled function can still expose its strictness to the getter.
+      if let CalleeNode::Function(f) = self.callee.node
+        && f.has_use_strict_directive()
+      {
+        analyzer.include_atom(AstKind2::Function(f));
+      }
+      analyzer.include((dep, key));
+      analyzer.global_effect();
+    }
     self.statics.get_property(analyzer, self, dep, key)
   }
 
@@ -106,6 +130,10 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     key: Entity<'a>,
     value: Entity<'a>,
   ) {
+    if may_be_restricted(analyzer, key, true) {
+      analyzer.include(self);
+      return escaped::set_property(analyzer, dep, key, value);
+    }
     if self.callee.node.is_generator()
       && analyzer.op_strict_eq(key, builtin_string!("prototype"), true).0 == Some(true)
     {

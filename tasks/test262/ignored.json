@@ -240,8 +240,6 @@
 "language/expressions/class/private-getter-brand-check-multiple-evaluations-of-class-factory.js",
 "language/statements/class/static-method-gen-non-configurable-err.js",
 "language/statements/class/static-method-non-configurable-err.js",
-"language/statements/function/13.2-2-s.js",
-"language/statements/function/13.2-4-s.js",
 "language/expressions/class/dstr/async-gen-meth-ary-init-iter-get-err-array-prototype.js",
 "language/expressions/class/dstr/async-gen-meth-ary-ptrn-elem-id-iter-val-array-prototype.js",
 "language/expressions/class/dstr/async-gen-meth-dflt-ary-init-iter-get-err-array-prototype.js",
