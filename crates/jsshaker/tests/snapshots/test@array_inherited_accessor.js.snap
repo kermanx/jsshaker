@@ -1,0 +1,19 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/array_inherited_accessor.js
+---
+// @smallest
+install(Object.prototype);
+const a = [
+	4,
+	,
+	6
+];
+log(4, 3, a[1] ?? 3);
+log([].flag ?? 2, [][key]);
+const sparse = [,];
+sparse[0] = 9;
+log(sparse[0]);
+const [first = 1] = [,];
+log(first);
