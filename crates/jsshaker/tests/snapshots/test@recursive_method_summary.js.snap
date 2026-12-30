@@ -13,3 +13,6 @@ const counter = new Counter();
 log(counter.b(4));
 counter.a = 3;
 log(counter.b(5));
+const second = new Counter();
+second.a = 7;
+log(second.b(4));

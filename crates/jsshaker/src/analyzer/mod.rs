@@ -29,7 +29,9 @@ use crate::{
   module::{ModuleId, Modules},
   scope::{Scoping, call_scope::SpecializationMap},
   utils::ExtraData,
-  value::{FnStats, FunctionValue, literal::symbol::SymbolRegistry},
+  value::{
+    FnStats, FunctionValue, ReceiverKey, cache::FnCacheTrackDeps, literal::symbol::SymbolRegistry,
+  },
   vfs::Vfs,
 };
 
@@ -57,6 +59,7 @@ pub struct Analyzer<'a> {
   // Replaying an invalidated callback starts a separate call chain.
   pub callback_base: Option<usize>,
   pub(crate) summarize_callbacks: bool,
+  pub(crate) receiver_summaries: FxHashMap<ReceiverKey, &'a FnCacheTrackDeps<'a>>,
   pub(crate) replay_sites: Option<SpecializationMap<'a>>,
   pub(crate) callback_cf_base: usize,
   pub widening_base: usize,
@@ -100,6 +103,7 @@ impl<'a> Analyzer<'a> {
       mangler,
       callback_base: None,
       summarize_callbacks: false,
+      receiver_summaries: FxHashMap::default(),
       replay_sites: None,
       callback_cf_base: 0,
       widening_base: 0,

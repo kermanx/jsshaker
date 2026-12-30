@@ -10,7 +10,7 @@ use std::cell::{Cell, OnceCell};
 use oxc::span::GetSpan;
 
 use super::{
-  AbstractIterator, EnumeratedProperties, ObjectPrototype, ObjectValue, PropertyKeyValue,
+  AbstractIterator, EnumeratedProperties, ObjectId, ObjectPrototype, ObjectValue, PropertyKeyValue,
   TypeofResult, ValueTrait, cacheable::Cacheable, escaped,
 };
 use crate::{
@@ -22,7 +22,7 @@ use crate::{
   dep::{Dep, DepAtom},
   entity::Entity,
   scope::{VariableScopeId, call_scope::MAX_SPECIALIZATIONS},
-  utils::{CalleeInfo, CalleeNode, ast::AstKind2},
+  utils::{CalleeInfo, CalleeInstanceId, CalleeNode, ast::AstKind2},
   value::{
     UnionHint,
     cache::{FnCache, FnCacheTrackDeps},
@@ -33,6 +33,15 @@ pub use arguments::*;
 pub use builtin::*;
 pub use stats::FnStats;
 
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) struct ReceiverKey {
+  callee: CalleeInstanceId,
+  receiver: ObjectId,
+  arity: usize,
+  trailing_undefined: usize,
+  literal_site: DepAtom,
+}
+
 #[derive(Debug)]
 pub struct FunctionValue<'a> {
   pub callee: CalleeInfo<'a>,
@@ -42,8 +51,6 @@ pub struct FunctionValue<'a> {
   pub finite_recursion: bool,
   pub statics: &'a ObjectValue<'a>,
 
-  // At most one fixed receiver and arity per function, even for recursive factories.
-  receiver_summary: Cell<Option<(super::ObjectId, &'a FnCacheTrackDeps<'a>)>>,
   body_registered: Cell<bool>,
   body_included: Cell<Option<&'a FnCacheTrackDeps<'a>>>,
 
@@ -497,15 +504,34 @@ impl<'a> FunctionValue<'a> {
     {
       return false;
     }
-    let id = receiver.object_id();
-    let summary = self.receiver_summary.get();
-    if summary.is_some_and(|(old, tracker)| old != id || !tracker.covers(args)) {
-      return false;
-    }
+    // Match the inputs that wrap::<true> keeps precise. Fully widened
+    // arguments can share a tracker even across different call sites.
+    let arity = args.elements.len();
+    let trailing_undefined = args.trailing_undefined();
+    let literal_site = if let Some(first) = args.source.and_then(|list| list.first())
+      && (trailing_undefined != 0 || (0..arity).any(|i| args.is_literal(analyzer, i)))
+    {
+      AstKind2::Argument(first).into()
+    } else {
+      DepAtom::placeholder()
+    };
+    let key = ReceiverKey {
+      callee: self.callee.instance_id,
+      receiver: receiver.object_id(),
+      arity,
+      trailing_undefined,
+      literal_site,
+    };
+    let summary = analyzer.receiver_summaries.get(&key).copied();
     let factory = analyzer.factory;
     if summary.is_none() {
-      // This summary spans call sites, so no argument literal is invariant.
-      args.source = None;
+      // Recursive factories can allocate a fresh receiver at every step.
+      // Reuse an active summary, but do not nest new ones for this method.
+      if analyzer.scoping.call[analyzer.callback_base.unwrap_or(0)..].iter().any(|scope| {
+        scope.callee.instance_id == key.callee && scope.callsite == AstKind2::ENVIRONMENT
+      }) {
+        return false;
+      }
       let mut ignored_receiver = factory.unknown;
       let tracker = FnCacheTrackDeps::wrap::<true>(
         analyzer,
@@ -514,11 +540,11 @@ impl<'a> FunctionValue<'a> {
         &mut args,
       );
       // Install the tracker before following recursive edges.
-      self.receiver_summary.set(Some((id, analyzer.allocator.alloc(tracker))));
+      analyzer.receiver_summaries.insert(key, analyzer.allocator.alloc(tracker));
     }
     analyzer.include((dep, this.get_shallow_dep(factory)));
     analyzer.global_effect();
-    if let Some((_, tracker)) = summary {
+    if let Some(tracker) = summary {
       tracker.assoc::<false>(analyzer, dep, factory.unknown, &args);
     } else {
       self.run_included_body(analyzer, this, args);
@@ -596,7 +622,6 @@ impl<'a> Analyzer<'a> {
         .map(|s| s.body_variable_scope),
       finite_recursion: self.has_finite_recursion_notation(node.span()),
       statics,
-      receiver_summary: Cell::new(None),
       body_registered: Cell::new(false),
       body_included: Cell::new(None),
       cache: FnCache::new_in(self.allocator),
