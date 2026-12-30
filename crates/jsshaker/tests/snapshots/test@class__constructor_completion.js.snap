@@ -1,0 +1,58 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/class/constructor_completion.js
+---
+class Base {}
+class Missing extends Base {
+	constructor() {}
+}
+class Maybe extends Base {
+	constructor(run) {
+		if (run) super();
+	}
+}
+class Twice extends Base {
+	constructor() {
+		super();
+		super();
+	}
+}
+class Primitive extends Base {
+	constructor() {
+		super();
+		return 7;
+	}
+}
+class NullBase extends null {
+	constructor() {
+		log("before");
+		super();
+	}
+}
+try {
+	new Missing();
+} catch (e) {
+	log(e.name);
+}
+try {
+	new Maybe(flag);
+} catch (e) {
+	log(e.name);
+}
+try {
+	new Twice();
+} catch (e) {
+	log(e.name);
+}
+try {
+	new Primitive();
+} catch (e) {
+	log(e.name);
+}
+try {
+	new NullBase();
+} catch (e) {
+	log(e.name);
+}
+log(42);

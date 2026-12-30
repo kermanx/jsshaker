@@ -317,9 +317,23 @@ impl<'a> Analyzer<'a> {
       let this = self.variable_scope().this;
       let (mut ret_val, _) = self.pop_call_scope();
       if data.super_class.is_some() {
-        // A path skipping super() must return an object even for an unused new.
-        if ret_val.test_typeof().intersects(TypeofResult::Object | TypeofResult::Function) {
-          self.add_assoc_dep(AstKind2::Function(function), ret_val.get_shallow_dep(factory));
+        // Derived completion observes the return type and whether super() ran,
+        // even when no one uses the constructed value.
+        self.add_assoc_dep(
+          AstKind2::ClassConstructor(node),
+          factory.dep((
+            dep,
+            super_class.get_shallow_dep(factory),
+            ret_val.get_shallow_dep(factory),
+          )),
+        );
+        let returns_object = (TypeofResult::Object | TypeofResult::Function)
+          .contains(ret_val.test_typeof())
+          && ret_val.test_nullish() == Some(false);
+        let returns_this = this.is_some() && ret_val.test_is_undefined() == Some(true);
+        if self.scoping.try_catch_depth.is_some() && !returns_object && !returns_this {
+          self.include(info.call_dep);
+          self.global_effect();
         }
         if let Some(this) = this {
           ret_val = self.constructor_result(ret_val, this);
@@ -357,13 +371,21 @@ impl<'a> Analyzer<'a> {
     }
     let this = self.constructor_result(result, derived.target);
     let binding = &mut self.scoping.variable.get_mut(scope).this;
+    let repeated = binding.is_some();
     // Different branches can call super() with different receivers.
     *binding = Some(self.factory.optional_union(this, *binding));
 
     // A retained constructor needs the path to super(), even if the base is
     // pure. Dropping extends would move field effects before the body.
     if let Some(constructor) = data.constructor {
-      let path = self.get_exec_dep(derived.cf_depth + 1).0;
+      let (path, conditional) = self.get_exec_dep(derived.cf_depth + 1);
+      // An optional super() can leave this uninitialized. Calling it twice
+      // throws even if both base constructor calls are otherwise pure.
+      if self.scoping.try_catch_depth.is_some()
+        && (conditional || repeated || self.scoping.cf.data_at(derived.cf_depth).non_det())
+      {
+        self.global_effect();
+      }
       self.add_assoc_dep(AstKind2::Function(&constructor.value), self.factory.dep((path, dep)));
     }
     let previous = self.replace_variable_scope(Some(scope));
