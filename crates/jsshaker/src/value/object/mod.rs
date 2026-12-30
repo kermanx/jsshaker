@@ -362,8 +362,8 @@ impl<'a> ObjectValue<'a> {
 
     self.disable_mangling(analyzer);
 
-    self.prototype.get().include(analyzer);
-
+    // A parent can refer back to this prototype and expose it as a value.
+    // Capture its members before that reentrant inclusion clears the fields.
     let mut suspended = analyzer.factory.vec();
     for property in self.keyed.borrow().values() {
       property.include(analyzer, &mut suspended);
@@ -372,7 +372,10 @@ impl<'a> ObjectValue<'a> {
     if let Some(rest) = &self.rest {
       rest.borrow().include(analyzer, &mut suspended);
     }
-    analyzer.with_deferred_calls(|analyzer| analyzer.include(suspended));
+    analyzer.with_deferred_calls(|analyzer| {
+      self.prototype.get().include(analyzer);
+      analyzer.include(suspended);
+    });
   }
 
   pub fn is_mangable(&self) -> bool {
