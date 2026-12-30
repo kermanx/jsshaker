@@ -37,7 +37,6 @@ pub use stats::FnStats;
 pub(crate) struct ReceiverKey {
   callee: CalleeInstanceId,
   receiver: ObjectId,
-  arity: usize,
   trailing_undefined: usize,
   literal_site: DepAtom,
 }
@@ -493,6 +492,7 @@ impl<'a> FunctionValue<'a> {
     mut args: ArgumentsValue<'a>,
   ) -> bool {
     let Some(receiver) = this.as_object() else { return false };
+    let CalleeNode::Function(method) = self.callee.node else { return false };
     if receiver.included.get()
       || receiver.included_as_prototype.get()
       || receiver.immutable
@@ -500,7 +500,11 @@ impl<'a> FunctionValue<'a> {
       || self.body_registered.get()
       || this.test_typeof() != TypeofResult::Object
       || args.rest.is_some()
-      || !matches!(self.callee.node, CalleeNode::Function(f) if !f.r#async && !f.generator)
+      || method.r#async
+      || method.generator
+      // Each additional arity can expand a whole mutually recursive method
+      // graph. Use the declared arity so the first call cannot pick the shape.
+      || args.elements.len() != method.params.items.len()
     {
       return false;
     }
@@ -518,7 +522,6 @@ impl<'a> FunctionValue<'a> {
     let key = ReceiverKey {
       callee: self.callee.instance_id,
       receiver: receiver.object_id(),
-      arity,
       trailing_undefined,
       literal_site,
     };

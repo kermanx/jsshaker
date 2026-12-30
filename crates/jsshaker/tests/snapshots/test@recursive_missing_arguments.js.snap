@@ -25,3 +25,12 @@ function Packet(n, data) {
 }
 new Packet(3);
 new Packet(0, ...fields);
+const parser = {
+	read(n, token = next()) {
+		return n ? this.step(n - 1) : [arguments.length, token];
+	},
+	step(n) {
+		return this.read(n);
+	}
+};
+log(parser.read(4, 17));
