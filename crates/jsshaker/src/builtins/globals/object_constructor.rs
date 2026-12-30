@@ -3,18 +3,47 @@ use std::borrow::BorrowMut;
 use crate::{
   Analyzer, builtin_string,
   builtins::Builtins,
+  dep::Dep,
   entity::{Entity, PropertyQuery},
-  init_object,
+  init_namespace, init_object,
   scope::CfScopeKind,
   value::{
-    ObjectPropertyValue, ObjectPrototype, PropertyKeyValue, TypeofResult, array::array_index,
-    escaped,
+    ArgumentsValue, ObjectPropertyValue, ObjectPrototype, PropertyKeyValue, TypeofResult,
+    array::array_index, escaped,
   },
 };
 
+fn get_prototype_of<'a>(
+  analyzer: &mut Analyzer<'a>,
+  dep: Dep<'a>,
+  this: Entity<'a>,
+  args: ArgumentsValue<'a>,
+) -> Entity<'a> {
+  let value = args.get(analyzer, 0);
+  if let Some(object) = value.as_object() {
+    let prototype = object.exposed_prototype(analyzer);
+    let result = analyzer.factory.pure_fn_returns_unknown.call(analyzer, dep, this, args);
+    analyzer.factory.computed(result, prototype)
+  } else {
+    // A union may contain ordinary objects. An unknown receiver can also
+    // be a proxy or a primitive that Reflect.getPrototypeOf rejects.
+    let result = escaped::builtin_call(analyzer, dep, this, args);
+    // Comparing two prototypes exposes neither object. Keep the possible
+    // alias as a value so a write through the result still reaches it.
+    analyzer.factory.union((result, analyzer.builtins.object_prototype.into()))
+  }
+}
+
 impl<'a> Builtins<'a> {
-  pub fn init_object_constructor(&mut self) {
+  pub fn init_object_and_reflect(&mut self) {
     let factory = self.factory;
+
+    let reflect = factory.global_namespace(ObjectPrototype::Builtin(&self.prototypes.object));
+    reflect.init_rest(factory, ObjectPropertyValue::Field(factory.unknown, true));
+    init_namespace!(reflect, factory, {
+      "getPrototypeOf" => factory.implemented_builtin_fn("Reflect.getPrototypeOf", get_prototype_of),
+    });
+    self.globals.insert("Reflect", reflect.into());
 
     let statics = factory.builtin_object(ObjectPrototype::Builtin(&self.prototypes.function));
     statics.init_rest(factory, ObjectPropertyValue::Field(factory.unknown, true));
@@ -30,11 +59,7 @@ impl<'a> Builtins<'a> {
       "create" => self.create_object_create_impl(),
       "is" => self.create_object_is_impl(),
       "setPrototypeOf" => self.create_object_set_prototype_of_impl(),
-      "getPrototypeOf" => factory.implemented_builtin_fn("Object.getPrototypeOf", |analyzer, dep, this, args| {
-        let proto = args.get(analyzer, 0).as_object().and_then(|o| o.exposed_prototype(analyzer));
-        let result = analyzer.factory.pure_fn_returns_unknown.call(analyzer, dep, this, args);
-        analyzer.factory.computed(result, proto)
-      }),
+      "getPrototypeOf" => factory.implemented_builtin_fn("Object.getPrototypeOf", get_prototype_of),
       "defineProperties" => factory.implemented_builtin_fn("Object.defineProperties", escaped::builtin_call),
       "hasOwn" => self.create_object_has_own_impl(),
       "preventExtensions" => factory.implemented_builtin_fn("Object.preventExtensions", escaped::builtin_call),

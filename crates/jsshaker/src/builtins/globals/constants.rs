@@ -113,7 +113,6 @@ impl Builtins<'_> {
       // "AsyncFunction" => builtin_function,
 
       // // Reflection
-      // "Reflect" => builtin_object,
       // "Proxy" => builtin_function,
 
       // // Internationalization

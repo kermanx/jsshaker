@@ -14,7 +14,7 @@ use crate::value::{ObjectProperty, ObjectPropertyValue, ObjectPrototype, Propert
 impl Builtins<'_> {
   pub fn init_globals(&mut self) {
     self.init_global_constants();
-    self.init_object_constructor();
+    self.init_object_and_reflect();
     self.init_symbol_constructor();
     self.init_array_constructor();
     self.init_json_object();

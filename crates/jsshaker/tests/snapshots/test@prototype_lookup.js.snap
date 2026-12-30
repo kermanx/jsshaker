@@ -1,0 +1,10 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/prototype_lookup.js
+---
+log(Object.getPrototypeOf(left) === Object.getPrototypeOf(right));
+log(void 0);
+const root = arrayPath ? Object.getPrototypeOf([]).__proto__ : Object.getPrototypeOf(flag ? {} : { extra: 1 });
+install(root);
+log({}.flag);

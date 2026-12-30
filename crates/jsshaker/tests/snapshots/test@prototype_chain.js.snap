@@ -1,0 +1,8 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/prototype_chain.js
+---
+const root = {}.constructor.prototype;
+root.ping = () => log("ping");
+({}).ping();
