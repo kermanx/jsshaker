@@ -14,8 +14,8 @@ use oxc::allocator;
 pub use property::{ObjectProperty, ObjectPropertyValue};
 
 use super::{
-  AbstractIterator, ArgumentsValue, EnumeratedProperties, PropertyKeyValue, TypeofResult,
-  ValueTrait, cacheable::Cacheable, escaped,
+  AbstractIterator, ArgumentsValue, EnumeratedProperties, FunctionValue, PropertyKeyValue,
+  TypeofResult, ValueTrait, cacheable::Cacheable, escaped,
 };
 use crate::{
   analyzer::{Analyzer, Factory, rw_tracking::ReadWriteTarget},
@@ -442,24 +442,33 @@ impl<'a> Analyzer<'a> {
 
   pub fn attach_prototype_object(
     &mut self,
-    statics: &'a ObjectValue<'a>,
+    constructor: &'a FunctionValue<'a>,
     mangle_node: AstKind2<'a>,
   ) -> &'a ObjectValue<'a> {
     let group = self.mangler.use_prototype_group(mangle_node);
     let prototype = self
       .new_empty_object(ObjectPrototype::Builtin(&self.builtins.prototypes.object), Some(group));
+    let statics = constructor.statics;
     statics.non_configurable_dep.set(Some(self.factory.no_dep));
+    let field = |key, value| ObjectProperty {
+      definite: true,
+      enumerable: false,
+      possible_values: self.factory.vec1(ObjectPropertyValue::Field(value, false)),
+      non_existent: DepCollector::new(self.factory.vec()),
+      key: Some(key),
+      mangling: Some(BUILTIN_ATOM),
+    };
     statics.keyed.borrow_mut().insert(
       PropertyKeyValue::String(builtin_atom!("prototype")),
-      ObjectProperty {
-        definite: true,
-        enumerable: false,
-        possible_values: self.factory.vec1(ObjectPropertyValue::Field((&*prototype).into(), false)),
-        non_existent: DepCollector::new(self.factory.vec()),
-        key: Some(builtin_string!("prototype")),
-        mangling: Some(BUILTIN_ATOM),
-      },
+      field(builtin_string!("prototype"), (&*prototype).into()),
     );
+    // Generators have a prototype, but it has no own constructor property.
+    if !constructor.callee.node.is_generator() {
+      prototype.keyed.borrow_mut().insert(
+        PropertyKeyValue::String(builtin_atom!("constructor")),
+        field(builtin_string!("constructor"), constructor.into()),
+      );
+    }
     prototype
   }
 
