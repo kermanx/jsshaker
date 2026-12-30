@@ -145,6 +145,10 @@ impl<'a> FnCacheTrackDeps<'a> {
     Self { call_id, this: this_dep, args: arg_deps.into_bump_slice(), rest: rest_dep }
   }
 
+  pub(super) fn covers(&self, args: ArgumentsValue<'a>) -> bool {
+    self.rest.is_some() || (args.rest.is_none() && args.elements.len() == self.args.len())
+  }
+
   pub fn assoc<const CACHED: bool>(
     self,
     analyzer: &mut Analyzer<'a>,
