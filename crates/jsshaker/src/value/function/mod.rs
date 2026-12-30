@@ -34,6 +34,9 @@ pub use arguments::*;
 pub use builtin::*;
 pub use stats::FnStats;
 
+pub(crate) type BodyQueues<'a> =
+  FxHashMap<VariableScopeId, Vec<(&'a FunctionValue<'a>, Entity<'a>, ArgumentsValue<'a>)>>;
+
 pub(crate) type ReceiverSummaries<'a> =
   FxHashMap<(CalleeInstanceId, ObjectId), FxHashMap<(DepAtom, usize), &'a FnCacheTrackDeps<'a>>>;
 
@@ -130,7 +133,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     this: Entity<'a>,
     args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
-    if let Some(track_deps) = self.shared_body(analyzer, args) {
+    if let Some(track_deps) = self.shared_body(analyzer, this, args) {
       return self.shared_return(analyzer, dep, this, &args, track_deps);
     }
 
@@ -158,7 +161,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     // Read the prototype before entering the body. Recursive constructors
     // can replace it, and a later call can reuse the same body summary.
     let prototype = self.get_prototype(analyzer, dep);
-    if let Some(track_deps) = self.shared_body(analyzer, args) {
+    if let Some(track_deps) = self.shared_body(analyzer, analyzer.factory.unknown, args) {
       analyzer.global_effect();
       analyzer.include(self.literal_returns(analyzer));
       track_deps.assoc::<false>(analyzer, dep, analyzer.factory.unknown, &args);
@@ -391,9 +394,31 @@ impl<'a> FunctionValue<'a> {
     true
   }
 
+  fn in_body_queue(&self, analyzer: &Analyzer<'a>) -> bool {
+    self.lexical_scope.is_some_and(|scope| analyzer.body_queues.contains_key(&scope))
+  }
+
+  fn publish_sibling_inputs(
+    &self,
+    analyzer: &mut Analyzer<'a>,
+    this: Entity<'a>,
+    args: ArgumentsValue<'a>,
+  ) {
+    // A sibling can mutate these inputs before returning, whether its
+    // first traversal is pending or already finished.
+    if self.in_body_queue(analyzer) {
+      analyzer.include((this, args));
+    }
+  }
+
   fn check_recursion(&self, analyzer: &Analyzer<'a>, receiver: Option<&ObjectValue<'a>>) -> bool {
     if self.finite_recursion {
       return false;
+    }
+    // Sibling summaries in one activation share a fixed point. Another
+    // activation of the same factory has distinct captured bindings.
+    if self.in_body_queue(analyzer) {
+      return true;
     }
     // A widened callback may use a fresh recursion allowance. Nested
     // callbacks must not reset the same function's allowance indefinitely.
@@ -442,12 +467,15 @@ impl<'a> FunctionValue<'a> {
   fn shared_body(
     &'a self,
     analyzer: &mut Analyzer<'a>,
+    this: Entity<'a>,
     args: ArgumentsValue<'a>,
   ) -> Option<&'a FnCacheTrackDeps<'a>> {
     self.track_specialization(analyzer);
     self.reopen_for(args);
     self.flush_body(analyzer);
-    self.body_included.get()
+    let tracker = self.body_included.get()?;
+    self.publish_sibling_inputs(analyzer, this, args);
+    Some(tracker)
   }
 
   // A synchronous sibling call needs the callee's argument dependencies
@@ -471,10 +499,12 @@ impl<'a> FunctionValue<'a> {
     if let Some(deps) = self.body_included.get()
       && deps.covers(args)
     {
+      self.publish_sibling_inputs(analyzer, this, args);
       deps.assoc::<false>(analyzer, analyzer.factory.no_dep, this, &args);
       return;
     }
 
+    let inputs = (this, args);
     // A function-wide summary may be reused at other call sites.
     args.source = None;
     // An unrestricted call needs one slot per named parameter and a joined tail.
@@ -519,10 +549,34 @@ impl<'a> FunctionValue<'a> {
       analyzer.publication_base = calls.len();
     }
 
-    self.register_body(analyzer);
+    let registered_here = self.register_body(analyzer);
     let id = ReadWriteTarget::FunctionBody(self.callee.instance_id);
     analyzer.request_exhaustive_callbacks(id);
-    self.run_included_body(analyzer, this, args);
+    // On retry, sibling summaries inside a callback or a recursive cutoff
+    // share a worklist. Ordinary module initialization stays synchronous.
+    if analyzer.summarize_callbacks
+      && (registered_here || analyzer.specialization_base.is_some())
+      && let Some(scope) = self.lexical_scope
+    {
+      if let Some(queue) = analyzer.body_queues.get_mut(&scope) {
+        // The tracker is installed, so another call can join the summary.
+        // Publish the actual inputs now, before the caller resumes.
+        queue.push((self, this, args));
+        analyzer.include(inputs);
+      } else {
+        analyzer.body_queues.insert(scope, Vec::new());
+        self.run_included_body(analyzer, this, args);
+        while let Some((func, this, args)) = analyzer.body_queues.get_mut(&scope).unwrap().pop() {
+          if analyzer.analysis_aborted() {
+            break;
+          }
+          func.run_included_body(analyzer, this, args);
+        }
+        analyzer.body_queues.remove(&scope);
+      }
+    } else {
+      self.run_included_body(analyzer, this, args);
+    }
     analyzer.publication_base = previous;
   }
 
