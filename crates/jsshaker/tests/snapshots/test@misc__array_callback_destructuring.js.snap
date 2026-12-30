@@ -1,0 +1,14 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/misc/array_callback_destructuring.js
+---
+function read(parse, map, consume) {
+	touch();
+	const [key] = parse();
+	let value;
+	[value] = map(key);
+	consume(value);
+}
+read(() => [,], () => [,], () => 0);
+read(() => [input], (key) => [key], log);

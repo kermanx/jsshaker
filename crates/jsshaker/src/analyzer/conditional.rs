@@ -27,18 +27,6 @@ pub struct ConditionalDataMap<'a> {
   node_to_data: FxHashMap<DepAtom, ConditionalData<'a>>,
 }
 
-#[derive(Debug)]
-struct ConditionalValue<'a> {
-  callsite: AstKind2<'a>,
-  dep: Dep<'a>,
-}
-
-impl<'a> CustomDepTrait<'a> for ConditionalValue<'a> {
-  fn include(&self, analyzer: &mut Analyzer<'a>) {
-    analyzer.add_assoc_dep(self.callsite, self.dep);
-  }
-}
-
 #[derive(Debug, Clone)]
 struct ConditionalBranch<'a> {
   id: DepAtom,
@@ -99,9 +87,7 @@ impl<'a> Analyzer<'a> {
     // All calls share one emitted expression. If its value is needed on one
     // path, it must also be safe to evaluate at every other live callsite.
     if self.config.branch_folding {
-      let dep = value.get_shallow_dep(self.factory);
-      let callsite = self.call_scope().callsite;
-      self.add_assoc_dep(id, self.dep(ConditionalValue { callsite, dep }));
+      self.add_callsite_value_dep(id, value);
       self.factory.computed(value, id)
     } else {
       value
