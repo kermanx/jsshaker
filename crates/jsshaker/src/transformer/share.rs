@@ -1,8 +1,11 @@
 use oxc::{
-  allocator,
+  allocator::{self, TakeIn},
   ast::{
     AstBuilder, AstKind, NONE,
-    ast::{Expression, NumberBase, Program, SwitchCase},
+    ast::{
+      BinaryOperator, Expression, Function, NumberBase, Program, Statement, SwitchCase,
+      VariableDeclarationKind,
+    },
   },
   semantic::Scoping,
   span::{Atom, ContentEq, GetSpan, SPAN, Span},
@@ -55,7 +58,18 @@ pub(super) const WINDOW: usize = 32 * 1024;
 const MIN_SIZE: usize = 64;
 const MIN_SAVINGS: usize = 4 * MIN_SIZE;
 
+// A variant also pays for a conditional at each point of difference.
+const MIN_SHARED_BODY: usize = 4 * MIN_SAVINGS;
+const MAX_VARIANT_BRANCHES: usize = 6;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Candidate {
+  Exact(Span),
+  Shape(Span),
+}
+
 struct Group<'a> {
+  alternative: Option<&'a Expression<'a>>,
   first: &'a Expression<'a>,
   copies: Vec<Span>,
   end: usize,
@@ -65,9 +79,9 @@ struct Group<'a> {
 #[derive(Default)]
 struct Retained<'a> {
   position: usize,
-  candidates: FxHashMap<Span, Span>,
-  groups: FxHashMap<Span, Group<'a>>,
-  inside: bool,
+  candidates: FxHashMap<Span, Candidate>,
+  groups: FxHashMap<Candidate, Group<'a>>,
+  inside: Option<Candidate>,
 }
 
 impl<'a> Visit<'a> for Retained<'a> {
@@ -80,7 +94,7 @@ impl<'a> Visit<'a> for Retained<'a> {
   }
 
   fn visit_expression(&mut self, expr: &Expression<'a>) {
-    if self.inside
+    if matches!(self.inside, Some(Candidate::Exact(_)))
       || !matches!(expr, Expression::FunctionExpression(_) | Expression::RegExpLiteral(_))
     {
       return walk::walk_expression(self, expr);
@@ -88,12 +102,15 @@ impl<'a> Visit<'a> for Retained<'a> {
     let Some(&key) = self.candidates.get(&expr.span()) else {
       return walk::walk_expression(self, expr);
     };
-    // Count only outermost copies. A factory for an enclosing function
-    // could otherwise leave a nested factory with only one user.
-    self.inside = true;
+    // An approximate match may fail. Keep counting any exact copies
+    // inside it until we know whether the enclosing body can be shared.
+    if self.inside.is_some() && matches!(key, Candidate::Shape(_)) {
+      return walk::walk_expression(self, expr);
+    }
+    let parent = self.inside.replace(key);
     let start = self.position;
     walk::walk_expression(self, expr);
-    self.inside = false;
+    self.inside = parent;
     let size = self.position - start;
     if size < MIN_SIZE {
       return;
@@ -101,6 +118,7 @@ impl<'a> Visit<'a> for Retained<'a> {
     let first = self.alloc(expr);
     let group = self.groups.entry(key).or_insert_with(|| Group {
       first,
+      alternative: None,
       copies: vec![expr.span()],
       end: self.position,
       savings: 0,
@@ -112,6 +130,11 @@ impl<'a> Visit<'a> for Retained<'a> {
         group.savings += size;
         group.end = self.position;
       }
+    } else if matches!(key, Candidate::Shape(_))
+      && start >= group.end + WINDOW
+      && size >= MIN_SHARED_BODY
+    {
+      group.alternative = Some(first);
     }
   }
 }
@@ -151,13 +174,15 @@ impl<'a> VisitMut<'a> for Factory<'a> {
 }
 
 impl<'a> Transformer<'a> {
-  fn repeated_literals(&self, program: &Program<'a>) -> FxHashMap<Span, Span> {
+  fn repeated_literals(&self, program: &Program<'a>) -> Retained<'a> {
     let scoping = self.semantic.scoping();
     let mut sources = FxHashMap::<&str, Vec<_>>::default();
     // Bound hashing and capture checks even on deeply nested expressions.
     let mut budget = program.source_text.len().saturating_mul(4);
     let nodes = self.semantic.nodes();
     let mut opaque_until = 0;
+    let mut shapes = FxHashMap::default();
+    let mut retained = Retained::default();
     for node in nodes.iter() {
       let span = match node.kind() {
         AstKind::RegExpLiteral(r) => r.span,
@@ -192,22 +217,34 @@ impl<'a> Transformer<'a> {
         if check.unsafe_to_move {
           continue;
         }
+        // Screen large functions by their final statement and arity.
+        // Exact matches below take priority over tentative pairs.
+        if span.size() >= MIN_SHARED_BODY as u32
+          && let Some(body) = &f.body
+          && let Some(last) = body.statements.last()
+          && body.statements.len() >= 4
+        {
+          let key = (
+            f.params.items.len(),
+            body.statements.len(),
+            last.span().source_text(program.source_text),
+          );
+          let first = *shapes.entry(key).or_insert(span);
+          if span.start >= first.end.saturating_add(WINDOW as u32) {
+            retained.candidates.insert(first, Candidate::Shape(first));
+            retained.candidates.insert(span, Candidate::Shape(first));
+          }
+        }
       }
       sources.entry(span.source_text(program.source_text)).or_default().push(span);
     }
-    let mut retained = Retained::default();
     for spans in sources.values().filter(|s| s.len() > 1) {
-      retained.candidates.extend(spans.iter().map(|&span| (span, spans[0])));
+      retained.candidates.extend(spans.iter().map(|&span| (span, Candidate::Exact(spans[0]))));
     }
     if !retained.candidates.is_empty() {
       retained.visit_program(program);
     }
-    // Amortize the dispatch, calls and case labels over distant copies.
-    let mut copies = FxHashMap::default();
-    for group in retained.groups.into_values().filter(|g| g.savings >= MIN_SAVINGS) {
-      copies.extend(group.copies.into_iter().map(|span| (span, group.first.span())));
-    }
-    copies
+    retained
   }
 
   pub(super) fn share_literals(&self, program: &mut Program<'a>) {
@@ -223,8 +260,18 @@ impl<'a> Transformer<'a> {
   }
 
   fn share_objects(&self, program: &mut Program<'a>) {
-    let copies = self.repeated_literals(program);
-    if copies.is_empty() {
+    let mut copies = FxHashMap::default();
+    let mut pairs = Vec::new();
+    for group in self.repeated_literals(program).groups.into_values() {
+      if group.savings >= MIN_SAVINGS {
+        copies.extend(group.copies.into_iter().map(|span| (span, group.first.span())));
+      } else if let (Expression::FunctionExpression(a), Some(Expression::FunctionExpression(b))) =
+        (group.first, group.alternative)
+      {
+        pairs.push((a, b));
+      }
+    }
+    if copies.is_empty() && pairs.is_empty() {
       return;
     }
     // A hoisted declaration also works in module cycles. Each use still
@@ -234,8 +281,119 @@ impl<'a> Transformer<'a> {
     let ast = self.ast;
     let mut factory =
       Factory { ast, name, copies, indices: FxHashMap::default(), cases: ast.vec() };
+    // Reserve adjacent cases so both calls create a fresh copy of the
+    // same body. Their case number selects the differing statements.
+    pairs.sort_unstable_by_key(|(a, _)| a.span.start);
+    for (a, b) in pairs {
+      let index = factory.cases.len();
+      if let Some(function) = self.join_variants(param, index, a, b) {
+        let id =
+          |i| Some(ast.expression_numeric_literal(SPAN, i as f64, None, NumberBase::Decimal));
+        for (span, n) in [(a.span, index), (b.span, index + 1)] {
+          factory.copies.insert(span, span);
+          factory.indices.insert(span, n);
+        }
+        let ret = ast.statement_return(SPAN, Some(function));
+        factory.cases.push(ast.switch_case(SPAN, id(index), ast.vec()));
+        factory.cases.push(ast.switch_case(SPAN, id(index + 1), ast.vec1(ret)));
+      }
+    }
+    if factory.copies.is_empty() {
+      return;
+    }
     factory.visit_program(program);
     let switch = ast.statement_switch(SPAN, ast.expression_identifier(SPAN, param), factory.cases);
     program.body.push(self.build_unary_helper(name, param, switch));
   }
+
+  fn join_variants(
+    &self,
+    param: Atom<'a>,
+    index: usize,
+    a: &Function<'a>,
+    b: &Function<'a>,
+  ) -> Option<Expression<'a>> {
+    if !same_signature(a, b) {
+      return None;
+    }
+    let mut shared = Retained::default();
+    let mut differences = Vec::new();
+    let left = &a.body.as_ref()?.statements;
+    let right = &b.body.as_ref()?.statements;
+    if left.len() != right.len() {
+      return None;
+    }
+    for (i, (x, y)) in left.iter().zip(right).enumerate() {
+      if x.content_eq(y) {
+        if shared.position < MIN_SHARED_BODY {
+          shared.visit_statement(x);
+        }
+      } else {
+        differences.push((i, y));
+        if differences.len() > MAX_VARIANT_BRANCHES {
+          return None;
+        }
+      }
+    }
+    if shared.position < MIN_SHARED_BODY || differences.is_empty() {
+      return None;
+    }
+    let ast = self.ast;
+    let choose = |x, y| {
+      let test = ast.expression_binary(
+        SPAN,
+        ast.expression_identifier(SPAN, param),
+        BinaryOperator::StrictEquality,
+        ast.expression_numeric_literal(SPAN, index as f64, None, NumberBase::Decimal),
+      );
+      ast.statement_if(SPAN, test, x, Some(y))
+    };
+    let mut result = self.clone_node(a);
+    // Keep the same bindings in each scope. A local function stays hoisted,
+    // selecting a body only when that function is actually called.
+    for (i, y) in differences {
+      let x = &mut result.body.as_mut()?.statements[i];
+      match (&mut *x, y) {
+        (Statement::ExpressionStatement(_), Statement::ExpressionStatement(_)) => {}
+        (Statement::VariableDeclaration(u), Statement::VariableDeclaration(v))
+          if u.kind == VariableDeclarationKind::Var
+            && u.kind == v.kind
+            && u.declarations.len() == 1
+            && v.declarations.len() == 1
+            && u.declarations[0].id.get_identifier_name().is_some()
+            && u.declarations[0].id.content_eq(&v.declarations[0].id) => {}
+        (Statement::FunctionDeclaration(u), Statement::FunctionDeclaration(v))
+          if same_signature(u, v) =>
+        {
+          let left = &mut u.body.as_mut()?.statements;
+          let right = &v.body.as_ref()?.statements;
+          if !left.iter().chain(right).all(|s| matches!(s, Statement::ExpressionStatement(_))) {
+            return None;
+          }
+          let block = ast.statement_block(SPAN, left.take_in(ast));
+          left.push(choose(block, ast.statement_block(SPAN, self.clone_node(right))));
+          continue;
+        }
+        _ => return None,
+      }
+      *x = choose(x.take_in(ast), self.clone_node(y));
+    }
+    Some(Expression::FunctionExpression(ast.alloc(result)))
+  }
+}
+
+fn same_signature(a: &Function, b: &Function) -> bool {
+  a.id.content_eq(&b.id)
+    && a.params.content_eq(&b.params)
+    && a.pure == b.pure
+    && a.pife == b.pife
+    && [a, b].iter().all(|f| {
+      !f.r#async
+        && !f.generator
+        && !f.declare
+        && f.type_parameters.is_none()
+        && f.this_param.is_none()
+        && f.return_type.is_none()
+        && f.body.as_ref().is_some_and(|b| b.directives.is_empty())
+    })
 }
