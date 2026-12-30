@@ -52,6 +52,11 @@ impl<'a> ObjectValue<'a> {
     let mut may_shadow = false;
     for object in self.prototype_chain() {
       if let Some(property) = object.keyed.borrow().get(&key) {
+        // A shadowed __proto__ can invoke user code or store a data
+        // property. Do not model that write as a prototype change.
+        if key.is_proto() {
+          return true;
+        }
         if property.possible_values.iter().any(|v| {
           matches!(v, ObjectPropertyValue::Field(_, true) | ObjectPropertyValue::Property(_, None))
             || may_shadow && matches!(v, ObjectPropertyValue::Property(_, Some(_)))
