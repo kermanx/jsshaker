@@ -16,7 +16,7 @@ use crate::{
   value::{literal::string::ToAtomRef, object::ObjectPrototype},
 };
 
-const MAX_TRACKED_ARRAY_LENGTH: usize = 1024;
+pub(crate) const MAX_TRACKED_ARRAY_LENGTH: usize = 1024;
 
 pub(crate) fn array_index(key: &str) -> Option<usize> {
   parse_canonical_index(key).filter(|&index| index < u32::MAX as usize)
