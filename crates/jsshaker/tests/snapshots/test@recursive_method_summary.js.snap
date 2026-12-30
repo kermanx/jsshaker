@@ -1,0 +1,15 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/recursive_method_summary.js
+---
+class Counter {
+	a = 1;
+	b(n) {
+		return n ? this.b(n - 1) : this.a;
+	}
+}
+const counter = new Counter();
+log(counter.b(4));
+counter.a = 3;
+log(counter.b(5));

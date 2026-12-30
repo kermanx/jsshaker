@@ -1,0 +1,23 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/hot_method_mutation.js
+---
+function run() {
+	const left = { set(n) {
+		this.value = n;
+	} };
+	const right = { set(n) {
+		this.value = n;
+	} };
+	function put(i) {
+		left.set(i);
+		if (i === 10) log(left.value);
+		right.set(i);
+	}
+	put(1), put(8), put(9);
+	delete left.value;
+	Object.freeze(right);
+	put(10);
+}
+run();

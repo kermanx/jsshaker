@@ -42,6 +42,8 @@ pub struct FunctionValue<'a> {
   pub finite_recursion: bool,
   pub statics: &'a ObjectValue<'a>,
 
+  // At most one fixed receiver and arity per function, even for recursive factories.
+  receiver_summary: Cell<Option<(super::ObjectId, &'a FnCacheTrackDeps<'a>)>>,
   body_registered: Cell<bool>,
   body_included: Cell<Option<&'a FnCacheTrackDeps<'a>>>,
 
@@ -127,6 +129,9 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     }
 
     if self.check_recursion(analyzer) {
+      if self.summarize_receiver(analyzer, dep, this, args) {
+        return self.widened_return(analyzer);
+      }
       analyzer.global_effect();
       analyzer.include(dep);
       // Inclusion consumes return dependencies. The call at the limit can
@@ -456,6 +461,57 @@ impl<'a> FunctionValue<'a> {
     self.run_included_body(analyzer, this, args);
   }
 
+  // Widen the arguments of a hot or recursive method without making every
+  // member of its receiver escape. The included body tracks actual field
+  // reads and writes, and a real escape still includes the whole object.
+  fn summarize_receiver(
+    &'a self,
+    analyzer: &mut Analyzer<'a>,
+    dep: Dep<'a>,
+    this: Entity<'a>,
+    mut args: ArgumentsValue<'a>,
+  ) -> bool {
+    let Some(receiver) = this.as_object() else { return false };
+    if receiver.included.get()
+      || receiver.included_as_prototype.get()
+      || receiver.immutable
+      || receiver.global_namespace
+      || self.body_registered.get()
+      || this.test_typeof() != TypeofResult::Object
+      || args.rest.is_some()
+      || !matches!(self.callee.node, CalleeNode::Function(f) if !f.r#async && !f.generator)
+    {
+      return false;
+    }
+    let id = receiver.object_id();
+    let summary = self.receiver_summary.get();
+    if summary.is_some_and(|(old, tracker)| old != id || !tracker.covers(args)) {
+      return false;
+    }
+    let factory = analyzer.factory;
+    if summary.is_none() {
+      // This summary spans call sites, so no argument literal is invariant.
+      args.source = None;
+      let mut ignored_receiver = factory.unknown;
+      let tracker = FnCacheTrackDeps::wrap::<true>(
+        analyzer,
+        DepAtom::placeholder(),
+        &mut ignored_receiver,
+        &mut args,
+      );
+      // Install the tracker before following recursive edges.
+      self.receiver_summary.set(Some((id, analyzer.allocator.alloc(tracker))));
+    }
+    analyzer.include((dep, this.get_shallow_dep(factory)));
+    analyzer.global_effect();
+    if let Some((_, tracker)) = summary {
+      tracker.assoc::<false>(analyzer, dep, factory.unknown, &args);
+    } else {
+      self.run_included_body(analyzer, this, args);
+    }
+    true
+  }
+
   fn run_included_body(
     &'a self,
     analyzer: &mut Analyzer<'a>,
@@ -529,6 +585,7 @@ impl<'a> Analyzer<'a> {
         .map(|s| s.body_variable_scope),
       finite_recursion: self.has_finite_recursion_notation(node.span()),
       statics,
+      receiver_summary: Cell::new(None),
       body_registered: Cell::new(false),
       body_included: Cell::new(None),
       cache: FnCache::new_in(self.allocator),

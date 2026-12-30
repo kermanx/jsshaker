@@ -1,4 +1,4 @@
-use super::ObjectValue;
+use super::{ObjectPropertyValue, ObjectValue};
 use crate::{
   analyzer::{Analyzer, rw_tracking::ReadWriteTarget},
   dep::{CustomDepTrait, Dep, DepCollector},
@@ -8,6 +8,17 @@ use crate::{
 };
 
 impl<'a> ObjectValue<'a> {
+  // A summarized writer may run again without revisiting its body.
+  // Deleting a field can reveal an inherited setter, and freezing it can
+  // cause a previously ordinary assignment to throw.
+  fn has_replayable_writes(&self) -> bool {
+    self
+      .keyed
+      .borrow()
+      .values()
+      .any(|p| p.possible_values.iter().any(|v| matches!(v, ObjectPropertyValue::Consumed(..))))
+  }
+
   pub fn note_possible_non_configurable(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) {
     if self.immutable || self.included.get() {
       return escaped::unknown_mutate(analyzer, dep);
@@ -20,7 +31,7 @@ impl<'a> ObjectValue<'a> {
     let target = ReadWriteTarget::ObjectAll(self.object_id());
     analyzer.track_write(target_depth, target);
     analyzer.request_exhaustive_callbacks(target);
-    if is_exhaustive {
+    if is_exhaustive || self.has_replayable_writes() {
       self.include(analyzer);
     }
   }
@@ -33,7 +44,7 @@ impl<'a> ObjectValue<'a> {
 
     let (target_depth, is_exhaustive, non_det, deps) = self.prepare_mutation(analyzer, dep);
 
-    if is_exhaustive {
+    if is_exhaustive || self.has_replayable_writes() {
       self.include(analyzer);
       return escaped::delete_property(analyzer, dep, key);
     }

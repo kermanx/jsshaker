@@ -1,0 +1,24 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/borrowed_method_summary.js
+---
+function visit(n, fire = true) {
+	if (n) return this.visit(n - 1, fire);
+	if (fire) this.run();
+}
+const first = {
+	visit,
+	run() {
+		log(1);
+	}
+};
+const second = {
+	visit,
+	get run() {
+		log("get");
+		return () => log(2);
+	}
+};
+first.visit(4, false);
+second.visit(4);

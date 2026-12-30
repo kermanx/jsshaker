@@ -67,7 +67,7 @@ impl<'a> FunctionValue<'a> {
       return ret;
     }
 
-    if !include && self.widen_repeated_call(analyzer, dep, this, args) {
+    if !include && self.widen_repeated_call::<IS_CTOR>(analyzer, dep, this, args) {
       // Even an empty constructor can expose its allocated receiver and
       // the prototype in effect at this call, independently of its body.
       return if IS_CTOR {
@@ -132,7 +132,7 @@ impl<'a> FunctionValue<'a> {
   // Fan-out can exhaust the graph budget even when the stack is shallow.
   // Charge only cache misses to the outer activation. A hot helper in one
   // exported callback must not make it imprecise in another callback.
-  fn widen_repeated_call(
+  fn widen_repeated_call<const IS_CTOR: bool>(
     &'a self,
     analyzer: &mut Analyzer<'a>,
     dep: Dep<'a>,
@@ -182,6 +182,9 @@ impl<'a> FunctionValue<'a> {
       return false;
     }
     let summary = site.summary;
+    if !IS_CTOR && self.summarize_receiver(analyzer, dep, this, args) {
+      return true;
+    }
     if summary.is_none() {
       let tracker =
         FnCacheTrackDeps::wrap::<true>(analyzer, DepAtom::placeholder(), &mut this, &mut args);
