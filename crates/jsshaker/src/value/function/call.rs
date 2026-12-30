@@ -206,6 +206,7 @@ impl<'a> FunctionValue<'a> {
       callee: self.callee.instance_id,
       sites,
       arm,
+      loop_entry: analyzer.scoping.call[root].loop_entry,
       arity: args.elements.len(),
       trailing_undefined: args.trailing_undefined(),
       has_rest: args.rest.is_some(),

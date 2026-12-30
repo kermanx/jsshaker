@@ -42,17 +42,33 @@ impl Hash for ExhaustiveCallback<'_> {
 }
 
 impl<'a> Analyzer<'a> {
-  pub fn exec_loop(&mut self, runner: impl Fn(&mut Analyzer<'a>) + 'a) {
-    let runner = Rc::new(move |analyzer: &mut Analyzer<'a>| {
+  pub fn exec_loop(&mut self, runner: impl Fn(&mut Analyzer<'a>)) {
+    // A cache hit from a sibling can skip the entry or a later iteration.
+    // Distinguish them in a fresh callback and in resumable generators.
+    // Synchronous helpers share the caller's budget. Invalidation replays
+    // already revisit the body with loop-carried values.
+    let owner = self.specialization_base.filter(|&root| {
+      self.callback_base.is_none()
+        && !self.summarize_callbacks
+        && (root + 1 == self.scoping.call.len() || self.call_scope().is_generator)
+    });
+    let mut first = true;
+    let run = |analyzer: &mut Analyzer<'a>| {
       runner(analyzer);
       analyzer.factory.never
+    };
+    self.run_to_stability("loop", true, false, |analyzer| {
+      let Some(root) = owner else { return run(analyzer) };
+      let previous =
+        mem::replace(&mut analyzer.scoping.call[root].loop_entry, mem::take(&mut first));
+      let ret = run(analyzer);
+      analyzer.scoping.call[root].loop_entry = previous;
+      ret
     });
-
-    self.exec_exhaustively("loop", true, false, runner.clone());
 
     let cf_scope = self.cf_scope();
     if cf_scope.include_state != IncludeState::IncludedClean && cf_scope.deps.may_not_included() {
-      self.with_analysis_frame(|analyzer| runner(analyzer));
+      self.with_analysis_frame(run);
     }
   }
 
