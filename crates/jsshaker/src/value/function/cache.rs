@@ -12,6 +12,12 @@ use crate::{
   value::{ArgumentsValue, LiteralValue, TypeofResult, cacheable::Cacheable, call::FnCallInfo},
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CacheScope {
+  Shared,
+  Callback,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FnCachedInput<'a> {
   root: Option<CalleeInstanceId>,
@@ -19,6 +25,12 @@ pub struct FnCachedInput<'a> {
   pub this: &'a Cacheable<'a>,
   pub args: &'a [Cacheable<'a>],
   pub rest: Option<&'a Cacheable<'a>>,
+}
+
+impl FnCachedInput<'_> {
+  pub(super) fn scope(&self) -> CacheScope {
+    if self.root.is_some() { CacheScope::Callback } else { CacheScope::Shared }
+  }
 }
 
 // Retain the new source without promoting a shallow use to a full escape.
@@ -65,7 +77,7 @@ impl<'a> FnCacheTrackingData<'a> {
   }
 
   pub fn new(analyzer: &Analyzer<'a>, info: &FnCallInfo<'a>) -> Self {
-    if info.track_cache {
+    if info.cache_scope.is_some() {
       Self::Tracked {
         reads: allocator::HashMap::new_in(analyzer.allocator),
         guards: allocator::Vec::new_in(analyzer.allocator),
