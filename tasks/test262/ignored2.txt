@@ -207,7 +207,6 @@ built-ins/Function/prototype/toString/setter-class-statement.js	|	依赖函数to
 built-ins/Function/prototype/toString/generator-function-declaration.js	|	依赖函数的 toString 输出
 built-ins/Function/prototype/toString/method-class-expression.js	|	illegal_testcase
 built-ins/Function/prototype/toString/method-class-statement-static.js	|	依賴函數toString
-built-ins/Function/prototype/apply/argarray-not-object.js	|	依赖异常行为
 built-ins/Function/prototype/toString/async-generator-expression.js	|	違法用例
 built-ins/Function/prototype/toString/function-expression.js	|	依赖函数toString结果
 built-ins/Function/prototype/toString/generator-function-expression.js	|	测试依赖于函数字符串格式

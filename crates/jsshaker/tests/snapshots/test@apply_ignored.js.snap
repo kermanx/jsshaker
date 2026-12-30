@@ -1,0 +1,24 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/apply_ignored.js
+---
+// @minify
+function ignore() {
+	return 42;
+}
+log(ignore.apply(null, {
+	get length() {
+		log("length");
+		return count;
+	},
+	get 0() {
+		log("first");
+		return 1;
+	}
+}));
+try {
+	log(ignore.apply(null, { length: 1n }));
+} catch (e) {
+	log(e.name);
+}

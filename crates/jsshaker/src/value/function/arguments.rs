@@ -5,8 +5,10 @@ use oxc::{
 
 use crate::{
   analyzer::Analyzer,
+  builtin_string,
   dep::{CustomDepTrait, Dep},
   entity::Entity,
+  value::{TypeofResult, array::MAX_TRACKED_ARRAY_LENGTH},
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -98,18 +100,36 @@ impl<'a> ArgumentsValue<'a> {
     }
   }
 
-  pub fn from_value(
+  // apply reads length once, then every index in order, even if the
+  // callee ignores an argument. It does not consult Symbol.iterator.
+  pub(crate) fn from_array_like(
     analyzer: &mut Analyzer<'a>,
     value: Entity<'a>,
     dep: Dep<'a>,
-  ) -> ArgumentsValue<'a> {
-    let (elements, rest, dep, _) = value.iterate(analyzer, dep);
-    let elements = allocator::Vec::from_iter_in(
-      elements.into_iter().map(|e| analyzer.factory.computed(e, dep)),
-      analyzer.allocator,
-    );
-    let rest = rest.map(|r| analyzer.factory.computed(r, dep));
-    analyzer.factory.arguments(analyzer.factory.alloc(elements), rest)
+  ) -> Option<(Self, Dep<'a>)> {
+    let factory = analyzer.factory;
+    let dep = factory.dep((dep, value.get_shallow_dep(factory)));
+    match value.test_nullish() {
+      Some(true) => return Some((factory.empty_arguments, dep)),
+      Some(false)
+        if (TypeofResult::Object | TypeofResult::Function).contains(value.test_typeof()) => {}
+      _ => return None,
+    }
+    let length = value.get_property(analyzer, dep, builtin_string!("length"));
+    // The saturating cast maps negative values and NaN to zero. Larger
+    // lengths fall back to a runtime call instead of allocating an unbounded list.
+    let count = length.get_literal(analyzer)?.to_number()?.0 as usize;
+    if count > MAX_TRACKED_ARRAY_LENGTH {
+      return None;
+    }
+    // A numeric string must keep its spelling when the call survives.
+    let dep = factory.dep((dep, length));
+    let mut elements = allocator::Vec::with_capacity_in(count, analyzer.allocator);
+    for i in 0..count {
+      let key = factory.unmangable_string(i.to_string());
+      elements.push(value.get_property(analyzer, dep, key));
+    }
+    Some((factory.arguments(elements.into_bump_slice(), None), dep))
   }
 
   pub fn from_concatenate(
