@@ -1,0 +1,15 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/nullish_union.js
+---
+const item = missing ? null : { a: 4 };
+try {
+	log((item.a, 4));
+} catch {
+	log("missing");
+}
+const {} = available ? {} : void 0;
+log(3);
+const target = writable ? {} : null;
+target.a = 1;

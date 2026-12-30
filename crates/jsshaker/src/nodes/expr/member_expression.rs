@@ -22,11 +22,20 @@ impl<'a> MemberExpressionReference<'a> {
   fn property_key(self, analyzer: &mut Analyzer<'a>, dep: AstKind2<'a>) -> Entity<'a> {
     if matches!(dep, AstKind2::MemberExpression(_))
       && !self.node.optional()
-      && self.object.test_nullish() == Some(true)
+      && self.object.value.has_nullish_alternative()
     {
-      // A discarded read or write still throws. Evaluate the key first,
-      // but do not coerce it on a nullish base.
-      analyzer.include((dep, self.object, self.key));
+      if self.object.test_nullish() == Some(true) {
+        // The key is evaluated but never used for a lookup.
+        analyzer.include((dep, self.object, self.key));
+      } else {
+        // Retain the failing path without exposing every field or pinning
+        // the key spelling on the paths that reach the lookup.
+        analyzer.include((
+          dep,
+          self.object.get_shallow_dep(analyzer.factory),
+          self.key.get_shallow_dep(analyzer.factory),
+        ));
+      }
       analyzer.global_effect();
     }
     if matches!(self.node, MemberExpression::ComputedMemberExpression(_)) {
