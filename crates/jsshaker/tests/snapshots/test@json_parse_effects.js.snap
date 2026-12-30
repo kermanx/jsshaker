@@ -1,0 +1,24 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/json_parse_effects.js
+---
+try {
+	JSON.parse("[1,]");
+} catch (error) {
+	log(error.name);
+}
+assert.throws(SyntaxError, () => {
+	JSON.parse(Infinity);
+});
+assert.throws(TypeError, () => {
+	JSON.parse(Symbol());
+});
+JSON.parse({ toString() {
+	log("coerce");
+	return "0";
+} });
+JSON.parse("1", (key, value) => log(key, value));
+export function check(text) {
+	JSON.parse(text);
+}
