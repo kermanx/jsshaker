@@ -395,6 +395,28 @@ const a = [];
 }
 
 #[test]
+fn replay_keeps_the_string_and_recursive_result_returned_after_for_each() {
+  let source = r#"let ready=false;
+    function visit(nodes){
+      let tail="",branch=[];
+      nodes.forEach(n=>{if(ready){tail+=n.id;branch=[n,...visit(n.children)]}});
+      return [tail,branch]
+    }
+    publish(visit); ready=true;"#;
+  let code = shake(source, true, true).0;
+  assert_eq!(code, shake(source, true, false).0);
+  let body = code.split_once("if (ready) {").unwrap().1;
+  assert_snapshot!(body.split_once("publish(visit)").unwrap().0.trim(), @r#"
+tail += n.id;
+			branch = [n, ...visit(n.children)];
+		}
+	});
+	return [tail, branch];
+}
+"#);
+}
+
+#[test]
 fn a_deferred_field_only_exposes_the_reads_after_its_write() {
   let report = |before: &str| {
     let source = format!(
