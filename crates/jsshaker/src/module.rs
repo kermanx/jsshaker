@@ -9,7 +9,8 @@ use oxc::{
     AstBuilder, AstKind,
     ast::{
       AssignmentExpression, AssignmentOperator, AssignmentTarget, AssignmentTargetWithDefault,
-      Expression, NumberBase, Program, PropertyKind, Statement, VariableDeclarationKind,
+      Expression, ImportPhase, NumberBase, Program, PropertyKind, Statement,
+      VariableDeclarationKind,
     },
   },
   parser::{Parser, ParserReturn},
@@ -169,7 +170,16 @@ enum Evaluation {
   Evaluated,
 }
 
-impl ModuleInfo<'_> {
+impl<'a> ModuleInfo<'a> {
+  fn dynamic_requests(&self) -> impl Iterator<Item = &'a Expression<'a>> + '_ {
+    self.semantic.nodes().iter().filter_map(|node| match node.kind() {
+      AstKind::ImportExpression(expr) if expr.phase != Some(ImportPhase::Source) => {
+        Some(&expr.source)
+      }
+      _ => None,
+    })
+  }
+
   pub(crate) fn resolved(&self, specifier: &str) -> Option<ModuleId> {
     self.resolutions.get(specifier).copied().flatten()
   }
@@ -186,6 +196,7 @@ pub struct Modules<'a> {
   links: RefCell<FxHashMap<(ModuleId, Atom<'a>), exports::Link<'a>>>,
   pub(crate) dynamic_imports: VecDeque<ModuleId>,
   has_async_work: bool,
+  pub(crate) has_deferred_imports: bool,
   pub(crate) dynamic_patterns: FxHashSet<DepAtom>,
   pub(crate) opaque_candidates: Vec<String>,
 }
@@ -197,12 +208,10 @@ impl Modules<'_> {
   pub(crate) fn group_lazy_dependencies(&mut self) {
     let mut paths = IndexVec::from_vec(vec![(0usize, None); self.modules.len()]);
     for module in &self.modules {
-      for node in module.semantic.nodes().iter() {
-        if let AstKind::ImportExpression(expr) = node.kind() {
-          let Expression::StringLiteral(name) = &expr.source else { return };
-          if !module.resolved(&name.value).is_some_and(|id| self.modules[id].dynamic) {
-            return;
-          }
+      for source in module.dynamic_requests() {
+        let Expression::StringLiteral(name) = source else { return };
+        if !module.resolved(&name.value).is_some_and(|id| self.modules[id].dynamic) {
+          return;
         }
       }
       if module.lazy_root.is_some() {
@@ -298,6 +307,29 @@ impl<'a> Analyzer<'a> {
     let id = self.load_module(path)?;
     self.link_modules(first);
     (!self.analysis_aborted()).then_some(id)
+  }
+
+  // When a deferred import prevents us from predicting execution order,
+  // a dynamic request in an apparently dead branch can still be reached.
+  // Follow literal requests once and retain indexed candidates for unknowns.
+  pub(crate) fn link_deferred_graph(&mut self) {
+    let mut next = 0;
+    while next < self.modules.modules.len() && !self.analysis_aborted() {
+      let id = ModuleId::from_usize(next);
+      next += 1;
+      let first = self.modules.modules.len();
+      for request in self.modules.modules[id].dynamic_requests().collect::<Vec<_>>() {
+        if let Expression::StringLiteral(source) = request {
+          self.resolve_import(id, source.value, true);
+        } else if self.modules.opaque_candidates.is_empty() {
+          self.modules.opaque_candidates =
+            self.vfs.dynamic_import_candidates(&self.modules.modules[id].path, &[]);
+        }
+      }
+      if first < self.modules.modules.len() {
+        self.link_modules(first);
+      }
+    }
   }
 
   pub(crate) fn queue_dynamic_import(&mut self, name: Atom<'a>) {
@@ -435,7 +467,12 @@ impl<'a> Analyzer<'a> {
       let mut seen = FxHashSet::default();
       for node in &program.body {
         let source = match node {
-          Statement::ImportDeclaration(node) => &node.source,
+          // A source import requests a host module source, not a JS evaluation.
+          Statement::ImportDeclaration(node) if node.phase == Some(ImportPhase::Source) => continue,
+          Statement::ImportDeclaration(node) => {
+            self.modules.has_deferred_imports |= node.phase == Some(ImportPhase::Defer);
+            &node.source
+          }
           Statement::ExportAllDeclaration(node) => &node.source,
           Statement::ExportNamedDeclaration(node) => {
             let Some(source) = &node.source else { continue };

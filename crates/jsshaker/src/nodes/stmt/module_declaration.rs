@@ -117,7 +117,11 @@ impl<'a> Analyzer<'a> {
     for specifier in specifiers {
       let local = specifier.local();
       self.declare_binding_identifier(local, None, DeclarationKind::Import);
-      let value = if let Some(known) = known {
+      let value = if node.phase.is_some() {
+        // A source import needs its binding even when unused.
+        self.include(AstKind2::BindingIdentifier(local));
+        self.factory.unknown
+      } else if let Some(known) = known {
         match specifier {
           ImportDeclarationSpecifier::ImportDefaultSpecifier(_node) => known.default,
           ImportDeclarationSpecifier::ImportNamespaceSpecifier(_node) => known.namespace,
