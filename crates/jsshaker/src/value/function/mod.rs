@@ -128,7 +128,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
       return self.shared_return(analyzer, dep, this, &args, track_deps);
     }
 
-    if self.check_recursion(analyzer) {
+    if self.check_recursion(analyzer, this.as_object()) {
       if self.summarize_receiver(analyzer, dep, this, args) {
         return self.widened_return(analyzer);
       }
@@ -158,7 +158,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
       return analyzer.factory.computed_unknown(prototype);
     }
 
-    if self.check_recursion(analyzer) {
+    if self.check_recursion(analyzer, None) {
       analyzer.global_effect();
       analyzer.include(dep);
       self.include_body(analyzer, analyzer.factory.unknown, args);
@@ -369,7 +369,7 @@ impl<'a> FunctionValue<'a> {
     true
   }
 
-  fn check_recursion(&self, analyzer: &Analyzer<'a>) -> bool {
+  fn check_recursion(&self, analyzer: &Analyzer<'a>, receiver: Option<&ObjectValue<'a>>) -> bool {
     if self.finite_recursion {
       return false;
     }
@@ -382,7 +382,21 @@ impl<'a> FunctionValue<'a> {
     for (i, scope) in analyzer.scoping.call.iter().enumerate().skip(start).rev() {
       if scope.callee.instance_id == self.callee.instance_id {
         total_depth += 1;
-        if i >= analyzer.widening_base {
+        // Multiple fresh callbacks can re-enter a pre-existing method
+        // on the same locally allocated instance. They share its budget.
+        let reentered = || {
+          let (Some(root), Some(receiver)) = (analyzer.specialization_base, receiver) else {
+            return false;
+          };
+          let owner = &analyzer.scoping.call[root];
+          let outer = analyzer.scoping.variable.get(scope.body_variable_scope).this;
+          self.created_in != Some(owner.body_variable_scope)
+            && analyzer.find_first_different_cf_scope(receiver.cf_scope.0) > owner.cf_scope_depth
+            && outer
+              .and_then(|v| v.as_object())
+              .is_some_and(|o| o.object_id() == receiver.object_id())
+        };
+        if i >= analyzer.widening_base || reentered() {
           local_depth += 1;
         }
         if local_depth >= limit || total_depth >= limit.saturating_mul(2) {
