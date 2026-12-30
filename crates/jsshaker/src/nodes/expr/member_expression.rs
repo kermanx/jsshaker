@@ -49,7 +49,7 @@ impl<'a> MemberExpressionReference<'a> {
   pub fn read(self, analyzer: &mut Analyzer<'a>) -> Entity<'a> {
     let dep = AstKind2::MemberExpression(self.node);
     let key = self.property_key(analyzer, dep);
-    if self.node.object().is_super()
+    let value = if self.node.object().is_super()
       && let Some(base) = self.object.as_object()
     {
       let this = analyzer.get_this();
@@ -61,7 +61,13 @@ impl<'a> MemberExpressionReference<'a> {
       base.get_property(analyzer, this.value, dep, key)
     } else {
       self.object.get_property(analyzer, dep, key)
+    };
+    // A throw or getter at another call can keep the read even when its
+    // result folds here. Retain the lookup at each surviving callsite.
+    if analyzer.config.advanced {
+      analyzer.add_callsite_value_dep(dep, value);
     }
+    value
   }
 
   pub fn write(self, analyzer: &mut Analyzer<'a>, value: Entity<'a>) {

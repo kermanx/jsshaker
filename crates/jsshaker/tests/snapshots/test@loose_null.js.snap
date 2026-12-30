@@ -15,7 +15,7 @@ const slot = { a: 0 };
 slot.a.a();
 const holder = { get a() {
 	log("get");
-	return;
+	return [];
 } };
 log((holder.a, false), false, (sideEffect(), true));
 export function check(value) {

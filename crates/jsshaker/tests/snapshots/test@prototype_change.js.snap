@@ -6,7 +6,7 @@ input_file: crates/jsshaker/tests/fixtures/prototype_change.js
 const box = {};
 Object.setPrototypeOf(box, { get a() {
 	log("get");
-	return;
+	return 3;
 } });
 log((box.a, 3));
 const target = {};
