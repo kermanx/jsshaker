@@ -1,0 +1,8 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/script_dynamic_global.js
+---
+// @script
+$$TRACE$$("ready");
+this[method](value);
