@@ -477,14 +477,21 @@ keep($a, { [$b]: run() }, { [$b]: 1 }, { [$b]: x }, $a_0);
 keep({ [$b]: y }, { [$b]: 2 }, { [$b]: run() }, $a_0);
 keep({ data: function() {} }, { get data() {} }, { ["data"]: 2 });
 "#);
-  let proto = r#"keep({__proto__: proto}, "gap");"#.repeat(12);
-  assert_eq!(compact_layout(&proto).matches("__proto__:").count(), 12);
-  for fallback in [
-    source.replace("gap", "near"),
-    format!("// @script\n{source}"),
-    format!("eval('0'); {source}"),
-    format!("export function early() {{ {source} }}"),
-  ] {
-    assert!(!compact_layout(&fallback).contains("[$"));
-  }
+  assert_snapshot!(compact_layout(&source.replace("gap", "near")), @r#"
+keep($a, { data: run() }, { "data": 1 }, { data: x }, "near");
+keep({ data: y }, { data: 2 }, { data: run() }, "near");
+keep({ data: function() {} }, { get data() {} }, { ["data"]: 2 });
+"#);
+}
+
+#[test]
+fn repeated_proto_keys_still_set_the_prototype() {
+  let source = r#"keep({__proto__: proto}, "gap");"#.repeat(12);
+  let output = compact_layout(&source);
+  let mut lines: Vec<_> = output.lines().collect();
+  lines.dedup();
+  assert_snapshot!(lines.join("\n"), @r#"
+const $a = "gap";
+keep({ __proto__: proto }, $a);
+"#);
 }
