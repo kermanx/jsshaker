@@ -249,6 +249,7 @@ impl<'a> Transformer<'a> {
     self.share_objects(program);
     self.pool_strings(program);
     self.group_initializers(program);
+    self.group_numeric_tables(program);
   }
 
   // Keep similarly generated module initializers within reach of the compressor.

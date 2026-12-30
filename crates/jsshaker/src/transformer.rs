@@ -1,6 +1,7 @@
 mod alias;
 mod pool;
 mod share;
+mod table;
 
 use std::{
   cell::{Cell, OnceCell, RefCell},
