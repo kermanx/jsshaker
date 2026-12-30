@@ -9,7 +9,7 @@ use oxc::allocator;
 use crate::{
   analyzer::{Analyzer, rw_tracking::ReadWriteTarget},
   entity::Entity,
-  scope::{CfScopeKind, call_scope::MAX_SPECIALIZATIONS, cf_scope::IncludeState},
+  scope::{CfScopeKind, cf_scope::IncludeState},
   utils::ast::AstKind2,
 };
 
@@ -193,11 +193,9 @@ impl<'a> Analyzer<'a> {
     let old_callsite = self.scoping.current_callsite;
     let old_try_catch_depth = self.scoping.try_catch_depth.take();
     while !self.pending_deps.is_empty() && !self.analysis_aborted() {
-      // A single mutation can invalidate thousands of closures together.
-      // Widen the whole batch up front, so queue order never selects a
-      // privileged subset of callbacks for precise calls at a shared site.
-      self.replay_sites =
-        (self.pending_deps.len() > usize::from(MAX_SPECIALIZATIONS)).then(Default::default);
+      // A replay can enqueue more work. Its precision must not depend on
+      // which other callbacks happen to be pending in this round.
+      self.replay_sites = self.summarize_callbacks.then(Default::default);
       for ExhaustiveCallback { drain, handler } in mem::take(&mut self.pending_deps) {
         self.scoping.current_callsite = AstKind2::ENVIRONMENT;
         self.exec_exhaustively("dep", drain, true, handler);

@@ -56,6 +56,7 @@ pub struct Analyzer<'a> {
   pub mangler: Mangler<'a>,
   // Replaying an invalidated callback starts a separate call chain.
   pub callback_base: Option<usize>,
+  pub(crate) summarize_callbacks: bool,
   pub(crate) replay_sites: Option<SpecializationMap<'a>>,
   pub(crate) callback_cf_base: usize,
   pub widening_base: usize,
@@ -97,6 +98,7 @@ impl<'a> Analyzer<'a> {
       folder: ConstantFolder::new(allocator),
       mangler,
       callback_base: None,
+      summarize_callbacks: false,
       replay_sites: None,
       callback_cf_base: 0,
       widening_base: 0,

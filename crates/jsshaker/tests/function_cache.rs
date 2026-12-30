@@ -297,3 +297,38 @@ fn a_write_replays_all_subscribers_without_rebuilding_the_same_tree() {
   0,1,2,3,4,5,6,7,8,9
   ");
 }
+
+#[test]
+fn publishing_an_existing_callback_preserves_its_specializations() {
+  let (code, _) = shake(
+    "function read(item) { if(item.debug) trace(); log(item.id) }
+     function visit(x) { read(x) }
+     function forward(x) { visit(x) }
+     function send(batch) { for(const id of [1,2,3,4,5]) forward({id, batch}) }
+     function later() { send(2) }
+     publish(() => { send(1); publish(later) })",
+    true,
+    true,
+  );
+  let reader = code.split_once("function visit").unwrap().0;
+  assert_snapshot!(reader.trim(), @"function read(item) {
+	log(item.a);
+}");
+}
+
+#[test]
+fn unrelated_subscribers_do_not_widen_a_replayed_call() {
+  let reader = |extra: &str| {
+    let source = format!(
+      "function read(item) {{ return item.id }}
+       let ready = false;
+       queue(() => {{ if(ready) log(read({{id: 42}})) }});
+       {extra} ready = enabled;"
+    );
+    let (code, _) = shake(&source, true, true);
+    code.lines().find(|line| line.contains("log(")).unwrap().trim().to_owned()
+  };
+  let alone = reader("");
+  assert_eq!(alone, reader("for (const i of [1,2,3,4,5,6,7,8]) queue(() => {if(ready) ping(i)});"));
+  assert_snapshot!(alone, @"if (ready) log(42);");
+}

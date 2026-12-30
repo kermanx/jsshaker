@@ -37,6 +37,8 @@ pub use stats::FnStats;
 pub struct FunctionValue<'a> {
   pub callee: CalleeInfo<'a>,
   pub lexical_scope: Option<VariableScopeId>,
+  // The callback activation that allocated this closure, when present.
+  created_in: Option<VariableScopeId>,
   pub finite_recursion: bool,
   pub statics: &'a ObjectValue<'a>,
 
@@ -415,8 +417,6 @@ impl<'a> FunctionValue<'a> {
       && !calls.iter().any(|scope| {
         scope.callee.module_id == self.callee.module_id && scope.callee.node == self.callee.node
       });
-    // The outer escaped callback owns the specialization budget. Nested
-    // closures can be recreated on every call to the same helper.
     analyzer.exec_included_fn(name, move |analyzer| {
       // Registration can precede execution. Use the stack of the actual invocation.
       let previous = analyzer.widening_base;
@@ -424,7 +424,14 @@ impl<'a> FunctionValue<'a> {
         analyzer.widening_base = analyzer.scoping.call.len();
       }
       let parent = analyzer.specialization_base;
-      if escaped && parent.is_none() {
+      // Only closures allocated by this activation can multiply its work.
+      // A pre-existing function can be published by several unrelated
+      // callbacks. It must get the same precision regardless of who ran first.
+      if escaped
+        && parent.is_none_or(|root| {
+          self.created_in != Some(analyzer.scoping.call[root].body_variable_scope)
+        })
+      {
         analyzer.specialization_base = Some(analyzer.scoping.call.len());
       }
       let ret = self.call_impl::<false>(analyzer, analyzer.factory.no_dep, this, args, true);
@@ -452,6 +459,10 @@ impl<'a> Analyzer<'a> {
     let function = self.factory.alloc(FunctionValue {
       callee: self.new_callee_info(node),
       lexical_scope: self.scoping.variable.top(),
+      created_in: self
+        .specialization_base
+        .and_then(|root| self.scoping.call.get(root))
+        .map(|s| s.body_variable_scope),
       finite_recursion: self.has_finite_recursion_notation(node.span()),
       statics,
       body_registered: Cell::new(false),

@@ -170,9 +170,11 @@ impl<'a> FunctionValue<'a> {
     }
     // A missing argument remains undefined. A spread can supply more.
     let key = (self.callee.instance_id, sites, args.elements.len(), args.rest.is_some());
-    let widen_batch = analyzer.replay_sites.is_some();
+    // Module initialization builds concrete objects and prototype chains.
+    // Only replayable callbacks switch to immediate summaries on retry.
+    let summarize = analyzer.summarize_callbacks && base.is_some();
     let site = analyzer.specializations(root).entry(key).or_default();
-    if !widen_batch && site.count < MAX_SPECIALIZATIONS {
+    if !summarize && site.count < MAX_SPECIALIZATIONS {
       site.count += 1;
       return false;
     }
