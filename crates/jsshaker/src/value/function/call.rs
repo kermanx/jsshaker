@@ -1,5 +1,6 @@
 use crate::{
   Analyzer,
+  ast::AstKind2,
   dep::{Dep, DepAtom},
   entity::Entity,
   scope::call_scope::{MAX_SPECIALIZATIONS, SpecializationMap},
@@ -163,11 +164,17 @@ impl<'a> FunctionValue<'a> {
     // Direct calls can keep literal arguments when widened. Forwarded or
     // synthetic calls can inherit the same call site with different inputs.
     sites[0] = match args.source.and_then(|args| args.first()) {
-      Some(arg) => crate::ast::AstKind2::Argument(arg).into(),
+      Some(arg) => AstKind2::Argument(arg).into(),
       None => analyzer.scoping.current_callsite.into(),
     };
     if base.is_some() {
-      for (slot, caller) in sites[1..].iter_mut().zip(analyzer.scoping.call[root..].iter().rev()) {
+      // Draining a pending callback can insert synthetic frames between
+      // the same two source calls. They must not displace either caller.
+      let callers = analyzer.scoping.call[root..]
+        .iter()
+        .rev()
+        .filter(|caller| caller.callsite != AstKind2::ENVIRONMENT);
+      for (slot, caller) in sites[1..].iter_mut().zip(callers) {
         *slot = caller.callsite.into();
       }
     }
