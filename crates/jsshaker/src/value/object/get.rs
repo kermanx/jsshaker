@@ -60,11 +60,6 @@ impl<'a> ObjectValue<'a> {
       for &key_literal in key_literals {
         let (key_str, key_atom) = key_literal.into();
 
-        if key_str.is_proto() {
-          let proto = self.exposed_prototype(analyzer);
-          return analyzer.factory.computed_unknown((self, dep, key, proto));
-        }
-
         if !self.get_keyed(analyzer, &mut context, key_str, key_atom, exhaustive_deps.as_mut()) {
           check_rest = true;
         }
@@ -170,6 +165,12 @@ impl<'a> ObjectValue<'a> {
       exhaustive_deps.push(key);
     }
 
+    // An own property shadows the legacy accessor. Only include the
+    // prototype when lookup can actually proceed past that property.
+    if key.is_proto() {
+      let proto = self.exposed_prototype(analyzer);
+      context.values.push(analyzer.factory.computed_unknown((self, context.key, proto)));
+    }
     if let Some(key_atom) = key_atom {
       self.add_to_mangling_group(analyzer, key_atom);
     }

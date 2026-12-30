@@ -31,7 +31,13 @@ impl<'a> Analyzer<'a> {
             self.add_assoc_dep(value_dep, self.dep(key_dep));
             self.add_assoc_dep(key_dep, self.factory.always_mangable_dep(key));
           }
-          if node.key.is_specific_id("__proto__") {
+          // Only a non-computed colon definition sets the prototype.
+          if !node.computed
+            && !node.shorthand
+            && !node.method
+            && node.kind == PropertyKind::Init
+            && node.key.is_specific_static_name("__proto__")
+          {
             let dep = self.dep((key, value, value_dep));
             object.set_prototype(if value.test_nullish() == Some(true) {
               ObjectPrototype::ImplicitOrNull
@@ -83,44 +89,33 @@ impl<'a> Transformer<'a> {
             // A setter without a getter reads as undefined. A numeric
             // placeholder would also overwrite a paired accessor.
             let keep_accessor = need_key && *kind != PropertyKind::Init;
-            let transformed_value = self.transform_initializer(value, need_value || keep_accessor);
-
-            if let Some(mut transformed_value) = transformed_value {
-              if *kind == PropertyKind::Set {
-                if let (
-                  Expression::FunctionExpression(original_node),
-                  Expression::FunctionExpression(transformed_node),
-                ) = (value, &mut transformed_value)
-                {
-                  self.patch_method_definition_params(original_node, transformed_node);
-                } else {
-                  unreachable!()
-                }
-              }
-
-              let key = self.transform_property_key(key, true).unwrap();
-              self.ast.object_property_kind_object_property(
-                *span,
-                *kind,
-                key,
-                transformed_value,
-                *method,
-                false,
-                *computed,
-              )
-            } else if let Some(key) = self.transform_property_key(key, need_key) {
-              self.ast.object_property_kind_object_property(
-                *span,
-                *kind,
-                key,
-                self.build_unused_expression(value_span),
-                *method,
-                false,
-                *computed,
-              )
-            } else {
-              continue;
+            let mut transformed = self.transform_initializer(value, need_value || keep_accessor);
+            if *kind == PropertyKind::Set
+              && let Some(Expression::FunctionExpression(setter)) = &mut transformed
+              && let Expression::FunctionExpression(original) = value
+            {
+              self.patch_method_definition_params(original, setter);
             }
+
+            let Some(mut key) = self.transform_property_key(key, need_key || transformed.is_some())
+            else {
+              continue;
+            };
+            // Expanding { __proto__ } into a colon definition would lose
+            // the own property and could introduce a second prototype setter.
+            let proto_shorthand = node.shorthand && key.is_specific_id("__proto__");
+            if proto_shorthand {
+              key = self.ast.expression_string_literal(key.span(), "__proto__", None).into();
+            }
+            self.ast.object_property_kind_object_property(
+              *span,
+              *kind,
+              key,
+              transformed.unwrap_or_else(|| self.build_unused_expression(value_span)),
+              *method,
+              false,
+              *computed || proto_shorthand,
+            )
           }
           ObjectPropertyKind::SpreadProperty(node) => {
             let SpreadElement { span, argument } = node.as_ref();
