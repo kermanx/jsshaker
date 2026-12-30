@@ -3,9 +3,40 @@ use oxc::ast::{
   match_member_expression,
 };
 
-use crate::{analyzer::Analyzer, build_effect, entity::Entity, transformer::Transformer};
+use crate::{
+  analyzer::Analyzer, ast::AstKind2, build_effect, entity::Entity, transformer::Transformer,
+};
 
 impl<'a> Analyzer<'a> {
+  pub(super) fn enter_optional_chain(
+    &mut self,
+    node: AstKind2<'a>,
+    base: Entity<'a>,
+    scope_count: usize,
+    mut undefined: Option<Entity<'a>>,
+  ) -> Result<Option<Entity<'a>>, Entity<'a>> {
+    let test = base.coerce_primitive(self);
+    let nullish = test.test_nullish();
+    if nullish != Some(false) {
+      // The skipped branch produces undefined, but it is the base that
+      // guards effects when the same expression runs on a different input.
+      let skipped = self.forward_logical_left_val(
+        node,
+        undefined.unwrap_or(self.factory.undefined),
+        test,
+        true,
+        false,
+      );
+      if nullish == Some(true) {
+        self.pop_multiple_cf_scopes(scope_count);
+        return Err(skipped);
+      }
+      undefined = Some(skipped);
+    }
+    self.push_logical_right_cf_scope(node, test, nullish.is_none(), true);
+    Ok(undefined)
+  }
+
   pub fn exec_chain_expression(&mut self, node: &'a ChainExpression<'a>) -> Entity<'a> {
     match &node.expression {
       ChainElement::CallExpression(node) => {
