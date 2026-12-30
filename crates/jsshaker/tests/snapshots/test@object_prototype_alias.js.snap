@@ -1,0 +1,24 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/object_prototype_alias.js
+---
+const api = {
+	read() {
+		log("read");
+	},
+	write() {
+		log("write");
+	}
+};
+function run() {
+	if (api.flag) other();
+	api.read();
+}
+run();
+const { prototype } = Object;
+Object.defineProperty(prototype, "flag", { get() {
+	this.write();
+	return false;
+} });
+run();

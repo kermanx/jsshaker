@@ -534,7 +534,9 @@ impl<'a> UnionMerger<'a> {
     results.extend(merger.others.values().copied());
 
     if let Some(unknown) = merger.unknown {
-      if merger.objects.is_empty() {
+      // A union with an unknown global can still point to the original
+      // constructor. Keep its mutable prototype reachable through aliases.
+      if merger.objects.is_empty() && !merger.others.contains_key(&Cacheable::BuiltinFn("Object")) {
         return if results.is_empty() { unknown } else { factory.computed(unknown, results) };
       } else {
         results.push(unknown);

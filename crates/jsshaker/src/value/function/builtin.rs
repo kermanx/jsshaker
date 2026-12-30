@@ -1,9 +1,9 @@
 use std::{cell::Cell, fmt::Debug};
 
 use super::super::{
-  AbstractIterator, ArgumentsValue, EnumeratedProperties, ObjectPrototype, ObjectValue,
-  PropertyKeyValue, TypeofResult, ValueTrait, cacheable::Cacheable, escaped, never::NeverValue,
-  react_element::ComponentFrame,
+  AbstractIterator, ArgumentsValue, EnumeratedProperties, LiteralValue, ObjectPrototype,
+  ObjectValue, PropertyKeyValue, TypeofResult, ValueTrait, cacheable::Cacheable, escaped,
+  never::NeverValue, react_element::ComponentFrame,
 };
 use crate::{
   analyzer::{
@@ -85,6 +85,23 @@ impl<'a, T: BuiltinFnImpl<'a>> ValueTrait<'a> for T {
     dep: Dep<'a>,
     key: Entity<'a>,
   ) -> Entity<'a> {
+    // Object.prototype is non-writable and non-configurable. Reading this
+    // slot still yields the same prototype after the constructor escapes.
+    if self.name() == "Object" {
+      let prototype = analyzer.builtins.object_prototype;
+      if matches!(key.get_literal(analyzer), Some(LiteralValue::String(k, _)) if k.as_str() == "prototype")
+      {
+        return analyzer.factory.computed(prototype.into(), (dep, key));
+      }
+      if key.get_literals(analyzer).is_none_or(|keys| {
+        keys
+          .into_iter()
+          .any(|k| matches!(k, LiteralValue::String(k, _) if k.as_str() == "prototype"))
+      }) {
+        let value = escaped::get_property(self, analyzer, dep, key);
+        return analyzer.factory.union((value, prototype.into()));
+      }
+    }
     if self.properties_changed().get() {
       return escaped::get_property(self, analyzer, dep, key);
     }
