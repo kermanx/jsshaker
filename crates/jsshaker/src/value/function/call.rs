@@ -65,7 +65,13 @@ impl<'a> FunctionValue<'a> {
     }
 
     if !include && self.widen_repeated_call(analyzer, dep, this, args) {
-      return if IS_CTOR { analyzer.factory.unknown } else { self.widened_return(analyzer) };
+      // Even an empty constructor can expose its allocated receiver and
+      // the prototype in effect at this call, independently of its body.
+      return if IS_CTOR {
+        analyzer.factory.computed_unknown(this)
+      } else {
+        self.widened_return(analyzer)
+      };
     }
     let track_deps =
       cache_key.map(|_| FnCacheTrackDeps::wrap::<false>(analyzer, call_id, &mut this, &mut args));
@@ -192,9 +198,8 @@ impl<'a> FunctionValue<'a> {
     analyzer: &mut Analyzer<'a>,
     dep: Dep<'a>,
     args: ArgumentsValue<'a>,
-    include: bool,
+    prototype: Entity<'a>,
   ) -> Entity<'a> {
-    let prototype = self.get_prototype(analyzer, dep);
     let target = if let Some(p) = prototype.as_object() {
       let target = analyzer.new_empty_object(ObjectPrototype::Custom(p), p.mangling_group.get());
       target.add_extra_dep(prototype.get_shallow_dep(analyzer.factory));
@@ -202,7 +207,7 @@ impl<'a> FunctionValue<'a> {
     } else {
       analyzer.new_empty_object(ObjectPrototype::Unknown(analyzer.dep(prototype)), None)
     };
-    self.call_impl::<true>(analyzer, dep, target.into(), args, include)
+    self.call_impl::<true>(analyzer, dep, target.into(), args, false)
   }
 }
 

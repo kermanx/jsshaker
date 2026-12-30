@@ -1,0 +1,14 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/class/constructor_summary.js
+---
+function Shell() {}
+function create(parent) {
+	Shell.prototype = parent;
+	return new Shell();
+}
+function build() {
+	return [create({ tag: 1 }).tag, create({ run: task }).run()];
+}
+log(build());
