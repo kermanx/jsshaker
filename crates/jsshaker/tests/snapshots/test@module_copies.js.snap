@@ -1,0 +1,28 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/module_copies.js
+---
+var slot;
+slot = class {}, register(slot);
+function later() {
+	return { copy: slot };
+}
+publish(later, slot);
+publish(early);
+function early() {
+	return through();
+}
+function through(x = before) {
+	return x;
+}
+var before = slot;
+var target;
+const held = (target = make(), register(target, () => held), target);
+publish(held);
+let source = read();
+const saved = source;
+[source] = values;
+const local = read();
+const captured = local;
+publish(saved, source, (local) => [local, captured]);

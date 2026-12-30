@@ -7,8 +7,7 @@ function same(value) {
 	return value === target;
 }
 const item = { a: effect() };
-const alias = item;
-log(same(item), same(alias));
+log(same(item), same(item));
 const box = { a() {
 	log(this === target);
 } };

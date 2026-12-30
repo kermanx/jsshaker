@@ -1,3 +1,4 @@
+mod alias;
 mod pool;
 mod share;
 
@@ -120,6 +121,7 @@ impl<'a> Transformer<'a> {
       self.clone_node(directives),
       transformed_body,
     );
+    self.forward_aliases(&mut output);
     self.share_literals(&mut output);
     output
   }
