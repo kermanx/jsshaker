@@ -1,0 +1,28 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/replayed_closure.js
+---
+let last;
+function touch() {
+	last && mark();
+	last = read();
+}
+function render() {
+	(function() {
+		record(42);
+		touch();
+	})();
+}
+const events = {
+	click() {
+		render();
+	},
+	key() {
+		render();
+	}
+};
+function prime() {
+	touch();
+}
+export { prime, events };
