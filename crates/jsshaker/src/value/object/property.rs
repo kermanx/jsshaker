@@ -19,8 +19,15 @@ pub enum ObjectPropertyValue<'a> {
 }
 
 impl<'a> ObjectPropertyValue<'a> {
-  pub fn new_included(analyzer: &Analyzer<'a>, deps: allocator::Vec<'a, Entity<'a>>) -> Self {
+  pub fn new_included(
+    analyzer: &mut Analyzer<'a>,
+    depth: usize,
+    deps: allocator::Vec<'a, Entity<'a>>,
+  ) -> Self {
+    // The new field precedes any earlier values retained by a conditional write.
+    let incoming = deps[0];
     let deps = analyzer.factory.lazy_dep(deps);
+    deps.track_writer(analyzer, depth, incoming);
     Self::Consumed(analyzer.factory.computed_unknown(deps), deps)
   }
 }
@@ -157,7 +164,7 @@ impl<'a> ObjectProperty<'a> {
   pub fn set(
     &mut self,
     analyzer: &mut Analyzer<'a>,
-    is_exhaustive: bool,
+    exhaustive_depth: Option<usize>,
     is_private_identifier: bool,
     non_det: bool,
     key: Entity<'a>,
@@ -216,7 +223,7 @@ impl<'a> ObjectProperty<'a> {
         self.mangling = key_atom;
       }
 
-      if !non_det || is_exhaustive {
+      if !non_det || exhaustive_depth.is_some() {
         // Remove all writable fields
         self
           .possible_values
@@ -229,14 +236,16 @@ impl<'a> ObjectProperty<'a> {
         self.definite = true;
       }
 
-      if is_exhaustive {
+      if let Some(depth) = exhaustive_depth {
         if let Some(was_included) = was_included {
+          was_included.track_writer(analyzer, depth, value);
           for field_value in field_values {
             was_included.push_defer(field_value, deferred_deps);
           }
         } else {
           self.possible_values.push(ObjectPropertyValue::new_included(
             analyzer,
+            depth,
             allocator::Vec::from_iter_in(field_values, analyzer.allocator),
           ));
         }

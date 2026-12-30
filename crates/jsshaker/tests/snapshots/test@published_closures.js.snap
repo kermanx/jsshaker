@@ -1,0 +1,31 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/published_closures.js
+---
+let notify;
+function withHandler(handler, run) {
+	const before = notify;
+	notify = handler;
+	run();
+	notify = before;
+}
+function receive(task) {
+	let failed = false;
+	withHandler(() => {
+		failed = true;
+	}, task);
+	if (failed) recover();
+}
+publish((task) => (receive(task), void 0));
+publish(() => notify?.());
+const state = {};
+publish((task) => {
+	let last;
+	state.a = { update(value) {
+		last = value;
+	} };
+	task();
+	log(last);
+});
+publish((value) => state.a?.update(value));
