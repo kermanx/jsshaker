@@ -1,0 +1,15 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/class/static_field_escape.js
+---
+class Service {
+	static factory = register({ type: Service });
+	static provider = 1;
+}
+class Registry {
+	static {
+		expose(this);
+	}
+	static ["entry"] = () => 2;
+}
