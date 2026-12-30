@@ -8,7 +8,8 @@ impl<'a> Analyzer<'a> {
     object: Entity<'a>,
     enumerated: Vec<Entity<'a>>,
   ) -> Entity<'a> {
-    let rest = self.new_empty_object(ObjectPrototype::ImplicitOrNull, None);
+    let rest =
+      self.new_empty_object(ObjectPrototype::Builtin(&self.builtins.prototypes.object), None);
     rest.init_spread(self, dep.into(), object);
     let rest = Entity::from(rest);
     for key in enumerated {

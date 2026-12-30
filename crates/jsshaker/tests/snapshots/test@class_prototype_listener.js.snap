@@ -1,0 +1,13 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/class_prototype_listener.js
+---
+class Target {
+	on(type, fn) {
+		if (!this.hasOwnProperty("events")) this.events = {};
+		this.events[type] = fn;
+	}
+}
+Target.prototype.on("click", () => log(1));
+new Target().events.click();
