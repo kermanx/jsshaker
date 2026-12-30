@@ -1,15 +1,16 @@
-function store(setup, options) {
-  const value = setup ? options : input;
-  return () => setup ? start(value) : log(value);
+function defineStore(id, setup, setupOptions) {
+  const factory = typeof setup === "function";
+  const options = factory ? setupOptions : setup;
+  return () => factory ? start(id, options) : log(id, options);
 }
-globalThis.first = store(true);
-globalThis.second = store(false);
-store(true, {});
+globalThis.first = defineStore("a", () => {});
+globalThis.second = defineStore("b", { state: input });
+defineStore("unused", () => {}, {});
 
-function read(options) {
+function highlighter(options) {
   effect();
-  const { name } = options || {};
-  return name;
+  const { scope } = options || {};
+  return scope;
 }
-read();
-log(read({ name: input }));
+highlighter();
+log(highlighter({ scope: input }));
