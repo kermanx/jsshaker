@@ -436,6 +436,26 @@ fn a_deferred_field_only_exposes_the_reads_after_its_write() {
 }
 
 #[test]
+fn reentrant_publication_keeps_the_call_that_reached_the_cutoff() {
+  let run = |step: &str, leaf: &str, entry: &str| {
+    let source = format!(
+      "let enabled=false;
+       function before(){{if(enabled)publish(helper)}} publish(before);
+       function helper(n,x){{if(n){{if(n===1)enabled=true;{step}}}else {leaf}}}
+       {entry}"
+    );
+    let code = shake(&source, true, true).0;
+    assert_eq!(code, shake(&source, true, false).0);
+    code.lines().last().unwrap().to_owned()
+  };
+  assert_snapshot!(run("helper(n-1,x)", "report(x)", "helper(2,42)"), @"helper(2, 42);");
+  assert_snapshot!(
+    run("new helper(n-1,x)", "x()", "new helper(2,()=>report(42))"),
+    @"new helper(2, () => report(42));"
+  );
+}
+
+#[test]
 fn a_replayed_helper_can_first_use_its_mutable_inputs_after_the_caller_returns() {
   // Enter the summary retry before analyzing the published callback.
   let source = visit_tree(12, false)
