@@ -21,7 +21,7 @@ use crate::{
   builtin_string,
   dep::{Dep, DepAtom},
   entity::Entity,
-  scope::VariableScopeId,
+  scope::{VariableScopeId, call_scope::MAX_SPECIALIZATIONS},
   utils::{CalleeInfo, CalleeNode, ast::AstKind2},
   value::{
     UnionHint,
@@ -123,9 +123,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
     args: ArgumentsValue<'a>,
   ) -> Entity<'a> {
     if let Some(track_deps) = self.shared_body(analyzer, args) {
-      analyzer.global_effect();
-      track_deps.assoc::<false>(analyzer, dep, this, &args);
-      return self.widened_return(analyzer);
+      return self.shared_return(analyzer, dep, this, &args, track_deps);
     }
 
     if self.check_recursion(analyzer) {
@@ -266,6 +264,72 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
 }
 
 impl<'a> FunctionValue<'a> {
+  fn shared_return(
+    &'a self,
+    analyzer: &mut Analyzer<'a>,
+    dep: Dep<'a>,
+    this: Entity<'a>,
+    args: &ArgumentsValue<'a>,
+    track_deps: &FnCacheTrackDeps<'a>,
+  ) -> Entity<'a> {
+    analyzer.global_effect();
+    track_deps.assoc::<false>(analyzer, dep, this, args);
+    if analyzer.refinement_budget == Some(0) || !self.can_refine_return(analyzer, *args) {
+      return self.widened_return(analyzer);
+    }
+    // Sibling calls through a chain of guards share a single work limit.
+    let outer = analyzer.refinement_budget.is_none();
+    *analyzer.refinement_budget.get_or_insert(MAX_SPECIALIZATIONS) -= 1;
+    let result = self.call_impl::<false>(analyzer, dep, this, *args, false);
+    if outer {
+      analyzer.refinement_budget = None;
+    }
+    // The retained call still contains its argument literals.
+    if let Some(crate::value::LiteralValue::String(text, _)) = result.get_literal(analyzer)
+      && text.len() > analyzer.config.max_folding_string_length
+    {
+      return self.widened_return(analyzer);
+    }
+    result
+  }
+
+  // An escaped helper still needs its shared body. For a call with only
+  // literal inputs, re-use normal call analysis to select its return arm.
+  fn can_refine_return(&self, analyzer: &Analyzer<'a>, args: ArgumentsValue<'a>) -> bool {
+    use oxc::ast::ast::{Expression, Statement};
+    if !analyzer.config.advanced
+      || args.rest.is_some()
+      || args.elements.is_empty()
+      || !args.elements.iter().all(|arg| arg.get_literal(analyzer).is_some())
+    {
+      return false;
+    }
+    let (params, body, expression) = match self.callee.node {
+      CalleeNode::Function(f) if !f.r#async && !f.generator => {
+        (&f.params, f.body.as_deref(), false)
+      }
+      CalleeNode::ArrowFunctionExpression(f) if !f.r#async => {
+        (&f.params, Some(f.body.as_ref()), f.expression)
+      }
+      _ => return false,
+    };
+    let Some(body) = body else { return false };
+    let result = match body.statements.as_slice() {
+      [Statement::ReturnStatement(r)] => r.argument.as_ref(),
+      [Statement::ExpressionStatement(e)] if expression => Some(&e.expression),
+      _ => None,
+    };
+    params.rest.is_none()
+      && params.items.iter().all(|p| p.initializer.is_none() && p.pattern.is_binding_identifier())
+      && matches!(
+        result,
+        Some(Expression::ConditionalExpression(_) | Expression::LogicalExpression(_))
+      )
+      && !analyzer.scoping.call.iter().any(|frame| {
+        frame.callee.module_id == self.callee.module_id && frame.callee.node == self.callee.node
+      })
+  }
+
   fn get_prototype(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) -> Entity<'a> {
     self.statics.get_property(analyzer, self, dep, builtin_string!("prototype"))
   }

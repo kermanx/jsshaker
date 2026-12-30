@@ -56,8 +56,11 @@ impl<'a> FunctionValue<'a> {
 
     // Including a body consumes its return values. Its empty return list
     // is not a result that an ordinary call can reuse.
-    let cache_key =
-      if include { None } else { FnCache::get_key::<IS_CTOR>(analyzer, this, args, fn_name) };
+    let cache_key = if include || analyzer.refinement_budget.is_some() {
+      None
+    } else {
+      FnCache::get_key::<IS_CTOR>(analyzer, this, args, fn_name)
+    };
     if let Some(key) = cache_key
       && let Some(ret) = self.cache.retrieve(analyzer, &key, call_dep, this, args, fn_name)
     {

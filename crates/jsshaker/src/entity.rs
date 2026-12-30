@@ -79,7 +79,16 @@ impl<'a> Entity<'a> {
     dep: impl DepTrait<'a> + 'a,
     key: Entity<'a>,
   ) -> Entity<'a> {
-    self.value.get_property(analyzer, self.forward_dep(dep, analyzer), key)
+    let dep = self.forward_dep(dep, analyzer);
+    // A primitive passed to an escaped helper can still reach a getter
+    // installed on its boxed prototype.
+    if analyzer.refinement_budget.is_some() {
+      let ty = self.test_typeof();
+      if !ty.is_empty() && TypeofResult::_Primitive.contains(ty) {
+        return crate::value::escaped::get_property(self.value, analyzer, dep, key);
+      }
+    }
+    self.value.get_property(analyzer, dep, key)
   }
   pub fn set_property(
     &self,
