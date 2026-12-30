@@ -7,16 +7,15 @@ input_file: crates/jsshaker/tests/fixtures/apply_ignored.js
 function ignore() {
 	return 42;
 }
-log(ignore.apply(null, {
-	get length() {
-		log("length");
-		return count;
-	},
-	get 0() {
-		log("first");
-		return 1;
-	}
-}));
+export function applyWithLength(count) {
+	return ignore.apply(null, {
+		length: count,
+		get 0() {
+			log("first");
+		}
+	});
+}
+log((applyWithLength(1), 42));
 try {
 	log(ignore.apply(null, { length: 1n }));
 } catch (e) {
