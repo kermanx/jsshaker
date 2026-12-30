@@ -229,6 +229,18 @@ impl<'a> FunctionValue<'a> {
         }
       }
     }
+    // A fresh instance belongs to the invocation that allocates it.
+    // Nested allocations still share the callback's budget: starting
+    // a separate one at every level would expand whole constructor trees.
+    let owner = if IS_CTOR
+      && base.is_some()
+      && !summarize
+      && !calls[root..].iter().any(|s| matches!(s.callsite, AstKind2::NewExpression(_)))
+    {
+      calls.len() - 1
+    } else {
+      owner
+    };
     let site = analyzer.specializations(owner).entry(key).or_default();
     if !summarize && site.count < MAX_SPECIALIZATIONS {
       site.count += 1;
