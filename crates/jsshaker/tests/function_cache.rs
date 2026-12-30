@@ -674,6 +674,23 @@ try {
 }
 
 #[test]
+fn recursive_dispatch_preserves_the_same_guard_in_both_orders() {
+  let compile = |export: &str| {
+    let source = format!("{}{export}", include_str!("fixtures/recursive_dispatch.js"));
+    let swapped = source.replace("left : right", "right : left");
+    let (code, _) = shake(&source, true, true);
+    let (other, _) = shake(&swapped, true, true);
+    assert_eq!(code, other.replace("right : left", "left : right"));
+    code
+  };
+  assert!(!compile("").contains("throw"));
+  // A host can pass a non-callable even though walk always passes a function.
+  let exposed = compile("export { map }");
+  let guard = exposed.lines().find(|s| s.contains("throw")).unwrap().trim();
+  assert_snapshot!(guard, @r#"if (typeof f !== "function") throw 0;"#);
+}
+
+#[test]
 fn publishing_an_active_getter_preserves_sibling_calls() {
   let save = |value, callbacks| {
     let source = format!(
