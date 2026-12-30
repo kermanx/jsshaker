@@ -132,10 +132,11 @@ impl<'a> FnCacheTrackDeps<'a> {
     *this = wrap(*this, this_dep);
     let mut arg_deps = allocator::Vec::with_capacity_in(args.elements.len(), factory.allocator);
     let mut new_args = allocator::Vec::with_capacity_in(args.elements.len(), factory.allocator);
+    let widen_until = if UNKNOWN { args.elements.len() - args.trailing_undefined() } else { 0 };
     for (index, arg) in args.elements.iter().enumerate() {
       let arg_dep = analyzer.assoc_deps.alloc_entity_tracker();
       arg_deps.push(arg_dep);
-      new_args.push(if UNKNOWN && args.is_literal(index) {
+      new_args.push(if index >= widen_until || args.is_literal(index) {
         factory.computed(*arg, arg_dep)
       } else {
         wrap(*arg, arg_dep)

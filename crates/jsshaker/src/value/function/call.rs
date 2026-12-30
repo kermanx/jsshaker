@@ -171,8 +171,15 @@ impl<'a> FunctionValue<'a> {
         *slot = caller.callsite.into();
       }
     }
-    // A missing argument remains undefined. A spread can supply more.
-    let key = (self.callee.instance_id, sites, args.elements.len(), args.rest.is_some());
+    // Explicit undefined selects a default too, but still counts towards
+    // arguments.length. Keep arity and the shape of the suffix separate.
+    let key = (
+      self.callee.instance_id,
+      sites,
+      args.elements.len(),
+      args.trailing_undefined(),
+      args.rest.is_some(),
+    );
     // Module initialization builds concrete objects and prototype chains.
     // Only replayable callbacks switch to immediate summaries on retry.
     let summarize = analyzer.summarize_callbacks && base.is_some();
