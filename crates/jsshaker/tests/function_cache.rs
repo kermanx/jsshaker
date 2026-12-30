@@ -78,6 +78,39 @@ fn cache_hits_propagate_reads() {
 }
 
 #[test]
+fn dead_compound_store_keeps_coercion_and_shared_operands() {
+  assert_snapshot!(cached(
+    "function f(x){ log(0); x/=2 }
+     f(1); f({valueOf(){ log(1); return 2 }})"
+  ), @r#"
+hits: 0
+function f(x) {
+	log(0);
+	x / 2;
+}
+f(1);
+f({ valueOf() {
+	log(1);
+	return 2;
+} });
+"#);
+}
+
+#[test]
+fn unused_updates_still_convert_the_original_value() {
+  let source = "let value={valueOf(){log(1);return 2}}; value++";
+  let (code, _) = shake(source, true, true);
+  assert_eq!(code, shake(source, false, true).0);
+  assert_snapshot!(code, @r#"
+let value = { valueOf() {
+	log(1);
+	return 2;
+} };
+value++;
+"#);
+}
+
+#[test]
 fn object_shape_changes_invalidate_reads() {
   assert_snapshot!(
     "deleted_property_recreated",

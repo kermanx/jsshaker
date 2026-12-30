@@ -1,8 +1,9 @@
 use oxc::{
   ast::{
+    AstKind,
     ast::{
-      BinaryOperator, Expression, NumberBase, SimpleAssignmentTarget, UnaryOperator,
-      UpdateExpression, UpdateOperator,
+      BinaryOperator, BindingPattern, Expression, NumberBase, SimpleAssignmentTarget,
+      UnaryOperator, UpdateExpression, UpdateOperator,
     },
     match_member_expression,
   },
@@ -14,6 +15,25 @@ use crate::{
 };
 
 impl<'a> Analyzer<'a> {
+  // A loop can widen a counter to unknown. A numeric initializer and
+  // update-only writes still rule out user-defined conversion hooks.
+  fn is_numeric_counter(&self, target: &SimpleAssignmentTarget<'a>) -> bool {
+    let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = target else { return false };
+    let semantic = self.semantic();
+    let scope = semantic.scoping();
+    let Some(symbol) = scope.get_reference(id.reference_id()).symbol_id() else { return false };
+    let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(symbol).kind() else {
+      return false;
+    };
+    matches!(decl.id, BindingPattern::BindingIdentifier(_))
+      && matches!(decl.init, Some(Expression::NumericLiteral(_)))
+      && scope.symbol_redeclarations(symbol).is_empty()
+      && semantic
+        .symbol_references(symbol)
+        .filter(|r| r.is_write())
+        .all(|r| matches!(semantic.nodes().parent_kind(r.node_id()), AstKind::UpdateExpression(_)))
+  }
+
   pub fn exec_update_expression(&mut self, node: &'a UpdateExpression<'a>) -> Entity<'a> {
     let reference = self.exec_simple_assignment_reference(&node.argument);
     let value = reference.read(self);
@@ -43,12 +63,12 @@ impl<'a> Analyzer<'a> {
         self.factory.computed_unknown_number(coerced)
       }
     } else {
-      // ToNumeric can throw (for example, for Symbol) even when the write and result are unused.
-      if self.config.preserve_exceptions
-        && input_type
-          .intersects(TypeofResult::Symbol | TypeofResult::Object | TypeofResult::Function)
+      // ToNumeric may call user code even when the store and result are dead.
+      if (input_type.intersects(TypeofResult::Object | TypeofResult::Function)
+        && !self.is_numeric_counter(&node.argument))
+        || (self.config.preserve_exceptions && input_type.intersects(TypeofResult::Symbol))
       {
-        self.include(target_dep);
+        self.include((target_dep, value));
         self.global_effect();
       }
       self.factory.computed_union((self.factory.unknown_number, self.factory.unknown_bigint), value)

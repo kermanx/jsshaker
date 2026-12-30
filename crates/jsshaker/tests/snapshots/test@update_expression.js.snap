@@ -36,5 +36,7 @@ export function numericString(flag) {
 	return +value + 1;
 }
 export function unknownNumeric(value) {
+	let unused = value;
+	unused++;
 	return value--;
 }

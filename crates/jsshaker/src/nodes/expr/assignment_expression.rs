@@ -2,6 +2,7 @@ use oxc::ast::ast::{AssignmentExpression, AssignmentOperator, Expression, Simple
 
 use crate::{
   analyzer::Analyzer, ast::AstKind2, build_effect, entity::Entity, transformer::Transformer,
+  value::TypeofResult,
 };
 
 impl<'a> Analyzer<'a> {
@@ -114,6 +115,19 @@ impl<'a> Analyzer<'a> {
       let lhs = reference.read(self);
       let rhs = self.exec_expression(&node.right);
       let value = self.op_binary(node.operator.to_binary_operator().unwrap(), lhs, rhs);
+      // The conversion itself may call user code even when the store is dead.
+      let dep = AstKind2::AssignmentExpression(node);
+      let types = lhs.test_typeof() | rhs.test_typeof();
+      if types.intersects(TypeofResult::Object | TypeofResult::Function)
+        || (self.config.preserve_exceptions
+          && types.intersects(TypeofResult::BigInt | TypeofResult::Symbol))
+      {
+        self.include((dep, lhs, rhs));
+        self.global_effect();
+      } else if self.config.advanced {
+        // Another call can retain the operator in this shared body.
+        self.add_callsite_value_dep(dep, value);
+      }
       keep_operand_deps(self, value);
       reference.write(self, value);
       value
@@ -157,6 +171,7 @@ impl<'a> Transformer<'a> {
       return Some(self.ast.expression_assignment(*span, *operator, left.into(), right));
     }
 
+    let need_val = need_val || self.is_included(AstKind2::AssignmentExpression(node));
     let right = maybe_right.then(|| self.transform_expression(right, need_val)).flatten();
     if *operator == AssignmentOperator::Assign {
       let left = self.transform_simple_assignment_reference_effect(left);
