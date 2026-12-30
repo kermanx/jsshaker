@@ -340,6 +340,12 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
     Some(result)
   }
 
+  // Cached calls can reuse the same set of alternatives while selecting
+  // different members at runtime. Pointer equality cannot decide ===.
+  fn is_shared_value(&self) -> bool {
+    true
+  }
+
   fn as_cacheable(&self, factory: &Factory<'a>) -> Option<Cacheable<'a>> {
     self.key(factory, |v| v.as_cacheable(factory))
   }
