@@ -466,7 +466,12 @@ impl<'a> FunctionValue<'a> {
     mut this: Entity<'a>,
     mut args: ArgumentsValue<'a>,
   ) {
-    if self.body_included.get().is_some_and(|deps| deps.covers(args)) {
+    // A global effect at the recursion cutoff can replay a callback
+    // that installs this summary before the original call resumes.
+    if let Some(deps) = self.body_included.get()
+      && deps.covers(args)
+    {
+      deps.assoc::<false>(analyzer, analyzer.factory.no_dep, this, &args);
       return;
     }
 
