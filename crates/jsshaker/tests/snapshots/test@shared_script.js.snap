@@ -1,0 +1,19 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/shared_script.js
+---
+// @script @shared-globals
+var registry = {
+	add(name) {
+		this[name] = true;
+	},
+	has(name) {
+		return this[name];
+	}
+};
+registry.add("first");
+function lookup() {
+	return settings.title;
+}
+const settings = { title: "public" };

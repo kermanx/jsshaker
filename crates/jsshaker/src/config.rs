@@ -33,7 +33,7 @@ pub struct TreeShakeConfig {
   pub mangling: Option<bool>,
   pub branch_folding: bool,
 
-  /// Other chunks may have already replaced the global bindings.
+  /// Other chunks may replace globals or observe top-level bindings in a classic script.
   #[serde(default)]
   pub external_global_writes: bool,
   pub unknown_global_side_effects: bool,
