@@ -435,12 +435,12 @@ impl<'a> FunctionValue<'a> {
   pub(crate) fn flush_body(&'a self, analyzer: &mut Analyzer<'a>) {
     if self.body_registered.get() && self.body_included.get().is_none() {
       // Publishing a function during its own call starts a separate entry.
-      // A real recursion cutoff calls include_body directly and keeps the
-      // original stack. Neither case changes the callback replay queue.
+      // A nested callback can publish a suspended caller, so check the
+      // entire stack. A recursion cutoff calls include_body directly.
       let previous = analyzer.publication_base;
-      let calls = &analyzer.scoping.call[analyzer.recursion_start()..];
+      let calls = &analyzer.scoping.call;
       if calls.iter().any(|s| s.callee.instance_id == self.callee.instance_id) {
-        analyzer.publication_base = analyzer.scoping.call.len();
+        analyzer.publication_base = calls.len();
       }
       self.include_body(analyzer, analyzer.factory.unknown, analyzer.factory.unknown_arguments);
       analyzer.publication_base = previous;
