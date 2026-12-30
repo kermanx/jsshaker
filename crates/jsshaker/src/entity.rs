@@ -293,6 +293,10 @@ impl<'a> Entity<'a> {
         analyzer.global_effect();
         analyzer.throw_builtin_error("Cannot destructure nullish value");
       }
+      None if self.value.has_nullish_alternative() => {
+        analyzer.include((self.get_shallow_dep(analyzer.factory), dep));
+        analyzer.global_effect();
+      }
       None if preserve_unknown => analyzer.include((*self, dep)),
       _ => {}
     }

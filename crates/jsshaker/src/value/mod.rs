@@ -192,6 +192,11 @@ pub trait ValueTrait<'a>: Debug {
   fn test_typeof(&self) -> TypeofResult;
   fn test_truthy(&self) -> Option<bool>;
   fn test_nullish(&self) -> Option<bool>;
+  // Explicit null or undefined in a union can make an access throw,
+  // even when every successful read yields the same value.
+  fn has_nullish_alternative(&self) -> bool {
+    self.test_nullish() == Some(true)
+  }
   fn test_has_own(&self, key: PropertyKeyValue<'a>, check_proto: bool) -> Option<bool>;
   fn test_is_undefined(&self) -> Option<bool> {
     let t = self.test_typeof();

@@ -318,6 +318,10 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
     Some(result)
   }
 
+  fn has_nullish_alternative(&self) -> bool {
+    self.values.iter().any(|v| v.value.has_nullish_alternative())
+  }
+
   fn test_nullish(&self) -> Option<bool> {
     let mut iter = self.values.iter();
     let result = iter.next().unwrap().test_nullish()?;
