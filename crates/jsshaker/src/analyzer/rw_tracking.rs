@@ -65,6 +65,7 @@ impl<'a> ReadWriteTarget<'a> {
 pub enum TrackReadCacheable<'a> {
   Immutable,
   InvalidatedBy(&'a std::cell::Cell<bool>),
+  Callee { registered: &'a std::cell::Cell<bool>, depth: usize },
   Mutable(EntityOrTDZ<'a>),
 }
 
@@ -90,12 +91,18 @@ impl<'a> Analyzer<'a> {
       }
       // A published function is already using the shared body. Its caller
       // no longer depends on the earlier specialization.
-      if matches!((target, cacheable), (ReadWriteTarget::FunctionBody(_), Some(TrackReadCacheable::InvalidatedBy(flag))) if flag.get())
+      if matches!(cacheable, Some(TrackReadCacheable::Callee { registered, .. }) if registered.get())
       {
         continue;
       }
       if let Some(data) = scope.fn_cache_tracking_data_mut() {
-        data.track_read(&mut self.assoc_deps, target, cacheable, &mut tracker_dep);
+        data.track_read(
+          &mut self.assoc_deps,
+          target,
+          cacheable,
+          &mut tracker_dep,
+          &self.scoping.call,
+        );
       }
       if let Some(data) = scope.exhaustive_data_mut() {
         if data.clean

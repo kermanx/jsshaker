@@ -358,7 +358,7 @@ impl<'a> FunctionValue<'a> {
     analyzer.track_read(
       self.statics.cf_scope.0,
       id,
-      Some(TrackReadCacheable::InvalidatedBy(&self.body_registered)),
+      Some(TrackReadCacheable::Callee { registered: &self.body_registered, depth: 1 }),
     );
   }
 

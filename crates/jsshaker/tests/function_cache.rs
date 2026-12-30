@@ -382,6 +382,27 @@ fn callback_specializations_are_independent_of_cache_warmup() {
 }
 
 #[test]
+fn cached_wrapper_observes_nested_recursion_limit() {
+  let compile = |callbacks: &str| {
+    let source = format!(
+      "const leaf = function label(x) {{ return x + 1 }};
+       function invoke(fn, x) {{ return fn(x) }}
+       function shallow(x) {{ return invoke(leaf, x) }}
+       function middle(x) {{ return invoke(shallow, x) }}
+       expose({callbacks})"
+    );
+    let (code, _) = shake(&source, true, true);
+    code.split_once("expose(").unwrap().0.to_owned()
+  };
+  let warm = compile("x => middle(x), x => invoke(middle, x)");
+  assert_eq!(warm, compile("x => invoke(middle, x), x => middle(x)"));
+  let leaf = warm.split_once("function invoke").unwrap().0;
+  assert_snapshot!(leaf.trim(), @"const leaf = function label(x) {
+	return x + 1;
+};");
+}
+
+#[test]
 fn retry_does_not_invalidate_every_prototype_reader_again() {
   let mut source = visit_tree(6, false);
   source.push_str(
