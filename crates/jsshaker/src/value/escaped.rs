@@ -12,12 +12,23 @@ pub fn get_property<'a>(
   dep: Dep<'a>,
   key: Entity<'a>,
 ) -> Entity<'a> {
-  if analyzer.config.unknown_property_read_side_effects {
+  let result = if analyzer.config.unknown_property_read_side_effects {
     analyzer.include((target, dep, key));
     analyzer.global_effect();
     analyzer.factory.unknown
   } else {
     analyzer.factory.computed_unknown((target, dep, key))
+  };
+
+  // An escaped receiver can still inherit the legacy prototype getter.
+  if key.get_literals(analyzer).map_or(analyzer.config.precise_dynamic_prototype, |keys| {
+    keys
+      .into_iter()
+      .any(|k| matches!(k, super::LiteralValue::String(k, _) if k.as_str() == "__proto__"))
+  }) {
+    analyzer.factory.union((result, analyzer.builtins.object_prototype.into()))
+  } else {
+    result
   }
 }
 
