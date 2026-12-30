@@ -1,0 +1,10 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/rest_object_prototype.js
+---
+const { ...rest } = {
+	__proto__: null,
+	id: 1
+};
+if (rest.hasOwnProperty("id")) log(rest.id);

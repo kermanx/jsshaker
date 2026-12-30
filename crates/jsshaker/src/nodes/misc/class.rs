@@ -79,9 +79,7 @@ impl<'a> Analyzer<'a> {
         class.statics.set_prototype(ObjectPrototype::Unknown(dep));
         prototype.set_prototype(ObjectPrototype::Unknown(dep));
       }
-    } else {
-      prototype.set_prototype(ObjectPrototype::ImplicitOrNull);
-    };
+    }
 
     // 2. Execute keys and find constructor
     for element in &node.body.body {
