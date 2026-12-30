@@ -495,3 +495,50 @@ const $a = "gap";
 keep({ __proto__: proto }, $a);
 "#);
 }
+
+#[test]
+fn group_method_objects_keeps_home_objects_and_argument_order() {
+  let source = r#"const a = hold({ first() {
+      log("data");
+      return super.x;
+    } }, next());
+    pause("gap");
+    const b = hold({ __proto__() {
+      log("data");
+      return this.x;
+    } }, next());
+    show(a, b);"#;
+  let text = "x".repeat(4096);
+  let compact = |s: &str| compact_layout(&s.replace("data", &text)).replace(&text, "data");
+  let grouped = compact(source);
+  assert_snapshot!(grouped, @r#"
+const __callbacks = [{ first() {
+	log("data");
+	return super.x;
+} }, { __proto__() {
+	log("data");
+	return this.x;
+} }];
+const a = hold(__callbacks[0], next());
+pause("gap");
+const b = hold(__callbacks[1], next());
+show(a, b);
+"#);
+  // Large source spans can still contain small retained methods.
+  assert_eq!(compact(&source.replace("log(", &format!("{}log(", " ".repeat(32768)))), grouped);
+  assert_snapshot!(compact(&source.replace("first()", "[key()]()")), @r#"
+const a = hold({ [key()]() {
+	log("data");
+	return super.x;
+} }, next());
+pause("gap");
+const b = hold({ __proto__() {
+	log("data");
+	return this.x;
+} }, next());
+show(a, b);
+"#);
+  for replacement in ["...other, first()", "x: next(), first()", "get first()"] {
+    assert!(!compact(&source.replace("first()", replacement)).contains("__callbacks"));
+  }
+}
