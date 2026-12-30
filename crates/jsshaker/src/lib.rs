@@ -116,8 +116,13 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
         }
       }
       if let Some(module_id) = analyzer.parse_module(entry.clone()) {
-        analyzer.exec_module(module_id);
-        analyzer.post_analysis();
+        if !analyzer.modules.has_deferred_imports {
+          analyzer.exec_module(module_id);
+          analyzer.post_analysis();
+        }
+        if analyzer.modules.has_deferred_imports {
+          analyzer.link_deferred_graph();
+        }
       }
       // Never transform a partially analyzed graph. On a resource limit,
       // discard the arena and try once with summaries inside callbacks.
@@ -151,7 +156,12 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
         semantic,
         mangling_stats.clone(),
       );
-      let program = if config.mangling == Some(true) {
+      // A deferred namespace can synchronously evaluate its graph on a
+      // property read, including writes through cycles back into the reader.
+      // Preserve the linked graph until we can model that evaluation point.
+      let program = if modules.has_deferred_imports {
+        transformer.clone_node(program)
+      } else if config.mangling == Some(true) {
         ManglerTransformer::transform(transformer, program)
       } else {
         transformer.transform_program(program)

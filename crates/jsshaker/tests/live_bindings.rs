@@ -645,3 +645,45 @@ fn imported_reader_follows_a_writer_published_before_initialization() {
     log(read());
     "#);
 }
+
+#[test]
+fn source_imports_keep_required_bindings_and_host_sources() {
+  let result = shake(
+    "import source mod from './mod.wasm';
+     import.source('./other.wasm');",
+    &[("other.wasm", "not JavaScript")],
+  );
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+    import source mod from "./mod.wasm";
+    import.source("./other.wasm");
+    "#);
+}
+
+#[test]
+fn deferred_access_can_change_a_shared_binding() {
+  let result = shake(
+    "import defer * as ns from './lazy.mjs';
+     import { x } from './state.mjs';
+     log(x); ns.start; if (x) import('./late.mjs');",
+    &[
+      ("lazy.mjs", "import { set } from './state.mjs'; set(); export const start = 0;"),
+      ("state.mjs", "export let x = 0; export function set() { x = 1 }"),
+      ("late.mjs", "log('loaded')"),
+    ],
+  );
+  assert_snapshot!(format!("{}{}", result.codegen_return["entry.mjs"].code,
+    result.codegen_return["late.mjs"].code), @r#"
+    import defer * as ns from "./lazy.mjs";
+    import { x } from "./state.mjs";
+    log(x);
+    ns.start;
+    if (x) import("./late.mjs");
+    log("loaded");
+    "#);
+}
+
+#[test]
+fn unused_deferred_namespace_keeps_the_import_form() {
+  let result = shake("import defer * as ns from 'pkg' with { type: 'json' };", &[]);
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"import defer * as ns from "pkg" with { type: "json" };"#);
+}
