@@ -14,6 +14,9 @@ impl<'a> ObjectValue<'a> {
     this: Value<'a>,
     dep: Dep<'a>,
   ) -> EnumeratedProperties<'a> {
+    if analyzer.read_is_dynamic() {
+      analyzer.include(self);
+    }
     if self.included.get() {
       return escaped::enumerate_properties(this, analyzer, dep);
     }

@@ -116,7 +116,40 @@ impl<'a> Analyzer<'a> {
         }
       }
     }
-    if let Some(register_deps) = nearest_register {
+    // A replayed helper may write to a caller's local after it was read.
+    // Only subscribe to future writes. The current execution still follows
+    // source order, so these locals must not enter temp_deps.
+    if nearest_register.is_none()
+      && match target {
+        ReadWriteTarget::Array(_)
+        | ReadWriteTarget::ObjectAll(_)
+        | ReadWriteTarget::ObjectField(..) => true,
+        // TDZ readers already resume on initialization.
+        ReadWriteTarget::Variable(..) => {
+          matches!(cacheable, Some(TrackReadCacheable::Mutable(Some(_))))
+        }
+        _ => false,
+      }
+    {
+      let site = self.span_stack.last().map(|span| (self.current_module, *span));
+      for key in std::iter::once(target).chain(target.object_read_extra()) {
+        let Some(changed) = self.replay_reads.subscribe(key, site, self.allocator) else { break };
+        for scope in self.scoping.cf.iter_stack_mut().skip(self.callback_cf_base).rev() {
+          if scope.exhaustive_data_mut().is_some_and(|data| data.register) {
+            break;
+          }
+          if let Some(data) = scope.fn_cache_tracking_data_mut() {
+            data.track_read(
+              &mut self.assoc_deps,
+              key,
+              Some(TrackReadCacheable::InvalidatedBy(changed)),
+              &mut tracker_dep,
+              &self.scoping.call,
+            );
+          }
+        }
+      }
+    } else if let Some(register_deps) = nearest_register {
       register_deps.insert(target);
       target.object_read_extra().map(|id| register_deps.insert(id));
     }
@@ -126,6 +159,7 @@ impl<'a> Analyzer<'a> {
   // Escaping an object only invalidates its shape once, but each dispatch
   // arm exposing it can independently affect a sibling's earlier read.
   pub(crate) fn track_escaped_write(&mut self, target: ReadWriteTarget<'a>) {
+    self.request_local_callbacks(target);
     for scope in self.scoping.cf.iter_stack_mut() {
       if let CfScopeKind::Dispatch(accesses) = &mut scope.kind {
         accesses.write(target);

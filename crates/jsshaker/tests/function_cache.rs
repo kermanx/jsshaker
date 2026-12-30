@@ -371,6 +371,139 @@ fn visit_tree(depth: usize, deferred: bool) -> String {
 }
 
 #[test]
+fn replay_revisits_local_reads_even_after_the_array_escapes() {
+  let source = "function invoke(cb){cb()} publish(invoke);
+    let enabled=false;
+    function run(){
+      const a=[]; invoke(()=>{if(enabled)a.push(42)});
+      if(a.length) log(1);
+      for(const v of a) log(v);
+      keep(a);
+    }
+    publish(()=>run()); enabled=true;";
+  let code = shake(source, true, true).0;
+  assert_eq!(code, shake(source, true, false).0);
+  let body = code.split_once("function run() {").unwrap().1;
+  assert_snapshot!(body.split_once("keep(a)").unwrap().0.trim(), @r#"
+const a = [];
+	invoke(() => {
+		if (enabled) a.push(42);
+	});
+	if (a.length) log(1);
+	for (const v of a) log(v);
+"#);
+}
+
+#[test]
+fn replay_keeps_the_string_and_recursive_result_returned_after_for_each() {
+  let source = r#"let ready=false;
+    function visit(nodes){
+      let tail="",branch=[];
+      nodes.forEach(n=>{if(ready){tail+=n.id;branch=[n,...visit(n.children)]}});
+      return [tail,branch]
+    }
+    publish(visit); ready=true;"#;
+  let code = shake(source, true, true).0;
+  assert_eq!(code, shake(source, true, false).0);
+  let body = code.split_once("if (ready) {").unwrap().1;
+  assert_snapshot!(body.split_once("publish(visit)").unwrap().0.trim(), @r#"
+tail += n.id;
+			branch = [n, ...visit(n.children)];
+		}
+	});
+	return [tail, branch];
+}
+"#);
+}
+
+#[test]
+fn a_deferred_field_only_exposes_the_reads_after_its_write() {
+  let report = |before: &str| {
+    let source = format!(
+      "let enabled=false; const slot={{}};
+       function use(){{if(enabled)poke(slot.v)}} publish(use);
+       function run(){{const obj={{}}; {before} use();report(obj.x||0);slot.v=obj}}
+       publish(run);enabled=true;"
+    );
+    let code = shake(&source, true, true).0;
+    assert_eq!(code, shake(&source, true, false).0);
+    code.lines().find(|line| line.contains("report(")).unwrap().trim().to_owned()
+  };
+  assert_snapshot!(report(""), @"report(0);");
+  // Storing the same object again cannot erase the earlier exposure.
+  assert_snapshot!(report("slot.v=obj;"), @"report(obj.x || 0);");
+  assert_snapshot!(report("probe(obj.x);slot.v=obj;"), @"report(obj.x || 0);");
+}
+
+#[test]
+fn a_replayed_helper_can_first_use_its_mutable_inputs_after_the_caller_returns() {
+  // Enter the summary retry before analyzing the published callback.
+  let source = visit_tree(12, false)
+    + r#"queue(()=>visit12({value:source}));
+       let enabled=false;
+       function run(items) {
+         const out=[]; for(const item of items) append(out,item);
+         for(const value of out) log(value);
+         const box={done:false}; mark(box); if(box.done) log("box");
+         let seen=false; invoke(()=>seen=true); if(seen) log("closure");
+         let changed=false;
+         notify.call({activate(){changed=true}}); if(changed) log("method");
+       }
+       function append(out,item){if(enabled)out.push(item)}
+       function mark(obj){if(enabled)obj.done=true}
+       function invoke(cb){if(enabled)cb()}
+       function notify(){if(enabled)this.activate()}
+       publish(run);enabled=true;"#;
+  let (code, _) = shake(&source, true, true);
+  let body = code.split_once("function run(items) {").unwrap().1;
+  let body = body.split_once("function append").unwrap().0;
+  assert_snapshot!(body.trim(), @r#"
+const out = [];
+	for (const item of items) append(out, item);
+	for (const value of out) log(value);
+	const box = { done: false };
+	mark(box);
+	if (box.done) log("box");
+	let seen = false;
+	invoke(() => seen = true);
+	if (seen) log("closure");
+	let changed = false;
+	notify.call({ a() {
+		changed = true;
+	} });
+	if (changed) log("method");
+}
+"#);
+}
+
+#[test]
+fn a_hot_helper_can_first_mutate_an_indirect_input_on_replay() {
+  // Only the ninth call reads enabled. The first eight short circuit
+  // before reading it, so their caller has no direct dependency on it.
+  let code = shake(
+    "let enabled=false;
+     function body(i){const a=[]; fill(i,[a][index]); for(const x of a) log(x)}
+     function fill(i,a){if(i===8&&enabled)a.push(42)}
+     function run(){
+       function f(i){body(i)}
+       function g(i){log(i);f(i)}
+       g(0);g(1);g(2);g(3);g(4);g(5);g(6);g(7);g(8)
+     }
+     publish(run);enabled=true;",
+    true,
+    true,
+  )
+  .0;
+  let body = code.split_once("function body(i) {").unwrap().1;
+  assert_snapshot!(body.split_once("function fill").unwrap().0.trim(), @r#"
+const a = [];
+	fill(i, [a][index]);
+	for (const x of a) log(x);
+}
+"#);
+}
+
+#[test]
 fn nested_registrations_share_the_outer_specialization_budget() {
   // Restarting specialization at each registration expands to 4^8 visits.
   let source = visit_tree(8, true) + "visit8({value: tree})";

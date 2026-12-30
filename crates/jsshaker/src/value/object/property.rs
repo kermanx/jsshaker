@@ -22,10 +22,11 @@ impl<'a> ObjectPropertyValue<'a> {
   pub fn new_included(
     analyzer: &mut Analyzer<'a>,
     depth: usize,
-    deps: allocator::Vec<'a, Entity<'a>>,
+    mut deps: allocator::Vec<'a, Entity<'a>>,
   ) -> Self {
     // The new field precedes any earlier values retained by a conditional write.
     let incoming = deps[0];
+    deps[0] = analyzer.defer_field_write(incoming);
     let deps = analyzer.factory.lazy_dep(deps);
     deps.track_writer(analyzer, depth, incoming);
     Self::Consumed(analyzer.factory.computed_unknown(deps), deps)
@@ -239,6 +240,7 @@ impl<'a> ObjectProperty<'a> {
       if let Some(depth) = exhaustive_depth {
         if let Some(was_included) = was_included {
           was_included.track_writer(analyzer, depth, value);
+          field_values[0] = analyzer.defer_field_write(value);
           for field_value in field_values {
             was_included.push_defer(field_value, deferred_deps);
           }
