@@ -1,0 +1,19 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/optional_chain_effects.js
+---
+function dispatch(api, id) {
+	api?.a(arg());
+	api?.b()[read(), "a"];
+	delete api?.c[remove(), "a"];
+	done(id);
+}
+dispatch(null, 0);
+dispatch({
+	a() {},
+	b() {
+		return {};
+	},
+	c: {}
+}, 1);
