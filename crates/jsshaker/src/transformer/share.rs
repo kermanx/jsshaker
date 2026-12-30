@@ -219,16 +219,7 @@ impl<'a> Transformer<'a> {
         }
         // Screen large functions by their final statement and arity.
         // Exact matches below take priority over tentative pairs.
-        if span.size() >= MIN_SHARED_BODY as u32
-          && let Some(body) = &f.body
-          && let Some(last) = body.statements.last()
-          && body.statements.len() >= 4
-        {
-          let key = (
-            f.params.items.len(),
-            body.statements.len(),
-            last.span().source_text(program.source_text),
-          );
+        if let Some(key) = function_shape(f, program.source_text) {
           let first = *shapes.entry(key).or_insert(span);
           if span.start >= first.end.saturating_add(WINDOW as u32) {
             retained.candidates.insert(first, Candidate::Shape(first));
@@ -257,6 +248,64 @@ impl<'a> Transformer<'a> {
     }
     self.share_objects(program);
     self.pool_strings(program);
+    self.group_initializers(program);
+  }
+
+  // Keep similarly generated module initializers within reach of the compressor.
+  // A top-level IIFE runs at most once. Move only the function literal, leaving
+  // its invocation, arguments, and all effects at the original site.
+  fn group_initializers(&self, program: &mut Program<'a>) {
+    // Leave synthetic helpers at the start, including pooled strings.
+    let at = program.body.iter().take_while(|s| s.span() == SPAN).count();
+    let mut groups = FxHashMap::<_, Vec<_>>::default();
+    for stmt in &mut program.body[at..] {
+      let Statement::VariableDeclaration(d) = stmt else { continue };
+      for item in &mut d.declarations {
+        let Some(Expression::CallExpression(call)) = &mut item.init else { continue };
+        let Expression::FunctionExpression(f) = call.callee.without_parentheses() else { continue };
+        if let Some(key) = function_shape(f, program.source_text) {
+          groups.entry(key).or_default().push(&mut call.callee);
+        }
+      }
+    }
+    // Keep groups in source order regardless of the map's iteration order.
+    let mut groups: Vec<_> = groups.into_values().filter(|g| g.len() >= 4).collect();
+    groups.sort_unstable_by_key(|g| g[0].span().start);
+    let ast = self.ast;
+    let kind = VariableDeclarationKind::Const;
+    let mut declarations = ast.vec();
+    for mut group in groups {
+      if !group
+        .windows(2)
+        .any(|p| p[1].span().start.saturating_sub(p[0].span().end) >= WINDOW as u32)
+      {
+        continue;
+      }
+      // Smaller functions can share a compression window more easily.
+      group.sort_by_key(|f| f.span().size());
+      for callee in group {
+        let name = self.reserve_generated_name("__init");
+        let reference = ast.expression_identifier(callee.span(), name);
+        let function = std::mem::replace(callee, reference);
+        // A direct assignment would give an anonymous function an inferred name.
+        let init = ast.expression_sequence(
+          SPAN,
+          ast.vec_from_array([self.build_unused_expression(SPAN), function]),
+        );
+        declarations.push(ast.variable_declarator(
+          SPAN,
+          kind,
+          ast.binding_pattern_binding_identifier(SPAN, name),
+          NONE,
+          Some(init),
+          false,
+        ));
+      }
+    }
+    if !declarations.is_empty() {
+      let decl = ast.declaration_variable(SPAN, kind, declarations, false);
+      program.body.insert(at, Statement::from(decl));
+    }
   }
 
   fn share_objects(&self, program: &mut Program<'a>) {
@@ -380,6 +429,14 @@ impl<'a> Transformer<'a> {
     }
     Some(Expression::FunctionExpression(ast.alloc(result)))
   }
+}
+
+fn function_shape<'s>(f: &Function, source: &'s str) -> Option<(usize, usize, &'s str)> {
+  let statements = &f.body.as_ref()?.statements;
+  if f.span.size() < MIN_SHARED_BODY as u32 || statements.len() < 4 {
+    return None;
+  }
+  Some((f.params.items.len(), statements.len(), statements.last()?.span().source_text(source)))
 }
 
 fn same_signature(a: &Function, b: &Function) -> bool {

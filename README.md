@@ -237,7 +237,9 @@ For two large functions with the same bindings and a few different statements, a
 
 Large ES modules can also reuse distant string literals and property names through local constants. JsShaker skips this step if an exported function can run before module initialization in an import cycle.
 
-When measuring dead code elimination, report the savings from sharing separately.
+For large ES modules with similar immediately invoked function expressions in top-level declarations, advanced mode can group the function literals in private constants. Calls and their arguments stay in place. This can improve gzip compression. Uncompressed output can grow, and some functions may stay in memory longer.
+
+Report savings from sharing and code layout separately from dead code elimination.
 
 ## Comparison
 

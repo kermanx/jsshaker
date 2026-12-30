@@ -237,3 +237,47 @@ let x = read(1);
 keep(__create(0));
 let x = read(2);");
 }
+
+#[test]
+fn grouped_initializers_keep_call_sites() {
+  let site = |i: usize| {
+    let body = "k".repeat(1040 - i);
+    format!(
+      r#"var x{i} = (function(v) {{ use("{body}"); log(this); mark(v); return save(v) }})(read({i}));"#
+    )
+  };
+  let gap = "g".repeat(32768);
+  let source = format!(
+    r#"show(__init); {} {} pause("{gap}"); {} {} use(x0,x1,x2,x3);"#,
+    site(0),
+    site(1),
+    site(2),
+    site(3)
+  );
+  let mut layout = do_tree_shake(source.clone()).replace(&gap, "gap");
+  for i in 0..4 {
+    layout = layout.replace(&"k".repeat(1040 - i), &i.to_string());
+  }
+  let compact = layout.replace("\n\t", " ").replace("\n}", " }").replace("}), ", "}),\n");
+  assert_snapshot!(compact, @r#"
+const __init_0 = (0, function(v) { use("3"); log(void 0); mark(v); return save(v); }),
+__init_1 = (0, function(v) { use("2"); log(void 0); mark(v); return save(v); }),
+__init_2 = (0, function(v) { use("1"); log(void 0); mark(v); return save(v); }),
+__init_3 = (0, function(v) { use("0"); log(void 0); mark(v); return save(v); });
+show(__init);
+var x0 = __init_3(read(0));
+var x1 = __init_2(read(1));
+pause("gap");
+var x2 = __init_1(read(2));
+var x3 = __init_0(read(3));
+use(x0, x1, x2, x3);
+"#);
+  for other in [
+    source.replace(&gap, ""),
+    format!("// @script\n{source}"),
+    format!(r#"eval("use()"); {source}"#),
+    format!("function repeat() {{ {source} }} publish(repeat);"),
+  ] {
+    assert!(!do_tree_shake(other).contains("const __init"));
+  }
+}
