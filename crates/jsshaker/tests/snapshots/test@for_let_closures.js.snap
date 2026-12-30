@@ -1,0 +1,16 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/for_let_closures.js
+---
+{
+	console.log(0, 1);
+}
+{
+	console.log(1, 3);
+}
+{
+	let first, next;
+	for (let i = read(), __unused_0FA3 = first = () => i; next = () => i, i++, false;);
+	console.log(first(), next());
+}

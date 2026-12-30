@@ -95,6 +95,21 @@ impl<'a> Analyzer<'a> {
     self.scoping.variable.get(scope).variables.get(&symbol).copied()
   }
 
+  // Initializer closures keep the original bindings. The first test uses
+  // a copy; subsequent iterations are joined by the loop fixed point.
+  pub(crate) fn enter_for_iteration(&mut self) {
+    let initial = self.pop_variable_scope();
+    let mut iteration = VariableScope::new_in(self.allocator);
+    for (&symbol, cell) in &self.scoping.variable.get(initial).variables {
+      let mut binding = *cell.borrow();
+      if let Some(deps) = binding.exhausted {
+        binding.exhausted = Some(self.factory.lazy_dep(self.factory.vec1(self.dep(deps))));
+      }
+      iteration.variables.insert(symbol, self.allocator.alloc(RefCell::new(binding)));
+    }
+    self.scoping.variable.push(iteration);
+  }
+
   pub fn declare_hoisted_vars(&mut self, scope_id: ScopeId, scope: VariableScopeId) {
     // Hoisted var bindings exist before control flow reaches their declarations.
     let scoping = self.semantic().scoping();
