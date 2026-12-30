@@ -175,7 +175,8 @@ impl<'a> Analyzer<'a> {
             && (module.evaluation != Evaluation::Evaluated || !self.is_readonly_symbol(id, symbol)))
         {
           self.include_on_scope(scope, symbol);
-          Some(self.factory.unknown)
+          // Widen a live value without initializing a lexical binding.
+          self.scoping.variable.get(scope).variables[&symbol].borrow().value
         } else {
           self.read_on_scope(id, scope, symbol).unwrap()
         }
@@ -187,7 +188,7 @@ impl<'a> Analyzer<'a> {
         };
         if self.modules.modules[id].async_observable {
           self.include((link.path, value));
-          Some(self.factory.unknown)
+          value.map(|_| self.factory.unknown)
         } else {
           if value.is_none() && !escaping {
             self.handle_tdz();
@@ -196,6 +197,7 @@ impl<'a> Analyzer<'a> {
         }
       }
       Binding::Namespace(id) => Some(self.modules.modules[id].module_object),
+      Binding::External if !escaping => None,
       Binding::External => Some(self.factory.unknown),
       Binding::Ambiguous | Binding::Missing => Some(self.factory.undefined),
     };
@@ -206,6 +208,10 @@ impl<'a> Analyzer<'a> {
         Some(self.factory.computed(value, link.path))
       }
     } else {
+      // Even typeof and discarded reads can throw before initialization.
+      if !escaping {
+        self.global_effect();
+      }
       self.include(link.path);
       None
     }
@@ -216,8 +222,12 @@ impl<'a> Analyzer<'a> {
     import: ExportedValue<'a>,
     escaping: bool,
   ) -> EntityOrTDZ<'a> {
-    let ExportedValue::ReExport(id, name, dep) = import else { unreachable!() };
-    let link = self.export_link(id, name);
+    let dep = import.dep();
+    let link = match import {
+      ExportedValue::ReExport(id, name, _) => self.export_link(id, name),
+      ExportedValue::Unknown(_) => Link { binding: Binding::External, path: &[] },
+      _ => unreachable!(),
+    };
     if let Some(value) = self.read_link(link, escaping) {
       Some(self.factory.computed(value, dep))
     } else {
@@ -234,9 +244,11 @@ impl<'a> Analyzer<'a> {
   ) -> Entity<'a> {
     let link = self.export_link(id, name);
     match link.binding {
-      Binding::External => self.factory.computed_unknown(id),
       Binding::Ambiguous | Binding::Missing => self.factory.undefined,
       _ => self.read_link(link, false).unwrap_or_else(|| {
+        if link.binding == Binding::External {
+          self.include(id);
+        }
         self.include(dep);
         self.factory.unknown
       }),

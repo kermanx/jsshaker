@@ -687,3 +687,43 @@ fn unused_deferred_namespace_keeps_the_import_form() {
   let result = shake("import defer * as ns from 'pkg' with { type: 'json' };", &[]);
   assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"import defer * as ns from "pkg" with { type: "json" };"#);
 }
+
+#[test]
+fn external_reexports_may_be_uninitialized_when_read() {
+  let result = shake(
+    "import d, { x } from './bridge.mjs';
+     import * as ns from './bridge.mjs';
+     check(() => { typeof x; d; ns.x; ns[key]; });",
+    &[("bridge.mjs", "import d from 'dep'; export { d as default }; export { x } from 'dep';")],
+  );
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+import d, { x } from "./bridge.mjs";
+import * as ns from "./bridge.mjs";
+check(() => {
+	typeof x;
+	d;
+	ns.x;
+	ns[key];
+});
+"#);
+}
+
+#[test]
+fn async_cycle_keeps_reads_before_initialization() {
+  let result = shake(
+    "import d, { x as live } from './entry.mjs';
+     check(() => { d; typeof live; });
+     export default await fetchValue(); export const x = 1;
+     d; live;",
+    &[],
+  );
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+import d, { x as live } from "./entry.mjs";
+check(() => {
+	d;
+	typeof live;
+});
+export default await fetchValue();
+export const x = 1;
+"#);
+}

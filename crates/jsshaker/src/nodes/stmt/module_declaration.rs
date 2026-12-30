@@ -134,23 +134,24 @@ impl<'a> Analyzer<'a> {
             known.namespace.get_property(self, self.factory.no_dep, key)
           }
         }
-      } else if let Some(resolved) = resolved {
+      } else {
         let imported = match specifier {
           ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => Some(Atom::from("default")),
           ImportDeclarationSpecifier::ImportSpecifier(node) => Some(node.imported.name()),
           ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => None,
         };
         if let Some(name) = imported {
-          // Link during declaration so cyclic imports never read an uninitialized binding here.
-          self.module_info_mut().imports.insert(
-            local.symbol_id(),
-            ExportedValue::ReExport(resolved, name, AstKind2::BindingIdentifier(local).into()),
-          );
+          // Link without reading. Even an external binding can point back
+          // into an evaluation cycle and be uninitialized on first access.
+          let dep = AstKind2::BindingIdentifier(local).into();
+          let link = match resolved {
+            Some(id) => ExportedValue::ReExport(id, name, dep),
+            None => ExportedValue::Unknown(dep),
+          };
+          self.module_info_mut().imports.insert(local.symbol_id(), link);
           continue;
         }
-        self.modules.modules[resolved].module_object
-      } else {
-        self.builtins.factory.unknown
+        resolved.map_or(self.factory.unknown, |id| self.modules.modules[id].module_object)
       };
       self.init_binding_identifier(local, DeclarationKind::Import, Some(value));
     }

@@ -53,7 +53,10 @@ impl<'a> ValueTrait<'a> for ModuleObjectValue {
       }
       analyzer.factory.computed_union(result, (dep, key))
     } else {
-      analyzer.factory.computed_unknown((self, dep, key))
+      // A computed key may name an export that is still uninitialized.
+      analyzer.include((self, dep, key));
+      analyzer.global_effect();
+      analyzer.factory.unknown
     }
   }
 
