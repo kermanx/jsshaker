@@ -59,7 +59,7 @@ const MIN_SIZE: usize = 64;
 const MIN_SAVINGS: usize = 4 * MIN_SIZE;
 
 // A variant also pays for a conditional at each point of difference.
-const MIN_SHARED_BODY: usize = 4 * MIN_SAVINGS;
+pub(super) const MIN_SHARED_BODY: usize = 4 * MIN_SAVINGS;
 const MAX_VARIANT_BRANCHES: usize = 6;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -137,6 +137,12 @@ impl<'a> Visit<'a> for Retained<'a> {
       group.alternative = Some(first);
     }
   }
+}
+
+pub(super) fn retained_size(expr: &Expression) -> usize {
+  let mut retained = Retained::default();
+  retained.visit_expression(expr);
+  retained.position
 }
 
 struct Factory<'a> {

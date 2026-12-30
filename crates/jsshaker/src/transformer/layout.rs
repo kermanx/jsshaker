@@ -1,4 +1,7 @@
-use super::{Transformer, share::WINDOW};
+use super::{
+  Transformer,
+  share::{MIN_SHARED_BODY, WINDOW, retained_size},
+};
 use oxc::{
   ast::{NONE, ast::*},
   span::{GetSpan, SPAN, Span},
@@ -7,15 +10,28 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 // Match source fragments only to decide where to put code. Even an
 // accidental match leaves every function and every call distinct.
-fn groups<T>(source: &str, items: Vec<(Span, usize, T)>) -> impl Iterator<Item = Vec<(usize, T)>> {
+fn groups<T>(
+  source: &str,
+  items: Vec<(Span, usize, T)>,
+  min_match: usize,
+  estimate: impl Fn(&T) -> Option<usize>,
+) -> impl Iterator<Item = Vec<(usize, T)>> {
   // The original text is often twice as long as the minified code.
-  // Require two windows of separation and cap the estimated group at one.
+  // Use twice the compression window as the source gap and group budget.
   // Index each substantial line once to bound work on common boilerplate.
   let mut first = FxHashMap::default();
   let mut groups = Vec::<(u32, usize, Vec<_>)>::new();
   for (span, index, item) in items {
-    let size = span.size() as usize;
-    if !(128..=WINDOW).contains(&size) {
+    let raw = span.size() as usize;
+    // Generated wrappers may have lost most of their body to earlier
+    // passes. Budget large wrappers by the retained code instead.
+    let size = if raw > WINDOW {
+      let Some(size) = estimate(&item) else { continue };
+      size
+    } else {
+      raw
+    };
+    if !(128..=2 * WINDOW).contains(&size) {
       continue;
     }
     let mut scores = FxHashMap::default();
@@ -39,8 +55,8 @@ fn groups<T>(source: &str, items: Vec<(Span, usize, T)>) -> impl Iterator<Item =
       }
     }
     // Moving a large body for a short match can separate it from more
-    // useful neighbors. Require at least a tenth of the new body to match.
-    if score < 64 || score * 10 < size {
+    // useful neighbors. Require a tenth of the source up to one window.
+    if score < min_match || score * 10 < raw.min(WINDOW) {
       best = groups.len();
       groups.push((span.end, 0, Vec::new()));
     }
@@ -57,6 +73,7 @@ impl<'a> Transformer<'a> {
   pub(super) fn group_functions(&self, program: &mut Program<'a>) {
     let mut functions = Vec::new();
     let mut callbacks = Vec::new();
+    let mut methods = Vec::new();
     for (i, stmt) in program.body.iter_mut().enumerate() {
       match stmt {
         Statement::FunctionDeclaration(f) => functions.push((f.span, i, ())),
@@ -69,6 +86,15 @@ impl<'a> Transformer<'a> {
                 Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_)
               ) {
                 callbacks.push((arg.span(), i, arg));
+              } else if let Expression::ObjectExpression(obj) = arg
+                && let [ObjectPropertyKind::ObjectProperty(p)] = obj.properties.as_slice()
+                && obj.span.size() as usize >= MIN_SHARED_BODY
+                && p.method
+                && !p.computed
+              {
+                // The static key needs no evaluation. Keep the method on
+                // its original object so super retains its home object.
+                methods.push((arg.span(), i, arg));
               }
             }
           }
@@ -78,7 +104,10 @@ impl<'a> Transformer<'a> {
     }
     let ast = self.ast;
     let mut additions = Vec::new();
-    for group in groups(program.source_text, callbacks) {
+    let callbacks = groups(program.source_text, callbacks, 64, |_| None);
+    // Short wrappers often have little in common beyond their prologue.
+    let methods = groups(program.source_text, methods, MIN_SHARED_BODY, |e| Some(retained_size(e)));
+    for group in callbacks.chain(methods) {
       // Each top-level initializer runs at most once. A private array
       // preserves anonymous names as well as each function's lexical scope.
       let index = group[0].0;
@@ -107,7 +136,7 @@ impl<'a> Transformer<'a> {
     }
     // A module instantiates its function declarations before evaluation.
     let mut moves = FxHashMap::default();
-    for group in groups(program.source_text, functions) {
+    for group in groups(program.source_text, functions, 64, |_| None) {
       for &(index, _) in &group[1..] {
         moves.insert(index, group[0].0);
       }
