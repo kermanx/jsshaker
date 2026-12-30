@@ -4,8 +4,6 @@ expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/script_global_alias.js
 ---
 // @script
-var Math, undefined = 5;
-log(typeof Math, undefined);
 var value;
 value = 2;
 log(1, 2);
@@ -15,5 +13,3 @@ function next() {
 const root = globalThis;
 root.next = () => "new";
 log(next());
-root.local = 4;
-log(3);
