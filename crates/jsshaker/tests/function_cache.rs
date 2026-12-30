@@ -290,5 +290,10 @@ fn a_write_replays_all_subscribers_without_rebuilding_the_same_tree() {
   source.push_str("active=enabled;");
   let (code, _) = shake(&source, true, true);
   let guard = code.lines().find(|line| line.contains("if (active)")).unwrap();
-  assert_snapshot!(guard.trim(), @"if (active) visit6({ value: id });");
+  let ids: Vec<_> =
+    code.lines().filter_map(|line| line.strip_prefix("listen(")?.strip_suffix(");")).collect();
+  assert_snapshot!(format!("{}\n{}", guard.trim(), ids.join(",")), @"
+  if (active) visit6({ value: id });
+  0,1,2,3,4,5,6,7,8,9
+  ");
 }
