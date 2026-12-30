@@ -247,6 +247,7 @@ impl<'a> Transformer<'a> {
       return;
     }
     self.share_objects(program);
+    self.group_index_pairs(program);
     self.pool_strings(program);
     self.group_initializers(program);
     self.group_numeric_tables(program);

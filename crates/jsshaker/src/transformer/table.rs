@@ -1,5 +1,6 @@
 use super::Transformer;
 use oxc::{
+  allocator::TakeIn,
   ast::{NONE, ast::*},
   parser::Parser,
   span::{Atom, ContentEq, GetSpan, SPAN, SourceType, Span},
@@ -108,11 +109,145 @@ impl<'a> Transformer<'a> {
   fn table_helper(&self, name: Atom<'a>, width: usize) -> Statement<'a> {
     // Avoid inherited setters on the temporary. Spread restores the ordinary prototype.
     let row = (1..=width).map(|j| format!("a[i+{j}*n]")).collect::<Vec<_>>().join(",");
-    let source = self.allocator.alloc_str(&format!(
+    self.parse_table_helper(format!(
       "function {name}(a){{let t={{__proto__:null}},k=0;
        for(let i=0,n=a.length/{};i<n;i++)t[k+=a[i]]=[{row}];return {{...t}}}}",
       width + 1
-    ));
+    ))
+  }
+
+  // A dense index can start at a nonzero value and wrap once. Record which
+  // of its entries also have an inverse instead of storing those strings twice.
+  fn index_pair(&self, pair: &[ObjectPropertyKind<'a>]) -> Option<(usize, [Argument<'a>; 5])> {
+    fn key<'a>(p: &ObjectProperty<'a>) -> Option<Atom<'a>> {
+      let key = match &p.key {
+        PropertyKey::StaticIdentifier(id) => id.name,
+        PropertyKey::StringLiteral(s) if !s.lone_surrogates => s.value,
+        _ => return None,
+      };
+      (!p.computed && key != "__proto__").then_some(key)
+    }
+
+    let x = pair[0].as_property()?;
+    let y = pair[1].as_property()?;
+    let Expression::ObjectExpression(a) = &x.value else { return None };
+    let Expression::ObjectExpression(b) = &y.value else { return None };
+    let n = a.properties.len();
+    // Each key costs a flag, even when the inverse has no entry.
+    if n < 16 || b.properties.len() * 2 < n || b.properties.len() > n {
+      return None;
+    }
+    let (x, y) = (key(x)?, key(y)?);
+    let mut keys = Vec::with_capacity(n);
+    let mut first = 0;
+    for (i, entry) in a.properties.iter().enumerate() {
+      let p = entry.as_property()?;
+      let Expression::NumericLiteral(number) = &p.value else { return None };
+      if i == 0 {
+        first = number.value as usize;
+      }
+      if first >= n || number.value.is_sign_negative() || number.value != ((first + i) % n) as f64 {
+        return None;
+      }
+      keys.push(key(p)?);
+    }
+    let mut flags = vec![b'0'; n];
+    for entry in &b.properties {
+      let p = entry.as_property()?;
+      let Expression::StringLiteral(s) = &p.value else { return None };
+      let name = p.key.static_name()?;
+      let k = name.parse::<usize>().ok()?;
+      if p.computed || k >= n || k.to_string() != name || s.lone_surrogates {
+        return None;
+      }
+      let pos = (k + n - first) % n;
+      if keys[pos] != s.value || flags[pos] == b'1' {
+        return None;
+      }
+      flags[pos] = b'1';
+    }
+
+    let ast = self.ast;
+    let string = |value| ast.expression_string_literal(SPAN, value, None);
+    let flags = ast.atom(std::str::from_utf8(&flags).unwrap());
+    let names = ast.vec_from_iter(keys.into_iter().map(|v| string(v).into()));
+    Some((
+      n,
+      [
+        ast.expression_array(SPAN, names).into(),
+        ast.expression_numeric_literal(SPAN, first as f64, None, NumberBase::Decimal).into(),
+        string(flags).into(),
+        string(x).into(),
+        string(y).into(),
+      ],
+    ))
+  }
+
+  pub(super) fn group_index_pairs(&self, program: &mut Program<'a>) {
+    // Only declarations evaluated once, including direct module IIFEs.
+    let mut bodies = vec![&mut program.body[..]];
+    let mut total = 0;
+    let mut groups = vec![];
+    while let Some(body) = bodies.pop() {
+      for stmt in body {
+        let Statement::VariableDeclaration(d) = stmt else { continue };
+        for init in d.declarations.iter_mut().filter_map(|v| v.init.as_mut()) {
+          match init.without_parentheses_mut() {
+            Expression::CallExpression(c) => {
+              if let Expression::FunctionExpression(f) = c.callee.without_parentheses_mut()
+                && f.id.is_none()
+                && let Some(body) = &mut f.body
+              {
+                bodies.push(&mut body.statements[..]);
+              }
+            }
+            Expression::ObjectExpression(o) => {
+              let mut pairs = Vec::new();
+              for (i, pair) in o.properties.windows(2).enumerate() {
+                if let Some((n, args)) = self.index_pair(pair) {
+                  total += n;
+                  pairs.push((i, args));
+                }
+              }
+              if !pairs.is_empty() {
+                groups.push((o, pairs));
+              }
+            }
+            _ => {}
+          }
+        }
+      }
+    }
+    // Amortize the helper over at least 64 repeated names.
+    if total < 128 {
+      return;
+    }
+    let ast = self.ast;
+    let name = self.reserve_generated_name("__indexPair");
+    for (o, pairs) in groups {
+      let mut pairs = pairs.into_iter().peekable();
+      let mut entries = o.properties.take_in(ast).into_iter().enumerate();
+      while let Some((i, property)) = entries.next() {
+        let Some((_, args)) = pairs.next_if(|(start, _)| *start == i) else {
+          o.properties.push(property);
+          continue;
+        };
+        entries.next();
+        let span = property.span();
+        let callee = ast.expression_identifier(SPAN, name);
+        let call = ast.expression_call(span, callee, NONE, ast.vec_from_array(args), false);
+        o.properties.push(ast.object_property_kind_spread_property(span, call));
+      }
+    }
+    program.body.push(self.parse_table_helper(format!(
+      "function {name}(a,k,m,x,y){{let t={{__proto__:null}},r={{__proto__:null}};
+       for(let i=0;i<a.length;i++){{t[a[i]]=k;if(m[i]==='1')r[k]=a[i];if(++k===a.length)k=0}}
+       return {{[x]:{{...t}},[y]:{{...r}}}}}}"
+    )));
+  }
+
+  fn parse_table_helper(&self, source: String) -> Statement<'a> {
+    let source = self.allocator.alloc_str(&source);
     let mut helper =
       Parser::new(self.allocator, source, SourceType::mjs()).parse().program.body.pop().unwrap();
     // Template offsets are unrelated to the module source.
