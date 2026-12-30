@@ -25,4 +25,4 @@ external.callbacks = [() => enabled(), enabled];
 function choose(value) {
 	return value && value.name;
 }
-subscribe(() => choose(null), choose);
+subscribe(() => (choose(null), null), choose);
