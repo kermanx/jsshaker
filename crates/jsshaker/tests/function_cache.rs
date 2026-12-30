@@ -581,3 +581,45 @@ fn nested_callback_publishes_a_suspended_constructor() {
   assert_eq!(direct_first, slots("b,a", 0));
   assert_snapshot!(direct_first, @"const a = () => (update(), 1), b = () => queue(() => (update(), 1));");
 }
+
+#[test]
+fn widened_calls_only_drop_unused_literal_results() {
+  let emit = |body: &str, callers: &str| {
+    let source = format!("function emit(i) {{ {body} }} {callers}");
+    let (code, _) = shake(&source, true, true);
+    assert_eq!(code, shake(&source, true, false).0);
+    code.split_once("function run").unwrap().0.trim().to_owned()
+  };
+  let body = "return sink(i), !0";
+  let batch = |callbacks: &str| {
+    emit(
+      body,
+      &format!(
+        "function run(x) {{ for (const id of [1,2,3,4,5]) emit({{id:id+x}}) }}
+       function batch(x) {{ for (const n of [0,x]) run(n) }}
+       expose({callbacks})"
+      ),
+    )
+  };
+  let unused = batch("batch, x => run(x)");
+  assert_eq!(unused, batch("x => run(x), batch"));
+  assert_snapshot!(unused, @"function emit(i) {
+	return sink(i);
+}");
+  // The ninth call built the summary but discarded its result.
+  let run = |usage: &str| {
+    format!(
+      "function run() {{
+       for (const i of [1,2,3,4,5,6,7,8,9,10]) {{ const ok = emit(i); {usage} }}
+     }} run()"
+    )
+  };
+  assert_snapshot!(emit(body, &run("if (i === 10) publish(ok)")), @"function emit(i) {
+	return sink(i), true;
+}");
+  // A boolean result can require an observable conversion.
+  assert_snapshot!(emit("sink(i); return i > 4", &run("")), @"function emit(i) {
+	sink(i);
+	return i > 4;
+}");
+}

@@ -223,6 +223,9 @@ impl<'a> FunctionValue<'a> {
     if !IS_CTOR && self.summarize_receiver::<false>(analyzer, dep, this, args) {
       return true;
     }
+    if IS_CTOR {
+      analyzer.include(self.literal_returns(analyzer));
+    }
     if summary.is_none() {
       let tracker =
         FnCacheTrackDeps::wrap::<true>(analyzer, DepAtom::placeholder(), &mut this, &mut args);

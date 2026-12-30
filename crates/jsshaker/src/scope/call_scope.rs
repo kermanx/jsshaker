@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::variable_scope::VariableScopeId;
 use crate::{
   analyzer::Analyzer,
-  dep::{DepAtom, DepTrait},
+  dep::{DepAtom, DepTrait, LazyDep},
   entity::Entity,
   module::ModuleId,
   utils::{CalleeInfo, CalleeInstanceId, ast::AstKind2},
@@ -43,6 +43,7 @@ pub struct CallScope<'a> {
   pub cf_scope_depth: usize,
   pub body_variable_scope: VariableScopeId,
   pub returned_values: Vec<Entity<'a>>,
+  pub(crate) literal_returns: Option<LazyDep<'a, DepAtom>>,
   /// Reuse loop widening within this activation. Another call has fresh bindings.
   pub exhausted_variables: FxHashSet<SymbolId>,
   pub recursive_closures: Vec<&'a FunctionValue<'a>>,
@@ -75,6 +76,7 @@ impl<'a> CallScope<'a> {
       cf_scope_depth,
       body_variable_scope,
       returned_values: Vec::new(),
+      literal_returns: None,
       exhausted_variables: FxHashSet::default(),
       recursive_closures: Vec::new(),
       is_async,

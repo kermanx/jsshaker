@@ -106,6 +106,9 @@ impl<'a> Analyzer<'a> {
       is_async,
       is_generator,
     ));
+    if info.include {
+      self.call_scope_mut().literal_returns = info.func.literal_returns(self);
+    }
   }
 
   pub fn pop_call_scope(&mut self) -> (Entity<'a>, FnCacheTrackingData<'a>) {

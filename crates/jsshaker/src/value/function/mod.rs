@@ -20,7 +20,7 @@ use crate::{
     rw_tracking::{ReadWriteTarget, TrackReadCacheable},
   },
   builtin_string,
-  dep::{Dep, DepAtom},
+  dep::{Dep, DepAtom, LazyDep},
   entity::Entity,
   scope::{VariableScopeId, call_scope::MAX_SPECIALIZATIONS},
   utils::{CalleeInfo, CalleeInstanceId, CalleeNode, ast::AstKind2},
@@ -51,6 +51,7 @@ pub struct FunctionValue<'a> {
 
   cache: FnCache<'a>,
   returns_undefined: OnceCell<bool>,
+  literal_returns: OnceCell<LazyDep<'a, DepAtom>>,
 }
 
 impl<'a> ValueTrait<'a> for FunctionValue<'a> {
@@ -341,13 +342,31 @@ impl<'a> FunctionValue<'a> {
     self.statics.get_property(analyzer, self, dep, builtin_string!("prototype"))
   }
 
+  // A summary may be reused recursively before its first return, or
+  // replayed after a caller has already consumed its result.
+  pub(crate) fn literal_returns(&self, analyzer: &Analyzer<'a>) -> Option<LazyDep<'a, DepAtom>> {
+    if self.body_registered.get() {
+      return None;
+    }
+    match self.callee.node {
+      CalleeNode::Function(f) if !f.r#async && !f.generator => {}
+      CalleeNode::ArrowFunctionExpression(f) if !f.r#async && !f.expression => {}
+      _ => return None,
+    }
+    if *self.returns_undefined.get_or_init(|| self.callee.node.returns_undefined()) {
+      return None;
+    }
+    Some(*self.literal_returns.get_or_init(|| analyzer.factory.lazy_dep(analyzer.factory.vec())))
+  }
+
   // Entering a cycle through a different function can move the recursion
   // cutoff. Keep facts that hold for every possible invocation.
   fn widened_return(&self, analyzer: &Analyzer<'a>) -> Entity<'a> {
     if *self.returns_undefined.get_or_init(|| self.callee.node.returns_undefined()) {
       analyzer.factory.undefined
     } else {
-      analyzer.factory.unknown
+      let returns = self.literal_returns.get().copied().or_else(|| self.literal_returns(analyzer));
+      analyzer.factory.optional_computed(analyzer.factory.unknown, returns)
     }
   }
 
@@ -645,6 +664,7 @@ impl<'a> Analyzer<'a> {
       body_included: Cell::new(None),
       cache: FnCache::new_in(self.allocator),
       returns_undefined: OnceCell::new(),
+      literal_returns: OnceCell::new(),
     });
 
     let prototype = has_prototype.then(|| self.attach_prototype_object(function, node.into()));
