@@ -260,21 +260,35 @@ fn global_replacement_invalidates_deferred_reads() {
     "#);
 }
 
+fn visit_tree(depth: usize, deferred: bool) -> String {
+  let mut source = String::from("function visit0(item) { report(item.value) }");
+  for i in 0..depth {
+    let calls = (0..4).map(|n| format!("visit{i}({{value:item.value+{n}}});")).collect::<String>();
+    let body = if deferred { format!("publish(() => {{ {calls} }})") } else { calls };
+    source.push_str(&format!("function visit{}(item) {{ {body} }}", i + 1));
+  }
+  source
+}
+
 #[test]
 fn nested_registrations_share_the_outer_specialization_budget() {
-  // Eight shallow layers can expand to 4^8 visits when each registration
-  // restarts specialization. Keep the leaf effect in the residual program.
-  let mut source = String::from("function visit0(item) { report(item.value) }");
-  for i in 0..8 {
-    let calls = ["a", "b", "c", "d"].map(|key| format!("visit{i}({{value:item.value.{key}}});"));
-    source.push_str(&format!(
-      "function visit{}(item) {{ publish(() => {{ {} }}) }}",
-      i + 1,
-      calls.join("")
-    ));
-  }
-  source.push_str("visit8({value: tree})");
+  // Restarting specialization at each registration expands to 4^8 visits.
+  let source = visit_tree(8, true) + "visit8({value: tree})";
   let (code, _) = shake(&source, true, true);
   let leaf = code.lines().find(|line| line.contains("report(")).unwrap();
   assert_snapshot!(leaf.trim(), @"report(item.value);");
+}
+
+#[test]
+fn a_write_replays_all_subscribers_without_rebuilding_the_same_tree() {
+  let mut source = visit_tree(6, false);
+  source
+    .push_str("let active=false; function listen(id){queue(()=>{if(active) visit6({value:id})})}");
+  for id in 0..10 {
+    source.push_str(&format!("listen({id});"));
+  }
+  source.push_str("active=enabled;");
+  let (code, _) = shake(&source, true, true);
+  let guard = code.lines().find(|line| line.contains("if (active)")).unwrap();
+  assert_snapshot!(guard.trim(), @"if (active) visit6({ value: id });");
 }
