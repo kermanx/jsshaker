@@ -56,6 +56,9 @@ pub struct Analyzer<'a> {
   pub mangler: Mangler<'a>,
   // Replaying an invalidated callback starts a separate call chain.
   pub callback_base: Option<usize>,
+  // The call that exposed an active function is not a recursive caller
+  // of its independently analyzed, unrestricted body.
+  pub(crate) publication_base: usize,
   pub(crate) summarize_callbacks: bool,
   pub(crate) receiver_summaries: ReceiverSummaries<'a>,
   pub(crate) replay_sites: Option<SpecializationMap<'a>>,
@@ -102,6 +105,7 @@ impl<'a> Analyzer<'a> {
       folder: ConstantFolder::new(allocator),
       mangler,
       callback_base: None,
+      publication_base: 0,
       summarize_callbacks: false,
       receiver_summaries: FxHashMap::default(),
       replay_sites: None,

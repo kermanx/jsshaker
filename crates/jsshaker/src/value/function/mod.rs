@@ -377,7 +377,7 @@ impl<'a> FunctionValue<'a> {
     }
     // A widened callback may use a fresh recursion allowance. Nested
     // callbacks must not reset the same function's allowance indefinitely.
-    let start = analyzer.callback_base.unwrap_or(0);
+    let start = analyzer.recursion_start();
     let limit = analyzer.config.max_recursion_depth;
     let mut local_depth = 0;
     let mut total_depth = 0;
@@ -434,7 +434,16 @@ impl<'a> FunctionValue<'a> {
   // before it can read locals written by a callback passed into that call.
   pub(crate) fn flush_body(&'a self, analyzer: &mut Analyzer<'a>) {
     if self.body_registered.get() && self.body_included.get().is_none() {
+      // Publishing a function during its own call starts a separate entry.
+      // A nested callback can publish a suspended caller, so check the
+      // entire stack. A recursion cutoff calls include_body directly.
+      let previous = analyzer.publication_base;
+      let calls = &analyzer.scoping.call;
+      if calls.iter().any(|s| s.callee.instance_id == self.callee.instance_id) {
+        analyzer.publication_base = calls.len();
+      }
       self.include_body(analyzer, analyzer.factory.unknown, analyzer.factory.unknown_arguments);
+      analyzer.publication_base = previous;
     }
   }
 
@@ -606,6 +615,10 @@ impl<'a> FunctionValue<'a> {
 }
 
 impl<'a> Analyzer<'a> {
+  fn recursion_start(&self) -> usize {
+    self.publication_base.max(self.callback_base.unwrap_or(0))
+  }
+
   pub fn new_function(
     &mut self,
     node: CalleeNode<'a>,
@@ -639,7 +652,7 @@ impl<'a> Analyzer<'a> {
     // A component can recursively create a fresh closure on every render.
     // A replay can interrupt another caller at the same closure site.
     // Only the current invocation chain can recursively create this closure.
-    let calls = &self.scoping.call[self.callback_base.unwrap_or(0)..];
+    let calls = &self.scoping.call[self.recursion_start()..];
     let calls = calls.iter().rev().map(|scope| &scope.callee);
     let renders =
       self.builtins.react_data.render_stack.iter().rev().filter_map(|frame| frame.callee);

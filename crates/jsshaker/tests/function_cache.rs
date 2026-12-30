@@ -475,3 +475,49 @@ try {
 	read();
 } catch {}"#);
 }
+
+#[test]
+fn publishing_an_active_getter_preserves_sibling_calls() {
+  let save = |value, callbacks| {
+    let source = format!(
+      "function save(o, flag=false) {{ log(o, !flag) }}
+       class A {{ static get x() {{ return save(this, {value}) }} }}
+       class B {{ static get x() {{ return save(this) }} constructor(s=A.x) {{ B.x }} }}
+       class C {{ run(x) {{ new B(x) }} }}
+       function run() {{ new C().run(0) }}
+       function publish() {{ expose(new C()) }}
+       expose({callbacks})"
+    );
+    let (code, _) = shake(&source, true, true);
+    code.split_once("class A").unwrap().0.trim().to_owned()
+  };
+  let stable = |value| {
+    let code = save(value, "run, publish");
+    assert_eq!(code, save(value, "publish, run"));
+    code
+  };
+  assert_snapshot!(stable("false"), @"function save(o) {\n\tlog(o, true);\n}");
+  assert_snapshot!(stable("true"), @"function save(o, flag = false) {\n\tlog(o, !flag);\n}");
+}
+
+#[test]
+fn nested_callback_publishes_a_suspended_constructor() {
+  let slots = |pair, queued| {
+    let source = format!(
+      "class Box {{ constructor() {{
+         this.callbacks = slots(() => {{ if (check(this.callbacks)) expose(this); return 1 }});
+         this.callbacks[{queued}]()
+       }} }}
+       function slots(update) {{
+         const a = () => update(), b = () => queue(() => update());
+         return [{pair}]
+       }}
+       expose(() => new Box())"
+    );
+    let (code, _) = shake(&source, true, true);
+    code.lines().find(|s| s.contains("queue(")).unwrap().trim().to_owned()
+  };
+  let direct_first = slots("a,b", 1);
+  assert_eq!(direct_first, slots("b,a", 0));
+  assert_snapshot!(direct_first, @"const a = () => (update(), 1), b = () => queue(() => (update(), 1));");
+}
