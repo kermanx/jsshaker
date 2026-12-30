@@ -1,4 +1,4 @@
-use oxc::allocator;
+use oxc::{allocator, ast::ast::Argument};
 
 use crate::{
   analyzer::Analyzer,
@@ -10,6 +10,8 @@ use crate::{
 pub struct ArgumentsValue<'a> {
   pub elements: &'a [Entity<'a>],
   pub rest: Option<Entity<'a>>,
+  // Only an unmodified argument list has a one-to-one syntax mapping.
+  pub(crate) source: Option<&'a crate::ast::Arguments<'a>>,
 }
 
 impl<'a> CustomDepTrait<'a> for ArgumentsValue<'a> {
@@ -19,6 +21,19 @@ impl<'a> CustomDepTrait<'a> for ArgumentsValue<'a> {
 }
 
 impl<'a> ArgumentsValue<'a> {
+  pub(crate) fn is_literal(&self, index: usize) -> bool {
+    self.source.is_some_and(|args| {
+      matches!(
+        args[index],
+        Argument::StringLiteral(_)
+          | Argument::BooleanLiteral(_)
+          | Argument::NumericLiteral(_)
+          | Argument::NullLiteral(_)
+          | Argument::BigIntLiteral(_)
+      )
+    })
+  }
+
   pub fn unknown_mutate(&self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) {
     for entity in self.elements {
       entity.unknown_mutate(analyzer, dep);
@@ -54,11 +69,11 @@ impl<'a> ArgumentsValue<'a> {
   ) -> (Vec<Entity<'a>>, ArgumentsValue<'a>) {
     if mid <= self.elements.len() {
       let (left, right) = self.elements.split_at(mid);
-      (left.to_vec(), ArgumentsValue { elements: right, rest: self.rest })
+      (left.to_vec(), analyzer.factory.arguments(right, self.rest))
     } else {
       let mut left = self.elements.to_vec();
       left.resize(mid, self.get(analyzer, self.elements.len()));
-      (left, ArgumentsValue { elements: &[], rest: self.rest })
+      (left, analyzer.factory.arguments(&[], self.rest))
     }
   }
 
@@ -73,7 +88,7 @@ impl<'a> ArgumentsValue<'a> {
       analyzer.allocator,
     );
     let rest = rest.map(|r| analyzer.factory.computed(r, dep));
-    ArgumentsValue { elements: analyzer.factory.alloc(elements), rest }
+    analyzer.factory.arguments(analyzer.factory.alloc(elements), rest)
   }
 
   pub fn from_concatenate(
@@ -82,15 +97,15 @@ impl<'a> ArgumentsValue<'a> {
     args2: ArgumentsValue<'a>,
   ) -> ArgumentsValue<'a> {
     if args2.elements.is_empty() {
-      ArgumentsValue {
-        elements: args1.elements,
-        rest: match (args1.rest, args2.rest) {
+      analyzer.factory.arguments(
+        args1.elements,
+        match (args1.rest, args2.rest) {
           (Some(r1), Some(r2)) => Some(analyzer.factory.union((r1, r2))),
           (Some(r1), None) => Some(r1),
           (None, Some(r2)) => Some(r2),
           (None, None) => None,
         },
-      }
+      )
     } else if let Some(rest1) = args1.rest {
       let mut rest = analyzer.factory.vec();
       rest.push(rest1);
@@ -100,12 +115,12 @@ impl<'a> ArgumentsValue<'a> {
       if let Some(rest2) = args2.rest {
         rest.push(rest2);
       }
-      ArgumentsValue { elements: args1.elements, rest: Some(analyzer.factory.union(rest)) }
+      analyzer.factory.arguments(args1.elements, Some(analyzer.factory.union(rest)))
     } else {
       let mut new_elements = analyzer.factory.vec();
       new_elements.extend_from_slice(args1.elements);
       new_elements.extend_from_slice(args2.elements);
-      ArgumentsValue { elements: new_elements.into_bump_slice(), rest: args2.rest }
+      analyzer.factory.arguments(new_elements.into_bump_slice(), args2.rest)
     }
   }
 }
@@ -116,6 +131,6 @@ impl<'a> crate::analyzer::Factory<'a> {
     elements: &'a [Entity<'a>],
     rest: Option<Entity<'a>>,
   ) -> ArgumentsValue<'a> {
-    ArgumentsValue { elements, rest }
+    ArgumentsValue { elements, rest, source: None }
   }
 }

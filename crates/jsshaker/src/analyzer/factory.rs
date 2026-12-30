@@ -115,8 +115,9 @@ impl<'a> Factory<'a> {
     let pure_fn_returns_undefined =
       allocator.alloc(PureBuiltinFnValue::new("<PureFn:undefined> ", undefined)).into();
 
-    let empty_arguments = ArgumentsValue { elements: &[], rest: None };
-    let unknown_arguments = ArgumentsValue { elements: &[], rest: Some(immutable_unknown) };
+    let empty_arguments = ArgumentsValue { source: None, elements: &[], rest: None };
+    let unknown_arguments =
+      ArgumentsValue { source: None, elements: &[], rest: Some(immutable_unknown) };
 
     let unmatched_prototype_property: Entity<'a> =
       if config.unmatched_prototype_property_as_undefined { undefined } else { immutable_unknown };
