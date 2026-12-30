@@ -103,3 +103,28 @@ fn adjacent_literals_after_shaking() {
   let source = format!(r#"use(/{pattern}/); const dead = "{removed}"; use(/{pattern}/);"#);
   assert_snapshot!(do_tree_shake(source).replace(&pattern, "x"), @"use(/x/);\nuse(/x/);");
 }
+
+#[test]
+fn wrapped_functions_keep_name_inference() {
+  let body = "a".repeat(300);
+  let gap = "b".repeat(32768);
+  let f = format!(r#"function(){{ return "{body}" }}"#);
+  let source =
+    format!(r#"obj.m = ({f}); log("{gap}"); let named; named = ({f}); keep(named, (({f})));"#);
+  assert_snapshot!(do_tree_shake(source).replace(&gap, "gap").replace(&body, "text"), @r#"
+obj.m = __create(0);
+log("gap");
+let named;
+named = function() {
+	return "text";
+};
+keep(named, __create(0));
+function __create(__which) {
+	switch (__which) {
+		case 0: return function() {
+			return "text";
+		};
+	}
+}
+"#);
+}
