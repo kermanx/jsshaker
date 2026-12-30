@@ -1,0 +1,12 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/object_prototype_escape.js
+---
+const plain = { extra() {
+	log("retained");
+} };
+if (choice) install(Object.getPrototypeOf({}));
+else alias({}.__proto__);
+log(plain.flag, void 0);
+plain.value = effect();

@@ -11,13 +11,19 @@ use prototypes::BuiltinPrototypes;
 use react::AnalyzerDataForReact;
 use rustc_hash::FxHashMap;
 
-use crate::{TreeShakeConfig, analyzer::Factory, entity::Entity};
+use crate::{
+  TreeShakeConfig,
+  analyzer::Factory,
+  entity::Entity,
+  value::{ObjectPropertyValue, ObjectPrototype, ObjectValue},
+};
 
 pub struct Builtins<'a> {
   pub config: &'a TreeShakeConfig,
   pub factory: &'a Factory<'a>,
 
   pub prototypes: &'a BuiltinPrototypes<'a>,
+  pub object_prototype: &'a ObjectValue<'a>,
   pub globals: FxHashMap<&'static str, Entity<'a>>,
   pub known_modules: FxHashMap<&'static str, KnownModule<'a>>,
 
@@ -27,11 +33,14 @@ pub struct Builtins<'a> {
 impl<'a> Builtins<'a> {
   pub fn new(config: &'a TreeShakeConfig, factory: &'a Factory<'a>) -> Self {
     let prototypes = Self::create_builtin_prototypes(factory);
+    let object_prototype = factory.global_namespace(ObjectPrototype::ImplicitOrNull);
+    object_prototype.init_rest(factory, ObjectPropertyValue::Field(factory.unknown, true));
     let mut builtins = Self {
       config,
       factory,
 
       prototypes,
+      object_prototype,
       globals: Default::default(),       // Initialize later
       known_modules: Default::default(), // Initialize later
 

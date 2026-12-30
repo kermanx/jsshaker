@@ -10,7 +10,7 @@ use crate::{
   entity::Entity,
   mangling::MangleAtom,
   scope::CfScopeKind,
-  value::{PropertyKeyValue, Value, escaped, object::ObjectPrototype},
+  value::{LiteralValue, PropertyKeyValue, Value, escaped, object::ObjectPrototype},
 };
 
 pub(crate) struct GetPropertyContext<'a> {
@@ -31,7 +31,18 @@ impl<'a> ObjectValue<'a> {
     key: Entity<'a>,
   ) -> Entity<'a> {
     if self.included.get() {
-      return escaped::get_property(self, analyzer, dep, key);
+      let result = escaped::get_property(self, analyzer, dep, key);
+      // A write to globalThis invalidates its bindings. The original
+      // constructor can still be one of the possible values of Object.
+      if self.global_namespace
+        && analyzer.builtins.globals["globalThis"]
+          .as_object()
+          .is_some_and(|o| std::ptr::eq(o, self))
+        && matches!(key.get_literal(analyzer), Some(LiteralValue::String(k, _)) if k.as_str() == "Object")
+      {
+        return analyzer.factory.union((result, analyzer.builtins.globals["Object"]));
+      }
+      return result;
     }
 
     let mut context = GetPropertyContext {
@@ -52,7 +63,8 @@ impl<'a> ObjectValue<'a> {
         let (key_str, key_atom) = key_literal.into();
 
         if key_str.is_proto() {
-          return analyzer.factory.computed_unknown((self, dep, key));
+          let proto = self.exposed_prototype(analyzer);
+          return analyzer.factory.computed_unknown((self, dep, key, proto));
         }
 
         if !self.get_keyed(analyzer, &mut context, key_str, key_atom, exhaustive_deps.as_mut()) {
@@ -171,6 +183,10 @@ impl<'a> ObjectValue<'a> {
     }
 
     match self.prototype.get() {
+      prototype if prototype.may_have_unknown_accessors(analyzer) => {
+        context.getters.push(analyzer.factory.computed_unknown(context.key));
+        false
+      }
       ObjectPrototype::ImplicitOrNull => false,
       ObjectPrototype::Builtin(prototype) => {
         if let Some(value) = prototype.get_keyed(analyzer, key, context.this) {
@@ -201,15 +217,28 @@ impl<'a> ObjectValue<'a> {
     }
   }
 
-  fn get_any_keyed(&self, analyzer: &Analyzer<'a>, context: &mut GetPropertyContext<'a>) {
+  pub(crate) fn exposed_prototype(&self, analyzer: &Analyzer<'a>) -> Option<&'a ObjectValue<'a>> {
+    match self.prototype.get() {
+      ObjectPrototype::Builtin(proto)
+        if std::ptr::eq(proto, &analyzer.builtins.prototypes.object) =>
+      {
+        Some(analyzer.builtins.object_prototype)
+      }
+      ObjectPrototype::Custom(proto) => Some(proto),
+      _ => None,
+    }
+  }
+
+  fn get_any_keyed(&self, analyzer: &mut Analyzer<'a>, context: &mut GetPropertyContext<'a>) {
     for property in self.keyed.borrow_mut().values_mut() {
       property.get(analyzer, context, None);
     }
     match self.prototype.get() {
       ObjectPrototype::ImplicitOrNull => {}
-      ObjectPrototype::Builtin(_prototype) => {
-        // TODO: Control via an option
+      prototype if prototype.may_have_unknown_accessors(analyzer) => {
+        context.getters.push(analyzer.factory.computed_unknown(context.key));
       }
+      ObjectPrototype::Builtin(_) => {}
       ObjectPrototype::Custom(prototype) => prototype.get_any_keyed(analyzer, context),
       ObjectPrototype::Unknown(_dep) => {}
     }

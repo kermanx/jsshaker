@@ -16,7 +16,7 @@ pub struct PendingSetter<'a> {
 }
 
 impl<'a> ObjectValue<'a> {
-  pub(crate) fn may_have_setters(&self) -> bool {
+  pub(crate) fn may_have_setters(&self, analyzer: &mut Analyzer<'a>) -> bool {
     let has_setter = |property: &ObjectProperty<'a>| {
       property
         .possible_values
@@ -25,7 +25,8 @@ impl<'a> ObjectValue<'a> {
     };
     let mut object = self;
     loop {
-      if has_setter(&object.unknown.borrow())
+      if object.prototype.get().may_have_unknown_accessors(analyzer)
+        || has_setter(&object.unknown.borrow())
         || object.rest.as_ref().is_some_and(|rest| has_setter(&rest.borrow()))
         || object.keyed.borrow().values().any(has_setter)
       {
@@ -44,7 +45,7 @@ impl<'a> ObjectValue<'a> {
   // An optional descriptor or deletion above a setter also affects which
   // object receives the write. Preserve that lookup instead of installing
   // a definite own field before the prototype chain has been consulted.
-  fn needs_untracked_write(&self, key: PropertyKeyValue<'a>) -> bool {
+  fn needs_untracked_write(&self, analyzer: &mut Analyzer<'a>, key: PropertyKeyValue<'a>) -> bool {
     let mut object = self;
     let mut may_shadow = false;
     loop {
@@ -59,6 +60,9 @@ impl<'a> ObjectValue<'a> {
           return false;
         }
         may_shadow = true;
+      }
+      if object.prototype.get().may_have_unknown_accessors(analyzer) {
+        return true;
       }
       let ObjectPrototype::Custom(proto) = object.prototype.get() else { return false };
       object = proto;
@@ -86,11 +90,11 @@ impl<'a> ObjectValue<'a> {
     let (target_depth, is_exhaustive, mut non_det, deps) = self.prepare_mutation(analyzer, dep);
     let key_literals = key.get_literals(analyzer);
 
-    if is_exhaustive && key_literals.is_none()
-      || key_literals
-        .as_ref()
-        .is_some_and(|keys| keys.into_iter().any(|&k| self.needs_untracked_write(k.into())))
-    {
+    let untracked = match &key_literals {
+      Some(keys) => keys.into_iter().any(|&k| self.needs_untracked_write(analyzer, k.into())),
+      None => is_exhaustive || self.may_have_setters(analyzer),
+    };
+    if untracked {
       self.include(analyzer);
       return escaped::set_property(analyzer, dep, key, value);
     }

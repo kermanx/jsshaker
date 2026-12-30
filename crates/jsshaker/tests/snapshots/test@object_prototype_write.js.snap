@@ -1,0 +1,13 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/object_prototype_write.js
+---
+Object.prototype.run = () => log("called");
+({}).run();
+Object.defineProperty(Object.prototype, "value", { set(v) {
+	log(v);
+} });
+const item = Object.create(Object.prototype);
+item.value = 42;
+log(item.value ?? "missing");

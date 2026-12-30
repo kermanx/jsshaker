@@ -30,7 +30,11 @@ impl<'a> Builtins<'a> {
       "create" => self.create_object_create_impl(),
       "is" => self.create_object_is_impl(),
       "setPrototypeOf" => self.create_object_set_prototype_of_impl(),
-      "getPrototypeOf" => factory.pure_fn_returns_unknown,
+      "getPrototypeOf" => factory.implemented_builtin_fn("Object.getPrototypeOf", |analyzer, dep, this, args| {
+        let proto = args.get(analyzer, 0).as_object().and_then(|o| o.exposed_prototype(analyzer));
+        let result = analyzer.factory.pure_fn_returns_unknown.call(analyzer, dep, this, args);
+        analyzer.factory.computed(result, proto)
+      }),
       "defineProperties" => factory.implemented_builtin_fn("Object.defineProperties", escaped::builtin_call),
       "hasOwn" => self.create_object_has_own_impl(),
       "preventExtensions" => factory.implemented_builtin_fn("Object.preventExtensions", escaped::builtin_call),
@@ -55,7 +59,7 @@ impl<'a> Builtins<'a> {
 
       // Assign interleaves each source read with a write. A setter could
       // observe the order or change the next source property.
-      if target.as_object().is_none_or(|object| object.may_have_setters()) {
+      if target.as_object().is_none_or(|object| object.may_have_setters(analyzer)) {
         return escaped::builtin_call(analyzer, dep, this, args);
       }
 

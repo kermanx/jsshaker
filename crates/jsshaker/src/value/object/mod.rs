@@ -18,7 +18,10 @@ use super::{
   TypeofResult, ValueTrait, cacheable::Cacheable, escaped,
 };
 use crate::{
-  analyzer::{Analyzer, Factory, rw_tracking::ReadWriteTarget},
+  analyzer::{
+    Analyzer, Factory,
+    rw_tracking::{ReadWriteTarget, TrackReadCacheable},
+  },
   builtin_atom, builtin_string,
   builtins::BuiltinPrototype,
   dep::{Dep, DepAtom, DepCollector},
@@ -39,6 +42,26 @@ pub enum ObjectPrototype<'a> {
 }
 
 impl<'a> ObjectPrototype<'a> {
+  // A mutation through an alias of Object.prototype can install accessors
+  // on any ordinary object. Track the assumption for cached calls and replays.
+  fn may_have_unknown_accessors(self, analyzer: &mut Analyzer<'a>) -> bool {
+    match self {
+      Self::Custom(prototype) => return prototype.global_namespace,
+      Self::Builtin(_) => {}
+      _ => return false,
+    }
+    let object = analyzer.builtins.object_prototype;
+    if object.included.get() {
+      return true;
+    }
+    analyzer.track_read(
+      object.cf_scope.0,
+      ReadWriteTarget::ObjectAll(object.object_id()),
+      Some(TrackReadCacheable::InvalidatedBy(&object.included)),
+    );
+    false
+  }
+
   fn include(&self, analyzer: &mut Analyzer<'a>) {
     match self {
       ObjectPrototype::ImplicitOrNull => {}
