@@ -33,6 +33,11 @@ impl<'a> Analyzer<'a> {
       // the throw.
       let target_depth = self.scoping.try_catch_depth.unwrap_or(0);
       self.exit_to_impl(target_depth, self.scoping.cf.stack_len(), false, exit_dep);
+      // Without a handler the throw itself is observable, even at the
+      // end of a program with no later effects to retain its dependencies.
+      if target_depth == 0 {
+        self.global_effect();
+      }
     }
   }
 }

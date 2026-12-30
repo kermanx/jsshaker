@@ -220,6 +220,13 @@ impl<'a> Analyzer<'a> {
 
       // Update exited state
       if must_exit {
+        // A return stops at its own function. An exit that crosses it also
+        // stops the caller, which a cached return value cannot reproduce.
+        if depth > target_depth
+          && let Some(cache) = cf_scope.fn_cache_tracking_data_mut()
+        {
+          *cache = Default::default();
+        }
         let non_det = cf_scope.non_det();
         cf_scope.update_exited(Some(true), acc_dep);
 

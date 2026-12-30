@@ -438,3 +438,40 @@ fn retry_does_not_invalidate_every_prototype_reader_again() {
   if ({}.active) visit6({ value: id });
   ");
 }
+
+#[test]
+fn throwing_calls_exit_each_caller() {
+  assert_snapshot!(cached(
+    "function stop(){throw 1} const run=()=>stop();
+     try{run()}catch{} try{run();unreachable()}finally{cleanup()}"
+  ), @r#"hits: 0
+function stop() {
+	throw 1;
+}
+const run = () => stop();
+try {
+	run();
+} finally {
+	cleanup();
+}"#);
+  assert_snapshot!(cached(
+    "function read(){null.value}
+     function safe(){try{read()}catch{log()}}
+     safe(); safe(); try{read();unreachable()}catch{}"
+  ), @r#"hits: 1
+function read() {
+	null.value;
+}
+function safe() {
+	try {
+		read();
+	} catch {
+		log();
+	}
+}
+safe();
+safe();
+try {
+	read();
+} catch {}"#);
+}
