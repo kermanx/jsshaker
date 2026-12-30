@@ -1,0 +1,15 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/script_global_alias.js
+---
+// @script
+var value;
+value = 2;
+log(1, 2);
+function next() {
+	return "old";
+}
+const root = globalThis;
+root.next = () => "new";
+log(next());

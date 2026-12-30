@@ -1,0 +1,9 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/script_redeclaration.js
+---
+// @script
+var Math, undefined = 5;
+globalThis.local = 4;
+log(typeof Math, undefined, 3);
