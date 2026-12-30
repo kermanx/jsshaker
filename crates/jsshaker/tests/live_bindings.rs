@@ -624,7 +624,10 @@ fn implicit_super_forwards_values_across_modules() {
        export function make() { return class extends Base {} }",
     )],
   );
-  let log =
-    result.codegen_return["dep.mjs"].code.lines().find(|line| line.contains("log(")).unwrap();
-  assert_snapshot!(log.trim(), @"log(ms);");
+  let call = result.codegen_return["entry.mjs"]
+    .code
+    .lines()
+    .find(|line| line.contains("new Derived("))
+    .unwrap();
+  assert_snapshot!(call.trim(), @"for (const Derived of choices) new Derived(12e4);");
 }
