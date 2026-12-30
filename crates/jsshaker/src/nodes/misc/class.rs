@@ -150,7 +150,9 @@ impl<'a> Analyzer<'a> {
         } else {
           instance_scope
         }));
+        // A comparison can observe the method without ever calling its body.
         let value = self.exec_function(&node.value);
+        let value = self.factory.computed(value, AstKind2::PropertyKey(&node.key));
         self.add_assoc_dep(AstKind2::FormalParameters(&node.value.params), self.dep(key.unwrap()));
         self.replace_variable_scope(Some(class_scope));
         if node.r#static {
