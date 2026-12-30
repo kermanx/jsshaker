@@ -9,3 +9,6 @@ set();
 log(count);
 
 (function (a = expose(arguments), b = register(() => { x = 2; done(); }), x = 0) {})();
+
+let timer = delay && setTimeout(() => { timer = null; abort(); }, delay);
+const abort = () => log(timer);
