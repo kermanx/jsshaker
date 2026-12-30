@@ -1,0 +1,27 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/loose_null.js
+---
+const slot = { a: 0 };
+(function(target) {
+	const api = { a() {
+		log("read");
+	} };
+	{
+		target.a = api;
+	}
+})(slot);
+slot.a.a();
+const holder = { get a() {
+	log("get");
+	return;
+} };
+log((holder.a, false), false, (sideEffect(), true));
+export function check(value) {
+	return [
+		(value ?? {}) == null,
+		void 0 != value,
+		false
+	];
+}
