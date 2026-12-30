@@ -548,12 +548,6 @@ impl<'a> FunctionValue<'a> {
     {
       return false;
     }
-    // Hot calls from different sites share the receiver. Widen their
-    // arguments uniformly so the first site's literals cannot select the
-    // only summary and force later calls to expose the whole object.
-    if !RECURSIVE {
-      args.source = None;
-    }
     // Match the inputs that wrap::<true> keeps precise. Fully widened
     // arguments can share a tracker even across different call sites.
     let arity = args.elements.len();

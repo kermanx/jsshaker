@@ -539,7 +539,7 @@ fn repeated_calls_are_independent_of_sibling_cache_hits() {
 
 #[test]
 fn hot_calls_only_keep_observed_instance_fields() {
-  let grid = |init: &str, fill: &str, read: &str| {
+  let grid = |fill: &str| {
     // The ninth call reaches the same site through two common callers.
     let calls = (0..9).map(|i| format!("block({i});")).collect::<String>();
     let source = format!(
@@ -548,18 +548,22 @@ fn hot_calls_only_keep_observed_instance_fields() {
          set(v,d) {{ this.used=v+d }}
        }}
        function run() {{
-         {init}
          function fill(n) {{ {fill} }}
          function row(n) {{ fill(n) }}
          function block(n) {{ row(n) }}
-         {calls} {read}
+         {calls}
        }}
        publish(run)"
     );
     let (code, _) = shake(&source, true, true);
     code.split_once("function run").unwrap().0.trim().to_owned()
   };
-  let update = |ops| grid("const g=new Grid(0);", ops, "log(g.used)");
+  assert_snapshot!(grid("const g=new Grid(n);log(g.used)"), @"class Grid {
+	constructor(x) {
+		this.a = x;
+	}
+}");
+  let update = |ops| grid(&format!("const g=new Grid(0);{ops};log(g.used)"));
   let first = update("g.set(n,1);g.set(n,2)");
   assert_eq!(first, update("g.set(n,2);g.set(n,1)"));
   assert_snapshot!(first, @"class Grid {
@@ -568,11 +572,6 @@ fn hot_calls_only_keep_observed_instance_fields() {
 	}
 	b(v, d) {
 		this.a = v + d;
-	}
-}");
-  assert_snapshot!(grid("", "const g=new Grid(n);log(g.used)", ""), @"class Grid {
-	constructor(x) {
-		this.a = x;
 	}
 }");
 }

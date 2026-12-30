@@ -184,7 +184,7 @@ impl<'a> FunctionValue<'a> {
     // Alternatives can reach the same helper through common wrappers.
     // A conflict replay must not spend the original arm's budget again.
     let calls = &analyzer.scoping.call;
-    let (arm, owner) = match analyzer.dispatch_arm {
+    let (arm, mut owner) = match analyzer.dispatch_arm {
       Some((depth, replay)) if base.is_some() && (root..calls.len()).contains(&depth) => {
         let arm = calls[depth].callee.into_node().into();
         // Async tasks may replay without their original caller. Charge
@@ -229,18 +229,22 @@ impl<'a> FunctionValue<'a> {
         }
       }
     }
-    // A fresh instance belongs to the invocation that allocates it.
-    // Nested allocations still share the callback's budget: starting
-    // a separate one at every level would expand whole constructor trees.
-    let owner = if IS_CTOR
-      && base.is_some()
-      && !summarize
-      && !calls[root..].iter().any(|s| matches!(s.callsite, AstKind2::NewExpression(_)))
-    {
-      calls.len() - 1
-    } else {
-      owner
+    // Calls on objects allocated in this invocation cannot share a receiver
+    // with sibling invocations. Keep their budget with the allocating caller.
+    // Do not renew it on consecutive local receivers: a chain of factories
+    // or constructors could otherwise expand a whole tree of fresh objects.
+    let caller = calls.len() - 1;
+    let local = |value: Entity<'a>, frame: usize| {
+      value.as_object().is_some_and(|object| {
+        analyzer.find_first_different_cf_scope(object.cf_scope.0) > calls[frame].cf_scope_depth
+      })
     };
+    if base.is_some() && !summarize && caller > root && local(this, caller) {
+      let outer = analyzer.scoping.variable.get(calls[caller].body_variable_scope).this;
+      if !outer.is_some_and(|receiver| local(receiver, caller - 1)) {
+        owner = caller;
+      }
+    }
     let site = analyzer.specializations(owner).entry(key).or_default();
     if !summarize && site.count < MAX_SPECIALIZATIONS {
       site.count += 1;
