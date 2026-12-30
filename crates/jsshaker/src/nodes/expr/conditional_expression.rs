@@ -45,7 +45,7 @@ impl<'a> Analyzer<'a> {
       analyzer.factory.computed(value, conditional_dep)
     };
 
-    match (maybe_true, maybe_false) {
+    let value = match (maybe_true, maybe_false) {
       (true, false) => exec_consequent(self),
       (false, true) => exec_alternate(self),
       (true, true) => {
@@ -54,7 +54,8 @@ impl<'a> Analyzer<'a> {
         self.factory.union((v1, v2))
       }
       _ => unreachable!("Conditional expression should have at least one possible branch"),
-    }
+    };
+    self.join_conditional_value(AstKind2::ConditionalExpression(node), value)
   }
 }
 

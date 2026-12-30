@@ -1,0 +1,18 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/shared_conditional_value.js
+---
+function store(setup) {
+	const value = setup ? void 0 : input;
+	return () => setup ? start(void 0) : log(value);
+}
+globalThis.first = store(true);
+globalThis.second = store(false);
+function read(options) {
+	effect();
+	const { a: name } = options || {};
+	return name;
+}
+read();
+log(read({ a: input }));
