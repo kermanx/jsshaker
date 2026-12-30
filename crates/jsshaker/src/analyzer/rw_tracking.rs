@@ -134,12 +134,18 @@ impl<'a> Analyzer<'a> {
   }
 
   /// Invalidate summaries without asking an already exhausted loop to run again.
-  pub fn invalidate_fn_cache_since(&mut self, depth: usize) {
+  /// Returns whether an enclosing callback can run again.
+  pub fn invalidate_fn_cache_since(&mut self, depth: usize) -> bool {
+    let mut register = false;
     for scope in self.scoping.cf.iter_stack_mut().skip(depth) {
       if let Some(data) = scope.fn_cache_tracking_data_mut() {
         *data = Default::default();
       }
+      if let Some(data) = scope.exhaustive_data_mut() {
+        register |= data.register;
+      }
     }
+    register
   }
 
   /// Returns `Some` for exhaustive write tracking, `Some(true)` if exhausted_forever
