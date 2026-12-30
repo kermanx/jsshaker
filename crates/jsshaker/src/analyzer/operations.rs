@@ -20,11 +20,24 @@ impl<'a> Analyzer<'a> {
       return (Some(v), m);
     }
 
-    if lhs.test_nullish() == Some(true) && rhs.test_nullish() == Some(true) {
-      return (Some(true), None);
+    // Loose equality with null or undefined does not coerce the other
+    // operand. A non-nullish HTMLDDA object is falsy and has typeof
+    // "undefined", so don't refine an unknown value after ?? alone.
+    let other = if lhs.test_nullish() == Some(true) {
+      rhs
+    } else if rhs.test_nullish() == Some(true) {
+      lhs
+    } else {
+      return (None, None);
+    };
+    if other.test_truthy() == Some(true) {
+      return (Some(false), None);
     }
-
-    (None, None)
+    let eq = other.test_nullish();
+    if eq == Some(false) && other.test_typeof().contains(TypeofResult::Undefined) {
+      return (None, None);
+    }
+    (eq, None)
   }
 
   pub fn op_loose_neq(
