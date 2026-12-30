@@ -7,7 +7,7 @@ use crate::{
   analyzer::rw_tracking::{ReadWriteTarget, TrackReadCacheable},
   dep::{AssocDepMap, Dep, DepAtom, EntityTrackerDep},
   entity::Entity,
-  scope::VariableScopeId,
+  scope::{VariableScopeId, call_scope::CallScope},
   utils::CalleeInstanceId,
   value::{ArgumentsValue, LiteralValue, TypeofResult, cacheable::Cacheable, call::FnCallInfo},
 };
@@ -41,7 +41,7 @@ fn linked_input<'a>(analyzer: &Analyzer<'a>, entity: Entity<'a>) -> Entity<'a> {
   }
 }
 
-type GuardedReads<'a> = allocator::Vec<'a, (ReadWriteTarget<'a>, &'a Cell<bool>)>;
+type GuardedReads<'a> = allocator::Vec<'a, (ReadWriteTarget<'a>, &'a Cell<bool>, usize)>;
 
 type FnReads<'a> =
   allocator::HashMap<'a, (VariableScopeId, SymbolId), (Entity<'a>, EntityTrackerDep)>;
@@ -53,6 +53,7 @@ pub enum FnCacheTrackingData<'a> {
   Tracked {
     reads: FnReads<'a>,
     guards: GuardedReads<'a>,
+    call_depth: usize,
     first_function: CalleeInstanceId,
     first_symbol: SymbolId,
   },
@@ -68,6 +69,7 @@ impl<'a> FnCacheTrackingData<'a> {
       Self::Tracked {
         reads: allocator::HashMap::new_in(analyzer.allocator),
         guards: allocator::Vec::new_in(analyzer.allocator),
+        call_depth: analyzer.scoping.call.len(),
         first_function: analyzer.factory.next_instance_id(),
         first_symbol: analyzer.symbol_registry.next_symbol_id(),
       }
@@ -82,15 +84,32 @@ impl<'a> FnCacheTrackingData<'a> {
     target: ReadWriteTarget<'a>,
     cacheable: Option<TrackReadCacheable<'a>>,
     tracker_dep: &mut Option<EntityTrackerDep>,
+    calls: &[CallScope<'a>],
   ) {
-    let Self::Tracked { reads, guards, .. } = self else {
+    let Self::Tracked { reads, guards, call_depth, .. } = self else {
       return;
     };
     match (target, cacheable) {
       (_, Some(TrackReadCacheable::Immutable)) => {}
+      (
+        ReadWriteTarget::FunctionBody(id),
+        Some(TrackReadCacheable::Callee { registered, depth }),
+      ) => {
+        // A cache hit can stand for several nested activations. Sibling
+        // calls share the maximum depth required by any one path.
+        let active = calls[*call_depth..].iter().filter(|c| c.callee.instance_id == id).count();
+        let required = active + depth;
+        if let Some((_, _, previous)) =
+          guards.iter_mut().find(|(_, flag, _)| std::ptr::eq(*flag, registered))
+        {
+          *previous = (*previous).max(required);
+        } else {
+          guards.push((target, registered, required));
+        }
+      }
       (target, Some(TrackReadCacheable::InvalidatedBy(changed))) => {
-        if !guards.iter().any(|&(_, flag)| std::ptr::eq(flag, changed)) {
-          guards.push((target, changed));
+        if !guards.iter().any(|&(_, flag, _)| std::ptr::eq(flag, changed)) {
+          guards.push((target, changed, 0));
         }
       }
       (
@@ -302,7 +321,20 @@ impl<'a> FnCache<'a> {
       return None;
     };
 
-    let compatible = cached.guards.iter().all(|(_, changed)| !changed.get())
+    // A shallow caller can cache a wrapper that would hit the recursion
+    // limit on the current stack. Revisit it with the remaining allowance.
+    let start = analyzer.callback_base.unwrap_or(0).max(analyzer.widening_base);
+    let calls = &analyzer.scoping.call[start..];
+    let limit = analyzer.config.max_recursion_depth.max(1);
+    let valid_guards = cached.guards.iter().all(|&(target, changed, depth)| {
+      if changed.get() {
+        return false;
+      }
+      let ReadWriteTarget::FunctionBody(id) = target else { return true };
+      calls.len() + depth <= limit
+        || calls.iter().filter(|c| c.callee.instance_id == id).count() + depth <= limit
+    });
+    let compatible = valid_guards
       && cached.reads.iter().all(|(&(scope, symbol), &(last_value, _))| {
         let variable = analyzer.scoping.variable.get(scope).variables[&symbol].borrow();
         variable.exhausted.is_none()
@@ -333,12 +365,14 @@ impl<'a> FnCache<'a> {
 
     // Register reads only after validating the entire entry. A hit is still a
     // read for enclosing summaries and loops, even if its value is unchanged.
-    for &(target, changed) in &cached.guards {
-      analyzer.track_read(
-        analyzer.factory.root_cf_scope.unwrap(),
-        target,
-        Some(TrackReadCacheable::InvalidatedBy(changed)),
-      );
+    for &(target, changed, depth) in &cached.guards {
+      let read = match target {
+        ReadWriteTarget::FunctionBody(_) => {
+          TrackReadCacheable::Callee { registered: changed, depth }
+        }
+        _ => TrackReadCacheable::InvalidatedBy(changed),
+      };
+      analyzer.track_read(analyzer.factory.root_cf_scope.unwrap(), target, Some(read));
     }
     let mut replay = Vec::new();
     for (&(scope, symbol), &(last_value, tracker)) in &cached.reads {
@@ -411,7 +445,7 @@ impl<'a> FnCache<'a> {
     has_global_effects: bool,
     fn_name: &str,
   ) {
-    let FnCacheTrackingData::Tracked { reads, guards, first_function, first_symbol } =
+    let FnCacheTrackingData::Tracked { reads, guards, first_function, first_symbol, .. } =
       tracking_data
     else {
       if let Some(stats) = &analyzer.fn_stats {
