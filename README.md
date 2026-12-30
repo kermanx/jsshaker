@@ -239,6 +239,8 @@ Large ES modules can also reuse distant string literals and property names throu
 
 For large ES modules with similar immediately invoked function expressions in top-level declarations, advanced mode can group the function literals in private constants. Calls and their arguments stay in place. This can improve gzip compression. Uncompressed output can grow, and some functions may stay in memory longer.
 
+Advanced mode can also move similar module-level function declarations closer together and place callback arguments of top-level initializers in private arrays. Every function stays distinct. Callback objects may be allocated earlier, and each argument reads a slot in the array.
+
 In large ES modules, advanced mode can store tables with increasing integer keys and repetitive, fixed-width numeric rows by column. A private helper rebuilds the ordinary objects and distinct arrays at module initialization. This adds a loop, temporary storage and ES2018 object spread syntax.
 
 For adjacent properties containing a dense string-to-integer index and a full or partial inverse, advanced mode can store the strings once. A private helper recreates both objects during module initialization using a loop and ES2018 object spread.
