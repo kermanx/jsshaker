@@ -16,28 +16,27 @@ pub struct PendingSetter<'a> {
 }
 
 impl<'a> ObjectValue<'a> {
-  pub(crate) fn may_have_setters(&self, analyzer: &mut Analyzer<'a>) -> bool {
+  fn prototype_chain(&'a self) -> impl Iterator<Item = &'a Self> {
+    std::iter::successors(Some(self), |object| match object.prototype.get() {
+      ObjectPrototype::Custom(next) => Some(next),
+      _ => None,
+    })
+  }
+
+  pub(crate) fn may_have_setters(&'a self, analyzer: &mut Analyzer<'a>) -> bool {
     let has_setter = |property: &ObjectProperty<'a>| {
       property
         .possible_values
         .iter()
         .any(|v| matches!(v, ObjectPropertyValue::Property(_, Some(_))))
     };
-    let mut object = self;
-    loop {
-      if object.prototype.get().may_have_unknown_accessors(analyzer)
+    self.prototype_chain().any(|object| {
+      object.prototype.get().may_have_unknown_accessors(analyzer)
+        || matches!(object.prototype.get(), ObjectPrototype::Unknown(_))
         || has_setter(&object.unknown.borrow())
         || object.rest.as_ref().is_some_and(|rest| has_setter(&rest.borrow()))
         || object.keyed.borrow().values().any(has_setter)
-      {
-        return true;
-      }
-      match object.prototype.get() {
-        ObjectPrototype::Custom(proto) => object = proto,
-        ObjectPrototype::Unknown(_) => return true,
-        _ => return false,
-      }
-    }
+    })
   }
 
   // An assignment rejected by an own or inherited descriptor can throw in
@@ -45,10 +44,13 @@ impl<'a> ObjectValue<'a> {
   // An optional descriptor or deletion above a setter also affects which
   // object receives the write. Preserve that lookup instead of installing
   // a definite own field before the prototype chain has been consulted.
-  fn needs_untracked_write(&self, analyzer: &mut Analyzer<'a>, key: PropertyKeyValue<'a>) -> bool {
-    let mut object = self;
+  fn needs_untracked_write(
+    &'a self,
+    analyzer: &mut Analyzer<'a>,
+    key: PropertyKeyValue<'a>,
+  ) -> bool {
     let mut may_shadow = false;
-    loop {
+    for object in self.prototype_chain() {
       if let Some(property) = object.keyed.borrow().get(&key) {
         if property.possible_values.iter().any(|v| {
           matches!(v, ObjectPropertyValue::Field(_, true) | ObjectPropertyValue::Property(_, None))
@@ -64,9 +66,8 @@ impl<'a> ObjectValue<'a> {
       if object.prototype.get().may_have_unknown_accessors(analyzer) {
         return true;
       }
-      let ObjectPrototype::Custom(proto) = object.prototype.get() else { return false };
-      object = proto;
     }
+    false
   }
 
   pub fn set_property(
@@ -239,11 +240,14 @@ impl<'a> ObjectValue<'a> {
       // Calling a setter depends on its lookup, but need not change the receiver.
       analyzer.track_read(self.cf_scope.0, ReadWriteTarget::ObjectAll(self.object_id()), None);
       let non_det = non_det || setters.len() > 1 || setters[0].non_det;
-      analyzer.push_cf_scope_with_deps(
-        CfScopeKind::Dependent,
-        analyzer.factory.vec1(analyzer.dep((dep, key))),
-        non_det,
-      );
+      // The lookup may require a previous prototype assignment.
+      let mut deps = analyzer.factory.vec1(analyzer.dep((dep, key)));
+      for owner in self.prototype_chain() {
+        if let Some(dep) = owner.unknown.borrow_mut().non_existent.collect(analyzer.factory) {
+          deps.push(dep);
+        }
+      }
+      analyzer.push_cf_scope_with_deps(CfScopeKind::Dependent, deps, non_det);
       for s in setters {
         analyzer.cf_scope_mut().exited = if non_det { None } else { Some(false) };
         s.setter.call_as_setter(analyzer, s.dep, self.into(), non_mangable_value);
@@ -372,8 +376,8 @@ impl<'a> ObjectValue<'a> {
     (target_depth, exhaustive, non_det, deps)
   }
 
-  pub fn set_prototype_from_value(
-    &self,
+  fn set_prototype_from_value(
+    &'a self,
     analyzer: &mut Analyzer<'a>,
     non_det: bool,
     dep: Dep<'a>,
@@ -384,6 +388,15 @@ impl<'a> ObjectValue<'a> {
     let depth = analyzer.find_first_different_cf_scope_for_object(self.cf_scope);
     analyzer.track_write(depth, target);
     analyzer.request_exhaustive_callbacks(target);
+    // An existing child can expose the change. Frozen targets and cyclic
+    // links can throw, and the analysis graph must itself remain acyclic.
+    if self.included_as_prototype.get()
+      || self.non_configurable_dep.get().is_some()
+      || value.as_object().is_some_and(|p| p.prototype_chain().any(|o| std::ptr::eq(o, self)))
+    {
+      self.include(analyzer);
+      return escaped::set_property(analyzer, dep, key, value);
+    }
     if analyzer.config.precise_dynamic_prototype {
       self.set_prototype(ObjectPrototype::Unknown(analyzer.factory.no_dep));
       return escaped::set_property(analyzer, dep, key, value);

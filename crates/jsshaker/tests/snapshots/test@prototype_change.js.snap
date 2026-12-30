@@ -1,0 +1,24 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/prototype_change.js
+---
+const box = {};
+Object.setPrototypeOf(box, { get a() {
+	log("get");
+	return;
+} });
+log((box.a, 3));
+const target = {};
+target.__proto__ = { set write(__unused_BD87) {
+	log(4);
+} };
+target.write = 4;
+const item = { __proto__: { get value() {
+	log("old");
+} } };
+if (flag) Object.setPrototypeOf(item, null);
+item.value;
+const base = {};
+expose(Object.create(base));
+Object.setPrototypeOf(base, { visible: 1 });

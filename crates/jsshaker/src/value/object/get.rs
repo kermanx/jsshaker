@@ -96,6 +96,9 @@ impl<'a> ObjectValue<'a> {
       exhaustive_deps = None;
     }
 
+    // Calling an inherited getter still depends on its lookup when the
+    // returned value is discarded or folded to a constant.
+    let lookup = analyzer.factory.dep_from_vec(context.extra_deps);
     if !context.getters.is_empty() {
       let non_det = check_rest || !context.values.is_empty() || context.getters.len() > 1;
       analyzer.push_cf_scope_with_deps(
@@ -105,11 +108,7 @@ impl<'a> ObjectValue<'a> {
       );
       for getter in context.getters {
         analyzer.cf_scope_mut().exited = if non_det { None } else { Some(false) };
-        context.values.push(getter.call_as_getter(
-          analyzer,
-          analyzer.factory.no_dep,
-          context.this.into(),
-        ));
+        context.values.push(getter.call_as_getter(analyzer, lookup, context.this.into()));
       }
       analyzer.pop_cf_scope();
     }
@@ -134,11 +133,9 @@ impl<'a> ObjectValue<'a> {
       .unwrap_or(analyzer.factory.undefined);
     if context.mangable {
       // The key expression's dependencies are needed even without a matching own property.
-      analyzer
-        .factory
-        .computed(value, (context.extra_deps, dep, key.get_shallow_dep(analyzer.factory)))
+      analyzer.factory.computed(value, (lookup, dep, key.get_shallow_dep(analyzer.factory)))
     } else {
-      analyzer.factory.computed(value, (context.extra_deps, dep, key))
+      analyzer.factory.computed(value, (lookup, dep, key))
     }
   }
 
