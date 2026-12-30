@@ -1,0 +1,13 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/optional_chain_inputs.js
+---
+function listen(callback, target, event) {
+	on(event, () => {
+		callback?.();
+		target?.[key()];
+	});
+}
+listen(void 0, element, "leave");
+listen(handler, null, "enter");
