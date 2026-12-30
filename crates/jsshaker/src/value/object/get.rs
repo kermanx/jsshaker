@@ -1,5 +1,3 @@
-use oxc::allocator;
-
 use super::ObjectValue;
 use crate::{
   analyzer::{
@@ -127,10 +125,7 @@ impl<'a> ObjectValue<'a> {
       analyzer.track_read(self.cf_scope.0, ReadWriteTarget::ObjectAll(self.object_id()), cacheable);
     }
 
-    let value = analyzer
-      .factory
-      .try_union(allocator::Vec::from_iter_in(context.values.iter().copied(), analyzer.allocator))
-      .unwrap_or(analyzer.factory.undefined);
+    let value = analyzer.factory.try_union(context.values).unwrap_or(analyzer.factory.undefined);
     if context.mangable {
       // The key expression's dependencies are needed even without a matching own property.
       analyzer.factory.computed(value, (lookup, dep, key.get_shallow_dep(analyzer.factory)))

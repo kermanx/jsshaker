@@ -365,12 +365,13 @@ impl<'a, V: UnionValues<'a> + Debug> UnionValue<'a, V> {
     analyzer: &mut Analyzer<'a>,
     run: impl Fn(&mut Analyzer<'a>, Entity<'a>) -> Entity<'a>,
   ) -> Entity<'a> {
-    let mut results = analyzer.factory.vec();
+    // Replays may append more results. Only the merged values need to live in the arena.
+    let mut results = Vec::with_capacity(self.values.len());
     self.dispatch_each(analyzer, |analyzer, value| results.push(run(analyzer, value)));
     if analyzer.analysis_aborted() {
       analyzer.factory.unknown
     } else {
-      analyzer.factory.union(results)
+      analyzer.factory.try_union(results).unwrap()
     }
   }
 
@@ -418,7 +419,7 @@ impl<'a, V: UnionValues<'a> + Debug> UnionValue<'a, V> {
     factory: &Factory<'a>,
     project: impl Fn(Entity<'a>) -> Option<Cacheable<'a>>,
   ) -> Option<Cacheable<'a>> {
-    let mut result = factory.vec();
+    let mut result = allocator::Vec::with_capacity_in(self.values.len(), factory.allocator);
     for value in self.values.iter() {
       result.push((project(value)?, SkipHashEq(value)));
     }
@@ -428,7 +429,7 @@ impl<'a, V: UnionValues<'a> + Debug> UnionValue<'a, V> {
 
 pub trait UnionValues<'a> {
   fn len(&self) -> usize;
-  type Iter<'b>: Iterator<Item = Entity<'a>>
+  type Iter<'b>: ExactSizeIterator<Item = Entity<'a>>
   where
     Self: 'b,
     'a: 'b;
@@ -532,12 +533,12 @@ impl<'a> UnionMerger<'a> {
     };
   }
 
-  pub fn merge<V: UnionValues<'a>>(factory: &Factory<'a>, values: V) -> Entity<'a> {
+  pub fn merge(factory: &Factory<'a>, values: impl Iterator<Item = Entity<'a>>) -> Entity<'a> {
     let mut merger = Self::default();
 
     let mut results = factory.vec();
 
-    for value in values.iter() {
+    for value in values {
       if let Some(key) = value.value.as_union_key(factory) {
         merger.add(key, value, factory);
       } else {

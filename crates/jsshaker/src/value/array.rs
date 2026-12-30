@@ -92,7 +92,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
 
     let dep = analyzer.dep((dep, key, self.deps(analyzer)));
     if let Some(key_literals) = key.get_literals(analyzer) {
-      let mut result = analyzer.factory.vec();
+      let mut result = allocator::Vec::with_capacity_in(key_literals.len(), analyzer.allocator);
       let mut rest_added = false;
       for &key_literal in &key_literals {
         match key_literal {

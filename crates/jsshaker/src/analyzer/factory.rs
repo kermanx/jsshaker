@@ -1,7 +1,4 @@
-use std::{
-  cell::{Cell, RefCell},
-  fmt::Debug,
-};
+use std::cell::{Cell, RefCell};
 
 use oxc::allocator::{self, Allocator};
 
@@ -232,16 +229,20 @@ impl<'a> Factory<'a> {
     }
   }
 
-  pub fn try_union<V: UnionValues<'a> + Debug + 'a>(&self, values: V) -> Option<Entity<'a>> {
+  pub fn try_union(
+    &self,
+    values: impl IntoIterator<Item = Entity<'a>, IntoIter: ExactSizeIterator>,
+  ) -> Option<Entity<'a>> {
+    let mut values = values.into_iter();
     match values.len() {
       0 => None,
-      1 => Some(values.iter().next().unwrap()),
+      1 => values.next(),
       _ => Some(UnionMerger::merge(self, values)),
     }
   }
 
-  pub fn union<V: UnionValues<'a> + Debug + 'a>(&self, values: V) -> Entity<'a> {
-    self.try_union(values).unwrap()
+  pub fn union<V: UnionValues<'a>>(&self, values: V) -> Entity<'a> {
+    self.try_union(values.iter()).unwrap()
   }
 
   pub fn optional_union(
@@ -256,7 +257,7 @@ impl<'a> Factory<'a> {
     }
   }
 
-  pub fn computed_union<V: UnionValues<'a> + Debug + 'a, T: DepTrait<'a> + 'a>(
+  pub fn computed_union<V: UnionValues<'a>, T: DepTrait<'a> + 'a>(
     &self,
     values: V,
     dep: T,

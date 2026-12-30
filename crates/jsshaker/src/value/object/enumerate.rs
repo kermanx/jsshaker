@@ -1,4 +1,3 @@
-use oxc::allocator;
 use rustc_hash::FxHashMap;
 
 use super::{ObjectValue, get::GetPropertyContext};
@@ -32,9 +31,7 @@ impl<'a> ObjectValue<'a> {
     if let Some(rest) = &self.rest {
       rest.borrow_mut().get_value(analyzer, &mut context);
     }
-    let unknown = analyzer
-      .factory
-      .try_union(allocator::Vec::from_iter_in(context.values.drain(..), analyzer.allocator));
+    let unknown = analyzer.factory.try_union(context.values.drain(..));
 
     let mut known = FxHashMap::default();
     let mangable = self.is_mangable();
@@ -49,10 +46,7 @@ impl<'a> ObjectValue<'a> {
         PropertyKeyValue::Symbol(id) => analyzer.factory.symbol(id),
       });
       property.get_value(analyzer, &mut context);
-      if let Some(value) = analyzer
-        .factory
-        .try_union(allocator::Vec::from_iter_in(context.values.drain(..), analyzer.allocator))
-      {
+      if let Some(value) = analyzer.factory.try_union(context.values.drain(..)) {
         known.insert(key, (property.definite, key_entity, value));
       }
     }
