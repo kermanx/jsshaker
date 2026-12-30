@@ -8,6 +8,12 @@ use crate::{
 
 pub fn create_function_prototype<'a>(factory: &'a Factory<'a>) -> BuiltinPrototype<'a> {
   init_prototype!("Function", create_object_prototype(factory), {
+    "toString": factory.implemented_builtin_fn("Function::toString", |analyzer, dep, this, args| {
+      if this.test_typeof() != TypeofResult::Function {
+        return analyzer.factory.unknown.call(analyzer, dep, this, args);
+      }
+      analyzer.factory.pure_fn_returns_string.call(analyzer, dep, this, args)
+    }),
     "apply": factory.implemented_builtin_fn("Function::apply", |analyzer, dep, this, args| {
       // Validate the receiver before reading any array-like getters.
       if this.test_typeof() != TypeofResult::Function {
