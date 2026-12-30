@@ -13,19 +13,35 @@ impl<'a> Analyzer<'a> {
     let lhs = self.exec_expression(&node.left);
     let rhs = self.exec_expression(&node.right);
 
-    if node.operator == BinaryOperator::Instanceof {
-      // Looking up or calling @@hasInstance can have effects, and the hook
-      // can inspect or override the result for any LHS value.
-      self.include(AstKind2::BinaryExpression(node));
-      lhs.include(self);
-      rhs.include(self);
-      self.global_effect();
+    let dep = AstKind2::BinaryExpression(node);
+    let op = node.operator;
+    if op == BinaryOperator::In {
+      rhs.observe_property_query(self, (dep, lhs), PropertyQuery::In);
+    }
+    let value = self.op_binary(op, lhs, rhs);
+    if matches!(
+      op,
+      BinaryOperator::In | BinaryOperator::StrictEquality | BinaryOperator::StrictInequality
+    ) {
+      return value;
     }
 
-    if node.operator == BinaryOperator::In {
-      rhs.observe_property_query(self, (AstKind2::BinaryExpression(node), lhs), PropertyQuery::In);
+    if op == BinaryOperator::Instanceof
+      || self.binary_coercion_has_effects(
+        op,
+        self.coercion_operand(&node.left, lhs),
+        self.coercion_operand(&node.right, rhs),
+      )
+    {
+      self.include((dep, lhs, rhs));
+      self.global_effect();
+    } else if self.config.advanced {
+      // Another call can keep the operator. Dropping a safe argument may
+      // turn 1n / x into 1n / undefined in the shared body.
+      self.add_callsite_value_dep(dep, value);
+      return self.factory.computed(value, dep);
     }
-    self.op_binary(node.operator, lhs, rhs)
+    value
   }
 }
 
@@ -37,9 +53,7 @@ impl<'a> Transformer<'a> {
   ) -> Option<Expression<'a>> {
     let BinaryExpression { span, operator, left, right } = node;
 
-    let need_val = need_val
-      || (matches!(*operator, BinaryOperator::In | BinaryOperator::Instanceof)
-        && self.is_included(AstKind2::BinaryExpression(node)));
+    let need_val = need_val || self.is_included(AstKind2::BinaryExpression(node));
     let left = self.transform_expression(left, need_val);
     let right = self.transform_expression(right, need_val);
 

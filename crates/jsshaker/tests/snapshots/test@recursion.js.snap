@@ -15,12 +15,12 @@ export function simple() {
 	return main(1);
 }
 export function complex1() {
-	function main(a) {
+	function main(a, b) {
 		console.log(a);
-		return () => g(a);
+		return () => g(a, b);
 	}
-	function g(a) {
-		return () => main(a + 1);
+	function g(a, b) {
+		return () => main(a + 1, b * 2);
 	}
 	t = main(1);
 }

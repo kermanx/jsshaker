@@ -1,7 +1,7 @@
 ---
-source: src/tests/mod.rs
-expression: tree_shake(input)
-input_file: src/tests/fixtures/switch_statement.js
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/switch_statement.js
 ---
 export function main() {
 	switch (1) {
@@ -27,7 +27,7 @@ export function main() {
 			break;
 			effect3();
 	}
-	unknown;
+	"1" + unknown;
 	switch (unknown) {
 		default:
 		case "a": console.log("a");

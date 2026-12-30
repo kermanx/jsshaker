@@ -9,7 +9,7 @@ import unused2 from "default-export-unused";
 import de from "default-export";
 export * as ns from "export-all";
 export function f0() {
-	unused, unused2;
+	unused + unused2;
 	foo(() => 1);
 	return de + "1";
 }

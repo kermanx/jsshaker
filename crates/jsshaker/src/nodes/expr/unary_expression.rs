@@ -9,8 +9,12 @@ use oxc::{
 use oxc_ecmascript::ToInt32;
 
 use crate::{
-  analyzer::Analyzer, ast::AstKind2, build_effect, entity::Entity, transformer::Transformer,
-  value::LiteralValue,
+  analyzer::Analyzer,
+  ast::AstKind2,
+  build_effect,
+  entity::Entity,
+  transformer::Transformer,
+  value::{LiteralValue, TypeofResult},
 };
 
 impl<'a> Analyzer<'a> {
@@ -20,6 +24,22 @@ impl<'a> Analyzer<'a> {
     }
 
     let argument = self.exec_expression(&node.argument);
+
+    if matches!(
+      node.operator,
+      UnaryOperator::UnaryPlus | UnaryOperator::UnaryNegation | UnaryOperator::BitwiseNot
+    ) {
+      let ty = self.coercion_operand(&node.argument, argument).test_typeof();
+      if argument.test_nullish() != Some(true)
+        && (ty.intersects(TypeofResult::Object | TypeofResult::Function | TypeofResult::Symbol)
+          || (node.operator == UnaryOperator::UnaryPlus && ty.contains(TypeofResult::BigInt)))
+      {
+        self.include((AstKind2::UnaryExpression(node), argument));
+        self.global_effect();
+      } else if self.config.advanced {
+        self.add_callsite_value_dep(AstKind2::UnaryExpression(node), argument);
+      }
+    }
 
     match &node.operator {
       UnaryOperator::UnaryNegation => {
@@ -97,6 +117,7 @@ impl<'a> Transformer<'a> {
       return self.transform_delete_expression(node, need_val);
     }
 
+    let need_val = need_val || self.is_included(AstKind2::UnaryExpression(node));
     let transformed_argument =
       self.transform_expression(argument, need_val && *operator != UnaryOperator::Void);
 
