@@ -214,7 +214,7 @@ impl<'a> ValueTrait<'a> for FunctionValue<'a> {
   ) -> Option<(Dep<'a>, ObjectPrototype<'a>, ObjectPrototype<'a>)> {
     let prototype = self.get_prototype(analyzer, dep);
     Some((
-      dep,
+      prototype.get_shallow_dep(analyzer.factory),
       ObjectPrototype::Custom(self.statics),
       if let Some(prototype) = prototype.as_object() {
         ObjectPrototype::Custom(prototype)
