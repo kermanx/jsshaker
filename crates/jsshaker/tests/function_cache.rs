@@ -240,7 +240,7 @@ fn union_arguments_reuse_the_same_call_in_either_order() {
 function size(key) {
 	return key.length;
 }
-console.log(1, 1, size(c ? "A" : "CC"));"#);
+console.log((a, 1), (b, 1), size(c ? "A" : "CC"));"#);
 }
 
 #[test]
@@ -727,4 +727,23 @@ fn widened_calls_only_drop_unused_literal_results() {
 	sink(i);
 	return i > 4;
 }");
+}
+
+#[test]
+fn a_cached_global_probe_can_throw_after_the_host_changes() {
+  assert_snapshot!(cached(
+    "function probe() { Feature }
+     probe(); removeFeature();
+     try { probe() } catch (err) { report(err.name, typeof Feature) }"
+  ), @r#"hits: 1
+function probe() {
+	Feature;
+}
+probe();
+removeFeature();
+try {
+	probe();
+} catch (err) {
+	report(err.name, typeof Feature);
+}"#);
 }
