@@ -85,6 +85,10 @@ impl<'a, T: BuiltinFnImpl<'a>> ValueTrait<'a> for T {
     dep: Dep<'a>,
     key: Entity<'a>,
   ) -> Entity<'a> {
+    if super::may_be_restricted(analyzer, key, false) {
+      analyzer.include((dep, key));
+      analyzer.global_effect();
+    }
     // Object.prototype is non-writable and non-configurable. Reading this
     // slot still yields the same prototype after the constructor escapes.
     if self.name() == "Object" {
