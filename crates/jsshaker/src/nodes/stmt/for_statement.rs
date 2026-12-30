@@ -1,12 +1,30 @@
 use oxc::{
-  ast::ast::{ForStatement, ForStatementInit, Statement},
+  ast::ast::{ForStatement, ForStatementInit, Statement, VariableDeclarationKind},
   span::GetSpan,
 };
 
-use crate::{analyzer::Analyzer, ast::AstKind2, scope::CfScopeKind, transformer::Transformer};
+use crate::{
+  analyzer::Analyzer, ast::AstKind2, build_effect, scope::CfScopeKind, transformer::Transformer,
+};
 
 impl<'a> Analyzer<'a> {
+  fn for_initializer_captures_binding(&self, node: &ForStatement<'a>) -> bool {
+    let Some(ForStatementInit::VariableDeclaration(decl)) = &node.init else { return false };
+    let semantic = self.semantic();
+    decl.kind == VariableDeclarationKind::Let
+      && semantic.scoping().get_bindings(node.scope_id()).values().any(|&symbol| {
+        semantic.symbol_references(symbol).any(|reference| {
+          let usage = semantic.nodes().get_node(reference.node_id());
+          usage.scope_id() != node.scope_id() && decl.span.contains_inclusive(usage.span())
+        })
+      })
+  }
+
   pub fn exec_for_statement(&mut self, node: &'a ForStatement<'a>) {
+    let split = self.for_initializer_captures_binding(node);
+    if split {
+      self.push_variable_scope();
+    }
     if let Some(init) = &node.init {
       match init {
         ForStatementInit::VariableDeclaration(node) => {
@@ -19,6 +37,16 @@ impl<'a> Analyzer<'a> {
       }
     }
 
+    if split {
+      self.enter_for_iteration();
+    }
+    self.exec_for_iterations(node);
+    if split {
+      self.pop_variable_scope();
+    }
+  }
+
+  fn exec_for_iterations(&mut self, node: &'a ForStatement<'a>) {
     let dep = if let Some(test) = &node.test {
       let test = self.exec_expression(test).coerce_primitive(self);
       // Another call can retain this loop even when this call never enters it.
@@ -89,21 +117,32 @@ impl<'a> Transformer<'a> {
           .map(|inner| self.ast.statement_expression(inner.span(), inner)),
       });
 
-      let test = test
-        .as_ref()
-        .and_then(|test| self.transform_expression(test, false))
-        .map(|test| self.ast.statement_expression(test.span(), test));
+      let test = test.as_ref().and_then(|test| self.transform_expression(test, false));
 
       match (init, test) {
+        // Even a single test runs in a different environment from a let initializer.
+        (Some(Statement::VariableDeclaration(decl)), Some(test))
+          if decl.kind == VariableDeclarationKind::Let =>
+        {
+          let once =
+            build_effect!(self.ast, *span, test, self.ast.expression_boolean_literal(*span, false));
+          Some(self.ast.statement_for(
+            *span,
+            Some(ForStatementInit::VariableDeclaration(decl)),
+            once,
+            None,
+            self.ast.statement_empty(*span),
+          ))
+        }
         (Some(init), test) => {
           let mut statements = self.ast.vec_with_capacity(2);
           statements.push(init);
           if let Some(test) = test {
-            statements.push(test);
+            statements.push(self.ast.statement_expression(test.span(), test));
           }
           Some(self.ast.statement_block(*span, statements))
         }
-        (None, Some(test)) => Some(test),
+        (None, Some(test)) => Some(self.ast.statement_expression(test.span(), test)),
         (None, None) => None,
       }
     }
