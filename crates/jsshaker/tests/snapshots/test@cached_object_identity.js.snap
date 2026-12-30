@@ -1,0 +1,21 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/cached_object_identity.js
+---
+function same(value) {
+	return value === target;
+}
+const item = { a: effect() };
+const alias = item;
+log(same(item), same(alias));
+const box = { a() {
+	log(this === target);
+} };
+box.a();
+box.a();
+function forward(value) {
+	return value;
+}
+const obj = { visible: 2 };
+expose(forward(obj));

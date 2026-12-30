@@ -23,11 +23,14 @@ pub struct FnCachedInput<'a> {
 // Retain the new source without promoting a shallow use to a full escape.
 fn linked_input<'a>(analyzer: &Analyzer<'a>, entity: Entity<'a>) -> Entity<'a> {
   let ty = entity.test_typeof();
-  if ty == TypeofResult::Function
-    && matches!(entity.as_cacheable(analyzer.factory), Some(Cacheable::Function(_)))
+  if matches!(ty, TypeofResult::Function | TypeofResult::Object)
+    && matches!(
+      entity.as_cacheable(analyzer.factory),
+      Some(Cacheable::Function(_) | Cacheable::Object(_))
+    )
   {
-    // A hit on the same callable instance shares the original use of its
-    // value. Link the new source without publishing a directly called helper.
+    // Exact identity shares the original value's uses, including any
+    // escaping call. A new path to that value needs only its source.
     analyzer.factory.computed_unknown(entity.get_shallow_dep(analyzer.factory))
   } else if ty.intersects(TypeofResult::String) {
     // Equivalent strings already share spelling constraints.
