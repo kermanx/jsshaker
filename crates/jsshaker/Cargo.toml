@@ -39,6 +39,7 @@ regex = { workspace = true }
 rustc-hash = { workspace = true }
 line-index = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true, features = ["glob"] }

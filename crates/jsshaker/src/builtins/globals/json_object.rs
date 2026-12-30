@@ -2,7 +2,7 @@ use crate::{
   builtins::Builtins,
   entity::Entity,
   init_namespace,
-  value::{ObjectPropertyValue, ObjectPrototype},
+  value::{LiteralValue, ObjectPropertyValue, ObjectPrototype, escaped},
 };
 
 impl<'a> Builtins<'a> {
@@ -21,15 +21,24 @@ impl<'a> Builtins<'a> {
   }
 
   fn create_json_parse_impl(&self) -> Entity<'a> {
-    self.factory.implemented_builtin_fn("JSON.parse", |analyzer, dep, _, args| {
+    self.factory.implemented_builtin_fn("JSON.parse", |analyzer, dep, this, args| {
       let text = args.get(analyzer, 0);
       let reviver = args.get(analyzer, 1);
-      let deps = (dep, text, reviver);
-      if reviver.test_is_undefined() != Some(true) {
-        analyzer.include(deps);
-        analyzer.factory.unknown
+      // Discarding the result must still perform coercion, validation and reviver calls.
+      // IgnoredAny validates the syntax without materializing the parsed object.
+      if reviver.test_is_undefined() == Some(true)
+        && match text.get_literal(analyzer) {
+          Some(LiteralValue::String(s, _)) => {
+            serde_json::from_str::<serde::de::IgnoredAny>(s).is_ok()
+          }
+          Some(LiteralValue::Number(n)) => n.0.is_finite(),
+          Some(LiteralValue::Null | LiteralValue::Boolean(_) | LiteralValue::BigInt(_)) => true,
+          _ => false,
+        }
+      {
+        analyzer.factory.computed_unknown((dep, text, reviver))
       } else {
-        analyzer.factory.computed_unknown(deps)
+        escaped::builtin_call(analyzer, dep, this, args)
       }
     })
   }
