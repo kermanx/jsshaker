@@ -537,18 +537,16 @@ impl<'a> FunctionValue<'a> {
     analyzer.exec_included_fn(name, move |analyzer| {
       // Registration can precede execution. Use the stack of the actual invocation.
       let previous = analyzer.widening_base;
-      if fresh {
+      let parent = analyzer.specialization_base;
+      // A callback created within this activation can re-enter its creator
+      // through a fresh closure on each step. Share both bounds with it.
+      let local = parent.is_some_and(|root| {
+        self.created_in == Some(analyzer.scoping.call[root].body_variable_scope)
+      });
+      if fresh && !local {
         analyzer.widening_base = analyzer.scoping.call.len();
       }
-      let parent = analyzer.specialization_base;
-      // Only closures allocated by this activation can multiply its work.
-      // A pre-existing function can be published by several unrelated
-      // callbacks. It must get the same precision regardless of who ran first.
-      if escaped
-        && parent.is_none_or(|root| {
-          self.created_in != Some(analyzer.scoping.call[root].body_variable_scope)
-        })
-      {
+      if escaped && !local {
         analyzer.specialization_base = Some(analyzer.scoping.call.len());
       }
       let ret = self.call_impl::<false>(analyzer, analyzer.factory.no_dep, this, args, true);
