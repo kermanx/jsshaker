@@ -3,46 +3,14 @@ source: crates/jsshaker/tests/mod.rs
 expression: do_tree_shake(input)
 input_file: crates/jsshaker/tests/fixtures/hot_method_summary.js
 ---
-const steps = [
-	1,
-	2,
-	3,
-	4,
-	5,
-	6,
-	7,
-	8,
-	9,
-	10
-];
 const sink = { a(i, kind) {
 	if (i === 10) log(kind);
 } };
 function render() {
-	for (const i of steps) {
+	function row(i) {
 		sink.a(i, "first");
 		sink.a(i, "second");
 	}
+	row(9), row(10);
 }
 render();
-function testDelete() {
-	const item = { write(n) {
-		this.value = n;
-	} };
-	for (const i of steps) {
-		item.write(i);
-		if (i === 9) delete item.value;
-	}
-	log(item.value);
-}
-testDelete();
-function testFreeze() {
-	const target = { write(n) {
-		this.value = n;
-	} };
-	for (const i of steps) {
-		target.write(i);
-		if (i === 9) Object.freeze(target);
-	}
-}
-testFreeze();
