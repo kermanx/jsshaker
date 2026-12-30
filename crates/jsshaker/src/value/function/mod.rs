@@ -654,12 +654,6 @@ impl<'a> Analyzer<'a> {
     self.publication_base.max(self.callback_base.unwrap_or(0))
   }
 
-  // A published callback may run while its publisher is still on the stack.
-  // Only calls within this invocation count towards closure and cache depth.
-  fn widening_start(&self) -> usize {
-    self.recursion_start().max(self.widening_base)
-  }
-
   pub fn new_function(
     &mut self,
     node: CalleeNode<'a>,
@@ -692,7 +686,11 @@ impl<'a> Analyzer<'a> {
     let prototype = has_prototype.then(|| self.attach_prototype_object(function, node.into()));
 
     // A component can recursively create a fresh closure on every render.
-    let calls = &self.scoping.call[self.widening_start()..];
+    // An independent callback can interrupt an older call at this site.
+    // Closures created by that callback still share its recursion budget,
+    // even if one gets a fresh widening budget for its own arguments.
+    let owner = self.specialization_base.unwrap_or(0).min(self.widening_base);
+    let calls = &self.scoping.call[self.recursion_start().max(owner)..];
     let calls = calls.iter().rev().map(|scope| &scope.callee);
     let renders =
       self.builtins.react_data.render_stack.iter().rev().filter_map(|frame| frame.callee);
