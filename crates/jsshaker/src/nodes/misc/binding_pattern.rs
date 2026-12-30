@@ -208,12 +208,16 @@ impl<'a> Transformer<'a> {
       BindingPattern::ArrayPattern(node) => {
         let ArrayPattern { span, elements, rest } = node.as_ref();
 
-        let included = self.is_included(AstKind2::ArrayPattern(node));
+        let pattern = AstKind2::ArrayPattern(node);
+        let included = self.is_included(pattern);
+        let read_values = self.data.iterator_value_reads.contains(&pattern.into());
 
         let mut transformed_elements = self.ast.vec();
         for element in elements {
           transformed_elements.push(
-            element.as_ref().and_then(|element| self.transform_binding_pattern(element, false)),
+            element
+              .as_ref()
+              .and_then(|element| self.transform_binding_pattern(element, read_values)),
           );
         }
 

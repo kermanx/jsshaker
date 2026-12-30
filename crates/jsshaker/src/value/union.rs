@@ -157,6 +157,10 @@ impl<'a, V: UnionValues<'a> + Debug + 'a> ValueTrait<'a> for UnionValue<'a, V> {
     analyzer.factory.union(values)
   }
 
+  fn may_call_custom_iterator(&'a self) -> bool {
+    self.values.iter().any(|v| v.value.may_call_custom_iterator())
+  }
+
   fn iterate(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) -> AbstractIterator<'a> {
     let mut elements = Vec::new();
     let mut prefix_len = usize::MAX;

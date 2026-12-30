@@ -1,0 +1,17 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/iterator_binding_value.js
+---
+const iterable = { [Symbol.iterator]() {
+	return {
+		next: () => ({ get value() {
+			log("read");
+		} }),
+		return() {
+			log("close");
+			return {};
+		}
+	};
+} };
+const [, __unused_4D70] = iterable;

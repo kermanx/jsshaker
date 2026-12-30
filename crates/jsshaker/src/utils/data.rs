@@ -1,9 +1,10 @@
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::dep::DepAtom;
 
 #[derive(Default)]
 pub struct ExtraData {
+  pub(crate) iterator_value_reads: FxHashSet<DepAtom>,
   pub(crate) statement_vecs: FxHashMap<DepAtom, StatementVecData>,
   pub(crate) do_while: FxHashMap<DepAtom, DoWhileData>,
 }

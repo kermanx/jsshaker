@@ -330,7 +330,13 @@ impl<'a> Entity<'a> {
     if analyzer.config.advanced {
       analyzer.add_callsite_value_dep(dep, *self);
     }
-    if self.test_nullish() == Some(true) {
+    // A hole calls next() but skips the iterator result's value getter.
+    // Keep real bindings for every invocation that can use a custom iterator.
+    let custom = analyzer.config.advanced && self.value.may_call_custom_iterator();
+    if custom {
+      analyzer.data.iterator_value_reads.insert(dep);
+    }
+    if custom || self.test_nullish() == Some(true) {
       analyzer.include((*self, dep));
       analyzer.global_effect();
     }

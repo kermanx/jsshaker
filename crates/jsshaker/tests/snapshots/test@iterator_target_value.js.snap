@@ -1,0 +1,12 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/iterator_target_value.js
+---
+// @smallest
+const items = [];
+items[Symbol.iterator] = () => ({ next: () => ({ get value() {
+	throw "read";
+} }) });
+[__unused__] = items;
+var __unused__;

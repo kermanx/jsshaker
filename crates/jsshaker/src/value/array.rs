@@ -353,6 +353,11 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     analyzer.factory.computed(self.into(), dep)
   }
 
+  fn may_call_custom_iterator(&'a self) -> bool {
+    // Symbol writes and unknown mutations invalidate the tracked elements.
+    self.included.get() || !self.version.trackable()
+  }
+
   fn iterate(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) -> AbstractIterator<'a> {
     if analyzer.read_is_dynamic() {
       self.include(analyzer);

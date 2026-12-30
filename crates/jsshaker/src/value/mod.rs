@@ -121,6 +121,10 @@ pub trait ValueTrait<'a>: Debug {
   ) -> Entity<'a>;
   fn jsx(&'a self, analyzer: &mut Analyzer<'a>, props: Entity<'a>) -> Entity<'a>;
   fn r#await(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) -> Entity<'a>;
+  fn may_call_custom_iterator(&'a self) -> bool {
+    self.test_typeof().intersects(TypeofResult::Object | TypeofResult::Function)
+  }
+
   fn iterate(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) -> AbstractIterator<'a>;
 
   fn coerce_string(&'a self, analyzer: &Analyzer<'a>) -> Entity<'a>;
