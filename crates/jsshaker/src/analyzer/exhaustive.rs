@@ -182,6 +182,22 @@ impl<'a> Analyzer<'a> {
     found
   }
 
+  pub(crate) fn resume_tdz_callbacks(&mut self, id: ReadWriteTarget<'a>) {
+    if self.callback_base.is_none() {
+      self.request_exhaustive_callbacks(id);
+    } else if let Some(callbacks) = self.exhaustive_callbacks.remove(&id) {
+      // A nested callback can run before the current replay returns. Only
+      // resume callbacks blocked on this binding, leaving the queue alone.
+      // Keep the current call chain for recursion checks.
+      for callback in callbacks {
+        if self.analysis_aborted() {
+          break;
+        }
+        self.replay_callback(callback);
+      }
+    }
+  }
+
   pub fn call_exhaustive_callbacks(&mut self) -> bool {
     // Enqueue invalidations raised by a replay for the next round. Draining
     // recursively would put unrelated handlers on one JavaScript call stack.
@@ -189,16 +205,12 @@ impl<'a> Analyzer<'a> {
       return false;
     }
     self.callback_base = Some(self.scoping.call.len());
-    self.callback_cf_base = self.scoping.cf.stack_len();
-    let old_callsite = self.scoping.current_callsite;
-    let old_try_catch_depth = self.scoping.try_catch_depth.take();
     while !self.pending_deps.is_empty() && !self.analysis_aborted() {
       // A replay can enqueue more work. Its precision must not depend on
       // which other callbacks happen to be pending in this round.
       self.replay_sites = self.summarize_callbacks.then(Default::default);
-      for ExhaustiveCallback { drain, handler } in mem::take(&mut self.pending_deps) {
-        self.scoping.current_callsite = AstKind2::ENVIRONMENT;
-        self.exec_exhaustively("dep", drain, true, handler);
+      for callback in mem::take(&mut self.pending_deps) {
+        self.replay_callback(callback);
         if self.analysis_aborted() {
           break;
         }
@@ -206,10 +218,17 @@ impl<'a> Analyzer<'a> {
     }
     self.replay_sites = None;
     self.callback_base = None;
-    self.callback_cf_base = 0;
-    self.scoping.current_callsite = old_callsite;
-    self.scoping.try_catch_depth = old_try_catch_depth;
     !self.analysis_aborted()
+  }
+
+  fn replay_callback(&mut self, callback: ExhaustiveCallback<'a>) {
+    let cf_base = mem::replace(&mut self.callback_cf_base, self.scoping.cf.stack_len());
+    let callsite = mem::replace(&mut self.scoping.current_callsite, AstKind2::ENVIRONMENT);
+    let try_catch_depth = self.scoping.try_catch_depth.take();
+    self.exec_exhaustively("dep", callback.drain, true, callback.handler);
+    self.callback_cf_base = cf_base;
+    self.scoping.current_callsite = callsite;
+    self.scoping.try_catch_depth = try_catch_depth;
   }
 
   pub fn has_exhaustive_scope_since(&self, target_depth: usize) -> bool {
