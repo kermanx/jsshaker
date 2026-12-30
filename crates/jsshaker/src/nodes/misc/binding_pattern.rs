@@ -61,15 +61,11 @@ impl<'a> Analyzer<'a> {
         });
 
         self.push_dependent_cf_scope(init.get_shallow_dep(self.factory));
-        let is_nullish = init.test_nullish();
-        if is_nullish != Some(false) {
-          if is_nullish == Some(true) {
-            self.throw_builtin_error("Cannot destructure nullish value");
-          }
-          if self.config.preserve_exceptions {
-            self.include((init, AstKind2::ObjectPattern(node.as_ref())));
-          }
-        }
+        init.destruct_as_object(
+          self,
+          AstKind2::ObjectPattern(node.as_ref()),
+          self.config.preserve_exceptions,
+        );
 
         let mut enumerated = node.rest.is_some().then(Vec::new);
         for property in &node.properties {
@@ -78,11 +74,14 @@ impl<'a> Analyzer<'a> {
           if let Some(enumerated) = &mut enumerated {
             enumerated.push(self.factory.computed(key, dep));
           }
-          let init = init.get_property(self, dep, key);
+          let init = init.destruct_property(self, dep, key);
           self.init_binding_pattern(&property.value, kind, Some(init));
         }
         if let Some(rest) = &node.rest {
           let dep = AstKind2::BindingRestElement(rest.as_ref());
+          if self.config.advanced {
+            self.add_callsite_value_dep(dep, init);
+          }
           let init = self.exec_object_rest(dep, init, enumerated.unwrap());
           self.init_binding_rest_element(rest, kind, init);
         }

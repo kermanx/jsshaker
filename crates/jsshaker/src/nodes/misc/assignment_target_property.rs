@@ -20,7 +20,7 @@ impl<'a> Analyzer<'a> {
     let key = match node {
       AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(node) => {
         let key = self.exec_identifier_reference_as_key(&node.binding);
-        let value = value.get_property(self, dep, key);
+        let value = value.destruct_property(self, dep, key);
         let value =
           if let Some(init) = &node.init { self.exec_with_default(init, value) } else { value };
         self.exec_identifier_reference_write(&node.binding, value);
@@ -28,7 +28,7 @@ impl<'a> Analyzer<'a> {
       }
       AssignmentTargetProperty::AssignmentTargetPropertyProperty(node) => {
         let key = self.exec_property_key(&node.name, Some(value));
-        let value = value.get_property(self, dep, key);
+        let value = value.destruct_property(self, dep, key);
         self.exec_assignment_target_maybe_default(&node.binding, value);
         key
       }

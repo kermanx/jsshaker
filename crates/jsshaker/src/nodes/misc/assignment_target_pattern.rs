@@ -31,14 +31,7 @@ impl<'a> Analyzer<'a> {
       AssignmentTargetPattern::ObjectAssignmentTarget(node) => {
         self.push_dependent_cf_scope(value.get_shallow_dep(self.factory));
 
-        let is_nullish = value.test_nullish();
-        if is_nullish != Some(false) {
-          if is_nullish == Some(true) {
-            self.throw_builtin_error("Cannot destructure nullish value");
-          }
-          value.include(self);
-          self.include_atom(AstKind2::ObjectAssignmentTarget(node));
-        }
+        value.destruct_as_object(self, AstKind2::ObjectAssignmentTarget(node), true);
 
         let mut enumerated = vec![];
         for property in &node.properties {
