@@ -522,9 +522,10 @@ fn repeated_calls_are_independent_of_sibling_cache_hits() {
     assert_eq!(cold, reader(body, &format!("{callback}, x => draw(x)")), "{callback}");
     assert_eq!(cold, reader(body, &format!("x => draw(x), {callback}")), "{callback}");
   }
-  // The distinguishing caller is beyond the nearest machine word.
+  // With 64 forwarders the distinguishing caller first falls outside a u64.
   let deep = (0..64).fold("read".to_owned(), |f, _| format!("(i => {f}(i))"));
   assert_eq!(cold, compile(&deep, mixed, "batch, x => draw(x)"));
+  assert_eq!(cold, compile(&deep, mixed, "x => draw(x), batch"));
   assert_snapshot!(cold, @"function read(item) {
 	log(item.a);
 }");
