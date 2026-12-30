@@ -132,6 +132,22 @@ fn replayed_callees_do_not_escape() {
 }
 
 #[test]
+fn unions_do_not_prove_runtime_identity() {
+  assert_snapshot!(cached(
+    "const pick=x=>x?1:2; log(pick(a)===pick(b), Object.is(pick(a),pick(b)))"
+  ), @r#"
+    hits: 3
+    const pick = (x) => x ? 1 : 2;
+    log(pick(a) === pick(b), Object.is(pick(a), pick(b)));
+    "#);
+  assert_snapshot!(cached("const v=flag?0:NaN; log(v===v)"), @r#"
+    hits: 0
+    const v = flag ? 0 : NaN;
+    log(v === v);
+    "#);
+}
+
+#[test]
 fn union_arguments_reuse_the_same_call_in_either_order() {
   assert_snapshot!(cached(
     "function size(key) { return key.length }
