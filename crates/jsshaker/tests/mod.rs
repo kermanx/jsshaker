@@ -386,35 +386,28 @@ function __indexPair_0(a, k, m, x, y) {
   }
 }
 
-#[test]
-fn group_distant_functions_preserves_calls() {
+fn compact_layout(source: &str) -> String {
   let gap = "g".repeat(65536);
   let data = "d".repeat(128);
-  let source = format!(
-    r#"
-    show(__callbacks, later);
-    function first() {{
-      read("{data}");
+  let input = source.replace("gap", &gap).replace("data", &data);
+  do_tree_shake(input).replace(&gap, "gap").replace(&data, "data")
+}
+
+#[test]
+fn group_distant_declarations_preserves_initialization_order() {
+  let source = r#"show(later);
+    function first() {
+      read("data");
       return 1;
-    }}
-    const a = register(function() {{
-      log("{data}");
-      return later;
-    }}, next());
-    pause("{gap}");
-    function later() {{
-      read("{data}");
+    }
+    pause("gap");
+    function later() {
+      read("data");
       return 2;
-    }}
-    const b = register(() => {{
-      log("{data}");
-      return first;
-    }}, next());
-    show(first, a, b);"#
-  );
-  let compact = do_tree_shake(source.clone()).replace(&gap, "gap").replace(&data, "data");
-  assert_snapshot!(compact, @r#"
-show(__callbacks, later);
+    }
+    show(first);"#;
+  assert_snapshot!(compact_layout(source), @r#"
+show(later);
 function first() {
 	read("data");
 	return 1;
@@ -423,25 +416,52 @@ function later() {
 	read("data");
 	return 2;
 }
+pause("gap");
+show(first);
+"#);
+}
+
+#[test]
+fn group_distant_callbacks_preserves_argument_order_and_names() {
+  let source = r#"show(__callbacks);
+    const a = register(function() {
+      log("data");
+    }, next());
+    pause("gap");
+    const b = register(() => {
+      log("data");
+    }, next());
+    show(a, b);"#;
+  assert_snapshot!(compact_layout(source), @r#"
+show(__callbacks);
 const __callbacks_0 = [function() {
 	log("data");
-	return later;
 }, () => {
 	log("data");
-	return first;
 }];
 const a = register(__callbacks_0[0], next());
 pause("gap");
 const b = register(__callbacks_0[1], next());
-show(first, a, b);
+show(a, b);
+"#);
+  let nearby = compact_layout(&source.replace("gap", "near"));
+  assert_snapshot!(nearby, @r#"
+show(__callbacks);
+const a = register(function() {
+	log("data");
+}, next());
+pause("near");
+const b = register(() => {
+	log("data");
+}, next());
+show(a, b);
 "#);
   for other in [
-    source.replace(&gap, ""),
     format!("// @script\n{source}"),
     format!("// @no-advanced\n{source}"),
     format!(r#"eval("use()"); {source}"#),
     format!("function repeat() {{ {source} }} publish(repeat);"),
   ] {
-    assert!(!do_tree_shake(other).contains("const __callbacks"));
+    assert!(!compact_layout(&other).contains("const __callbacks"));
   }
 }
