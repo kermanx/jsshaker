@@ -1,0 +1,16 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/logical_call_cache.js
+---
+function enabled(value) {
+	return !!value;
+}
+log((input, true), (input, false), enabled(input));
+let current = input;
+function label() {
+	return current ? "on" : "off";
+}
+log("off");
+current = input;
+log(label());

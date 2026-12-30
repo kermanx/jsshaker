@@ -190,8 +190,14 @@ impl<'a> ValueTrait<'a> for LogicalResultValue<'a> {
     self.value.value.test_has_own(key, check_proto)
   }
 
-  fn as_cacheable(&self, factory: &Factory<'a>) -> Option<Cacheable<'a>> {
-    self.value.as_cacheable(factory)
+  fn as_cacheable(&self, _factory: &Factory<'a>) -> Option<Cacheable<'a>> {
+    // Reusing a call with `x || true` for x would treat x as always truthy.
+    None
+  }
+
+  fn as_union_key(&self, factory: &Factory<'a>) -> Option<Cacheable<'a>> {
+    // Merging a union deliberately widens the result via get_actual_value.
+    self.value.value.as_union_key(factory)
   }
 }
 
