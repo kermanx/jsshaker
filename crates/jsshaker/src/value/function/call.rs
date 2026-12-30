@@ -2,6 +2,7 @@ use crate::{
   Analyzer,
   dep::{Dep, DepAtom},
   entity::Entity,
+  scope::call_scope::{MAX_SPECIALIZATIONS, SpecializationMap},
   utils::CalleeNode,
   value::{
     ArgumentsValue, FunctionValue, ObjectPrototype, TypeofResult,
@@ -129,7 +130,6 @@ impl<'a> FunctionValue<'a> {
     mut this: Entity<'a>,
     mut args: ArgumentsValue<'a>,
   ) -> bool {
-    const MAX_SPECIALIZATIONS: u8 = 8;
     let base = analyzer.callback_base.max(analyzer.specialization_base);
     let start = base.unwrap_or(0);
     let calls = &analyzer.scoping.call[start..];
@@ -164,8 +164,9 @@ impl<'a> FunctionValue<'a> {
     }
     // A missing argument remains undefined. A spread can supply more.
     let key = (self.callee.instance_id, sites, args.elements.len(), args.rest.is_some());
-    let site = analyzer.scoping.call[root].specializations.entry(key).or_default();
-    if site.count < MAX_SPECIALIZATIONS {
+    let widen_batch = analyzer.replay_sites.is_some();
+    let site = analyzer.specializations(root).entry(key).or_default();
+    if !widen_batch && site.count < MAX_SPECIALIZATIONS {
       site.count += 1;
       return false;
     }
@@ -173,7 +174,7 @@ impl<'a> FunctionValue<'a> {
     if summary.is_none() {
       let tracker =
         FnCacheTrackDeps::wrap::<true>(analyzer, DepAtom::placeholder(), &mut this, &mut args);
-      analyzer.scoping.call[root].specializations.get_mut(&key).unwrap().summary =
+      analyzer.specializations(root).get_mut(&key).unwrap().summary =
         Some(analyzer.allocator.alloc(tracker));
     }
     analyzer.global_effect();
@@ -219,5 +220,9 @@ impl<'a> Analyzer<'a> {
     } else {
       result
     }
+  }
+
+  fn specializations(&mut self, root: usize) -> &mut SpecializationMap<'a> {
+    self.replay_sites.as_mut().unwrap_or(&mut self.scoping.call[root].specializations)
   }
 }

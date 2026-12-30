@@ -19,9 +19,12 @@ pub(crate) struct Specializations<'a> {
   pub summary: Option<&'a FnCacheTrackDeps<'a>>,
 }
 
+pub(crate) const MAX_SPECIALIZATIONS: u8 = 8;
+pub(crate) type SpecializationMap<'a> =
+  FxHashMap<(CalleeInstanceId, [DepAtom; 3], usize, bool), Specializations<'a>>;
+
 pub struct CallScope<'a> {
-  pub(crate) specializations:
-    FxHashMap<(CalleeInstanceId, [DepAtom; 3], usize, bool), Specializations<'a>>,
+  pub(crate) specializations: SpecializationMap<'a>,
   pub callsite: AstKind2<'a>,
   pub callee: CalleeInfo<'a>,
   pub old_module: ModuleId,
