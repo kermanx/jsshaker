@@ -209,6 +209,9 @@ impl<'a> Analyzer<'a> {
     mut must_exit: bool,
     mut acc_dep: Option<Dep<'a>>,
   ) -> Option<Option<Dep<'a>>> {
+    // An uncaught throw in a replay can exit that callback, but it
+    // cannot skip a write in the caller that happened to drain the queue.
+    let target_depth = target_depth.max(self.callback_cf_base);
     for depth in (target_depth..from_depth).rev() {
       let cf_scope = self.scoping.cf.data_at_mut(depth);
 

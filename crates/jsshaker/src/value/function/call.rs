@@ -180,13 +180,26 @@ impl<'a> FunctionValue<'a> {
     }
     // Alternatives can reach the same helper through common wrappers.
     // A conflict replay must not spend the original arm's budget again.
-    let arm = analyzer.dispatch_arm.and_then(|(depth, replay)| {
-      if base.is_none() || depth < root {
-        return None;
+    let calls = &analyzer.scoping.call;
+    let (arm, owner) = match analyzer.dispatch_arm {
+      Some((depth, replay)) if base.is_some() && (root..calls.len()).contains(&depth) => {
+        let arm = calls[depth].callee.into_node().into();
+        // Async tasks may replay without their original caller. Charge
+        // the arm's synchronous work to the task in both cases. Keep
+        // nested async calls and retries bounded by the outer callback.
+        let owner = if analyzer.summarize_callbacks || self.callee.node.is_async() {
+          root
+        } else {
+          root
+            + calls[root..depth]
+              .iter()
+              .rposition(|s| s.is_async && s.callsite != AstKind2::ENVIRONMENT)
+              .unwrap_or(0)
+        };
+        (Some((arm, replay)), owner)
       }
-      let caller = analyzer.scoping.call.get(depth)?;
-      Some((caller.callee.into_node().into(), replay))
-    });
+      _ => (None, root),
+    };
     // Explicit undefined selects a default too, but still counts towards
     // arguments.length. Keep arity and the shape of the suffix separate.
     let key = SpecializationKey {
@@ -200,7 +213,7 @@ impl<'a> FunctionValue<'a> {
     // Module initialization builds concrete objects and prototype chains.
     // Only replayable callbacks switch to immediate summaries on retry.
     let summarize = analyzer.summarize_callbacks && base.is_some();
-    let site = analyzer.specializations(root).entry(key).or_default();
+    let site = analyzer.specializations(owner).entry(key).or_default();
     if !summarize && site.count < MAX_SPECIALIZATIONS {
       site.count += 1;
       return false;
@@ -212,7 +225,7 @@ impl<'a> FunctionValue<'a> {
     if summary.is_none() {
       let tracker =
         FnCacheTrackDeps::wrap::<true>(analyzer, DepAtom::placeholder(), &mut this, &mut args);
-      analyzer.specializations(root).get_mut(&key).unwrap().summary =
+      analyzer.specializations(owner).get_mut(&key).unwrap().summary =
         Some(analyzer.allocator.alloc(tracker));
     }
     analyzer.global_effect();

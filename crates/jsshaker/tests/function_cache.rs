@@ -398,6 +398,31 @@ fn callback_specializations_are_independent_of_cache_warmup() {
 }
 
 #[test]
+fn async_dispatch_is_independent_of_sibling_cache_hits() {
+  let reader = |task: &str, callbacks: &str| {
+    let source = format!(
+      "function read(item) {{ if (item.debug) fail(); log(item.id) }}
+       function draw(x) {{ for (const id of [1,2,3,4,5]) read({{id:id+x}}) }}
+       function skip() {{}}
+       {task}
+       function batch(x) {{ for (const n of [0,x]) run(n) }}
+       expose({callbacks})"
+    );
+    let (code, _) = shake(&source, true, true);
+    code.split_once("function draw").unwrap().0.trim().to_owned()
+  };
+  let task = "async function run(x) { await (flag ? draw : skip)(x) }";
+  let arrow = "const run = async x => { await (flag ? draw : skip)(x) };";
+  let cold = reader(task, "batch, x => draw(x)");
+  assert_eq!(cold, reader(task, "x => draw(x), batch"));
+  assert_eq!(cold, reader(arrow, "x => draw(x), batch"));
+  assert_eq!(cold, reader(arrow, "batch, x => draw(x)"));
+  assert_snapshot!(cold, @"function read(item) {
+	log(item.a);
+}");
+}
+
+#[test]
 fn cached_wrapper_observes_nested_recursion_limit() {
   let compile = |callbacks: &str| {
     let source = format!(
@@ -437,6 +462,31 @@ fn retry_does_not_invalidate_every_prototype_reader_again() {
   28 functions
   if ({}.active) visit6({ value: id });
   ");
+}
+
+#[test]
+fn replayed_throws_do_not_interrupt_the_writer() {
+  let update = |body, callbacks| {
+    let source = format!(
+      "let ready;
+       const listen = () => {{ if (ready) {{ {body} }} }};
+       const update = () => {{
+         let x = 0;
+         true && (ready = true, ping(), x = 1);
+         if (!x) dead()
+       }};
+       publish({callbacks})"
+    );
+    let (code, _) = shake(&source, true, true);
+    let before_publish = code.split_once("publish(").unwrap().0;
+    before_publish.split_once("const update = ").unwrap().1.trim().to_owned()
+  };
+  let expected = update("throw 1", "listen, update");
+  assert_eq!(expected, update("throw 1", "update, listen"));
+  assert_eq!(expected, update("try { throw 1 } finally { cleanup() }", "listen, update"));
+  assert_snapshot!(expected, @"() => {
+	ready = true, ping();
+};");
 }
 
 #[test]

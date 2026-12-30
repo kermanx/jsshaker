@@ -125,6 +125,14 @@ impl<'a> CalleeNode<'a> {
     !visitor.0
   }
 
+  pub(crate) fn is_async(self) -> bool {
+    match self {
+      CalleeNode::Function(f) => f.r#async,
+      CalleeNode::ArrowFunctionExpression(f) => f.r#async,
+      _ => false,
+    }
+  }
+
   pub fn is_generator(self) -> bool {
     match self {
       CalleeNode::Function(f) => f.generator,
