@@ -57,22 +57,11 @@ language/global-code/script-decl-lex-lex.js	|	definitely_correct
 language/eval-code/indirect/global-env-rec-fun.js	|	definitely_correct
 language/global-code/script-decl-var-collision.js	|	依赖异常抛出行为
 language/function-code/10.4.3-1-65gs.js	|	definitely_correct
-language/expressions/new/spread-err-sngl-err-expr-throws.js	|	原始代码依赖异常抛出行为
-language/expressions/new/spread-err-sngl-err-itr-value.js	|	使用非法特性
-language/expressions/new/spread-err-mult-err-itr-get-call.js	|	依赖异常抛出行为
-language/expressions/call/spread-err-mult-err-expr-throws.js	|	依赖异常抛出行为
-language/expressions/new/spread-err-sngl-err-itr-get-get.js	|	依赖抛出异常行为
-language/expressions/new/spread-err-sngl-err-itr-get-call.js	|	依赖异常抛出行为
-language/expressions/call/spread-err-sngl-err-itr-get-get.js	|	依赖异常抛出行为
 language/expressions/class/private-setter-brand-check-multiple-evaluations-of-class-factory.js	|	使用非法特性
-language/expressions/call/spread-err-sngl-err-expr-throws.js	|	使用非法特性
 language/expressions/class/elements/private-setter-shadowed-by-setter-on-nested-class.js	|	使用了非法功能
 language/expressions/class/cpn-class-expr-fields-methods-computed-property-name-from-arrow-function-expression.js	|	definitely_correct
-language/expressions/call/spread-err-sngl-err-itr-get-call.js	|	依赖异常抛出行为
-language/expressions/call/spread-err-sngl-err-itr-step.js	|	依赖异常抛出行为
 language/expressions/class/cpn-class-expr-accessors-computed-property-name-from-arrow-function-expression.js	|	definitely_correct
 language/expressions/class/cpn-class-expr-fields-computed-property-name-from-arrow-function-expression.js	|	使用了非法特性
-language/expressions/new/spread-err-sngl-err-itr-step.js	|	依赖异常抛出行为
 staging/sm/class/methodOverwrites.js	|	依赖动态函数执行
 staging/sm/class/derivedConstructorInlining.js	|	行为依赖抛出异常
 built-ins/Function/prototype/toString/class-declaration-implicit-ctor.js	|	语义相同
@@ -91,16 +80,10 @@ language/statements/class/cpn-class-decl-computed-property-name-from-arrow-funct
 language/statements/class/static-init-abrupt.js	|	optimization preserves exception flow
 language/statements/class/cpn-class-decl-fields-computed-property-name-from-arrow-function-expression.js	|	使用非法特性
 language/statements/class/cpn-class-decl-fields-methods-computed-property-name-from-arrow-function-expression.js	|	uses_illegal_features
-language/expressions/new/spread-err-mult-err-itr-get-get.js	|	依赖异常行为
-language/expressions/call/spread-err-mult-err-itr-get-call.js	|	依赖于异常抛出行为
-language/expressions/new/spread-err-mult-err-expr-throws.js	|	依赖异常抛出行为
-language/expressions/call/spread-err-mult-err-itr-step.js	|	依赖异常行为
-language/expressions/call/spread-err-sngl-err-itr-get-value.js	|	using_exception
 language/expressions/class/cpn-class-expr-fields-methods-computed-property-name-from-async-arrow-function-expression.js	|	使用非法功能
 language/expressions/class/cpn-class-expr-computed-property-name-from-arrow-function-expression.js	|	数组函数内容改变不影响语义
 language/expressions/class/cpn-class-expr-computed-property-name-from-async-arrow-function-expression.js	|	非法特征
 language/statements/class/cpn-class-decl-fields-methods-computed-property-name-from-async-arrow-function-expression.js	|	非法使用异步函数
-language/expressions/call/spread-err-sngl-err-itr-value.js	|	依赖异常行为
 staging/sm/class/derivedConstructorTDZExplicitThis.js	|	依赖异常行为
 staging/sm/expressions/object-literal-computed-property-evaluation.js	|	依赖动态属性名称转换
 built-ins/Function/prototype/toString/getter-class-statement.js	|	非法特性
@@ -110,9 +93,6 @@ built-ins/String/prototype/indexOf/position-tointeger-errors.js	|	依赖于异�
 language/statements/const/syntax/const-invalid-assignment-statement-body-for-in.js	|	依赖异常抛出行为
 language/statements/class/elements/set-access-of-shadowed-private-method.js	|	依赖异常行为
 language/statements/class/cpn-class-decl-accessors-computed-property-name-from-async-arrow-function-expression.js	|	使用非法功能
-language/expressions/call/spread-err-mult-err-itr-value.js	|	依赖抛出异常的行为
-language/expressions/call/spread-err-mult-err-itr-get-get.js	|	非法使用特征
-language/expressions/call/spread-err-mult-err-iter-get-value.js	|	使用了非法特性
 language/expressions/object/cpn-obj-lit-computed-property-name-from-arrow-function-expression.js	|	definitely_correct
 built-ins/Function/prototype/toString/async-arrow-function.js	|	保留了函数toString的内容
 staging/sm/String/split-order.js	|	uses_illegal_features
@@ -136,11 +116,8 @@ built-ins/Array/prototype/findLast/predicate-is-not-callable-throws.js	|	依赖�
 built-ins/Array/prototype/findLastIndex/predicate-is-not-callable-throws.js	|	依赖异常行为
 built-ins/String/prototype/indexOf/searchstring-tostring-errors.js	|	依赖异常行为
 built-ins/String/prototype/toString/non-generic.js	|	依赖于异常行为
-language/expressions/new/spread-err-mult-err-itr-step.js	|	uses_illegal_features
-language/expressions/new/spread-err-mult-err-itr-value.js	|	uses_illegal_features
 built-ins/Number/prototype/toString/numeric-literal-tostring-radix-1.js	|	依赖异常抛出行为
 language/eval-code/indirect/super-prop.js	|	uses_illegal_features
-language/expressions/new/spread-err-sngl-err-itr-get-value.js	|	依赖异常抛出行为
 staging/sm/global/parenthesized-eval-is-direct.js	|	动态代码执行
 built-ins/Function/prototype/toString/async-generator-method-class-expression-static.js	|	original uses illegal features
 built-ins/Function/prototype/toString/getter-class-statement-static.js	|	非法特性
@@ -150,7 +127,6 @@ built-ins/Array/prototype/findIndex/predicate-is-not-callable-throws.js	|	依赖
 built-ins/String/prototype/repeat/count-is-infinity-throws.js	|	优化依赖异常行为
 language/statements/const/syntax/const-invalid-assignment-next-expression-for.js	|	依赖异常特性
 language/statements/class/elements/set-access-of-private-method.js	|	依赖非法特性
-language/expressions/new/spread-err-mult-err-iter-get-value.js	|	依赖异常抛出行为
 language/expressions/generators/named-strict-error-reassign-fn-name-in-body-in-arrow.js	|	依赖严格模式下的异常抛出行为
 built-ins/String/prototype/repeat/count-less-than-zero-throws.js	|	使用了非法特性
 harness/asyncHelpers-asyncTest-func-throws-sync.js	|	使用非法功能
@@ -168,7 +144,6 @@ built-ins/Array/of/return-abrupt-from-contructor.js	|	依赖异常行为
 built-ins/Function/prototype/toString/generator-method.js	|	语法功能不同
 language/eval-code/indirect/var-env-var-init-global-new.js	|	使用非法特性
 language/statements/class/elements/private-method-not-writable.js	|	uses_illegal_features
-staging/sm/Function/spread-iterator-primitive.js	|	incorrect_optimization
 built-ins/Function/prototype/toString/line-terminator-normalisation-CR.js	|	依赖函数toString输出
 built-ins/Function/prototype/toString/private-method-class-statement.js	|	依赖于函数.toString()的输出
 built-ins/Function/prototype/toString/async-function-expression.js	|	依賴toString輸出
@@ -196,7 +171,6 @@ built-ins/BigInt/prototype/toString/radix-err.js	|	依赖异常抛出行为
 built-ins/Function/prototype/bind/15.3.4.5-6-2.js	|	非法用例
 language/eval-code/indirect/var-env-func-init-global-update-configurable.js	|	非法用例
 built-ins/Symbol/keyFor/arg-non-symbol.js	|	依賴異常行為
-staging/sm/generators/iterator-next-non-object.js	|	依赖异常行为
 built-ins/Function/prototype/toString/async-method-class-expression-static.js	|	function.toString
 built-ins/Function/prototype/toString/async-generator-method-class-statement.js	|	function.toString
 language/eval-code/indirect/var-env-func-init-global-new.js	|	eval
