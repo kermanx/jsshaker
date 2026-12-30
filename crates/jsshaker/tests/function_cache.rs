@@ -580,6 +580,38 @@ fn retry_does_not_invalidate_every_prototype_reader_again() {
 }
 
 #[test]
+fn published_throws_do_not_interrupt_the_publisher() {
+  let setup = |read: &str| {
+    let source = format!(
+      "let state = 0;
+       function setup() {{ register(() => {{ {read} throw 1 }}); state = 1; }}
+       setup(); log(state);"
+    );
+    let (code, _) = shake(&source, true, true);
+    assert_eq!(code, shake(&source, true, false).0);
+    code
+  };
+  assert_snapshot!(setup(""), @"function setup() {
+	register(() => {
+		throw 1;
+	});
+}
+setup();
+log(1);");
+  // The host may run the callback before or after the assignment.
+  assert_snapshot!(setup("log(state);"), @"let state = 0;
+function setup() {
+	register(() => {
+		log(state);
+		throw 1;
+	});
+	state = 1;
+}
+setup();
+log(state);");
+}
+
+#[test]
 fn replayed_throws_do_not_interrupt_the_writer() {
   let update = |body, callbacks| {
     let source = format!(
@@ -639,6 +671,23 @@ safe();
 try {
 	read();
 } catch {}"#);
+}
+
+#[test]
+fn recursive_dispatch_preserves_the_same_guard_in_both_orders() {
+  let compile = |export: &str| {
+    let source = format!("{}{export}", include_str!("fixtures/recursive_dispatch.js"));
+    let swapped = source.replace("left : right", "right : left");
+    let (code, _) = shake(&source, true, true);
+    let (other, _) = shake(&swapped, true, true);
+    assert_eq!(code, other.replace("right : left", "left : right"));
+    code
+  };
+  assert!(!compile("").contains("throw"));
+  // A host can pass a non-callable even though walk always passes a function.
+  let exposed = compile("export { map }");
+  let guard = exposed.lines().find(|s| s.contains("throw")).unwrap().trim();
+  assert_snapshot!(guard, @r#"if (typeof f !== "function") throw 0;"#);
 }
 
 #[test]

@@ -454,16 +454,9 @@ impl<'a> FunctionValue<'a> {
   // before it can read locals written by a callback passed into that call.
   pub(crate) fn flush_body(&'a self, analyzer: &mut Analyzer<'a>) {
     if self.body_registered.get() && self.body_included.get().is_none() {
-      // Publishing a function during its own call starts a separate entry.
-      // A nested callback can publish a suspended caller, so check the
-      // entire stack. A recursion cutoff calls include_body directly.
-      let previous = analyzer.publication_base;
-      let calls = &analyzer.scoping.call;
-      if calls.iter().any(|s| s.callee.instance_id == self.callee.instance_id) {
-        analyzer.publication_base = calls.len();
-      }
-      self.include_body(analyzer, analyzer.factory.unknown, analyzer.factory.unknown_arguments);
-      analyzer.publication_base = previous;
+      analyzer.with_callback_scope(|analyzer| {
+        self.include_body(analyzer, analyzer.factory.unknown, analyzer.factory.unknown_arguments);
+      });
     }
   }
 
@@ -500,10 +493,32 @@ impl<'a> FunctionValue<'a> {
       FnCacheTrackDeps::wrap::<true>(analyzer, DepAtom::placeholder(), &mut this, &mut args);
     self.body_included.set(Some(analyzer.allocator.alloc(track_deps)));
 
+    // A callback exposed during its own call starts a separate chain.
+    // A union arm can also hit a recursion cutoff while a sibling exposes
+    // that callback. Both paths install the same shared body, so neither
+    // can inherit the caller suspended outside the choice. Recursion
+    // wholly inside one arm still shares the ordinary cycle budget.
+    let calls = &analyzer.scoping.call;
+    let boundary = if self.body_registered.get() {
+      calls.len()
+    } else {
+      analyzer.dispatch_arm.map_or(0, |(depth, _)| depth)
+    };
+    let previous = analyzer.publication_base;
+    if boundary > previous
+      && calls
+        .iter()
+        .rposition(|s| s.callee.instance_id == self.callee.instance_id)
+        .is_some_and(|active| active < boundary)
+    {
+      analyzer.publication_base = calls.len();
+    }
+
     self.register_body(analyzer);
     let id = ReadWriteTarget::FunctionBody(self.callee.instance_id);
     analyzer.request_exhaustive_callbacks(id);
     self.run_included_body(analyzer, this, args);
+    analyzer.publication_base = previous;
   }
 
   // Widen the arguments of a hot or recursive method without making every
