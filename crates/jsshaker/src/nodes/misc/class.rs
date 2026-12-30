@@ -303,7 +303,7 @@ impl<'a> Analyzer<'a> {
       let dep = self.factory.dep(AstKind2::Function(function));
       self.cf_scope_mut().push_dep(dep);
       self.exec_formal_parameters(&function.params, info.args, DeclarationKind::FunctionParameter);
-      self.exec_function_body(function.body.as_ref().unwrap());
+      self.exec_function_body(function.scope_id(), function.body.as_ref().unwrap());
       if info.include {
         self.include_return_values();
       }

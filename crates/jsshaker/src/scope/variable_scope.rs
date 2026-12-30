@@ -2,11 +2,8 @@ use std::{cell::RefCell, fmt};
 
 use oxc::{
   allocator::{self, FromIn},
-  ast::{
-    AstKind,
-    ast::{Class, Program},
-  },
-  semantic::SymbolId,
+  ast::{AstKind, ast::Class},
+  semantic::{ScopeId, SymbolId},
   span::Atom,
 };
 
@@ -96,12 +93,11 @@ impl<'a> Analyzer<'a> {
     self.scoping.variable.get(scope).variables.get(&symbol).copied()
   }
 
-  pub fn declare_module_hoisted_vars(&mut self, program: &'a Program<'a>, scope: VariableScopeId) {
-    // Module var bindings exist even when their declarations are inside unevaluated statements.
+  pub fn declare_hoisted_vars(&mut self, scope_id: ScopeId, scope: VariableScopeId) {
+    // Hoisted var bindings exist before control flow reaches their declarations.
     let scoping = self.semantic().scoping();
-    let program_scope = program.scope_id.get().unwrap();
     let declarations = scoping
-      .iter_bindings_in(program_scope)
+      .iter_bindings_in(scope_id)
       .filter(|&symbol| {
         scoping.symbol_flags(symbol).is_function_scoped_declaration()
           && self.variable(scope, symbol).is_none()
@@ -114,7 +110,7 @@ impl<'a> Analyzer<'a> {
       {
         for binding in declarator.id.get_binding_identifiers() {
           let symbol = binding.symbol_id();
-          if self.semantic().scoping().symbol_scope_id(symbol) == program_scope
+          if self.semantic().scoping().symbol_scope_id(symbol) == scope_id
             && self.variable(scope, symbol).is_none()
           {
             self.declare_binding_identifier(binding, None, DeclarationKind::Var);

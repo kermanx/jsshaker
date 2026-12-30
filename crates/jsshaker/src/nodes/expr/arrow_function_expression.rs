@@ -36,7 +36,7 @@ impl<'a> Analyzer<'a> {
       if node.expression {
         analyzer.exec_function_expression_body(&node.body);
       } else {
-        analyzer.exec_function_body(&node.body);
+        analyzer.exec_function_body(node.scope_id(), &node.body);
       }
 
       if info.include {

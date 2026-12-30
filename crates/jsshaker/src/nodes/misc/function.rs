@@ -99,7 +99,7 @@ impl<'a> Analyzer<'a> {
       }
 
       analyzer.exec_formal_parameters(&node.params, info.args, DeclarationKind::FunctionParameter);
-      analyzer.exec_function_body(node.body.as_ref().unwrap());
+      analyzer.exec_function_body(node.scope_id(), node.body.as_ref().unwrap());
 
       if info.include {
         analyzer.include_return_values();

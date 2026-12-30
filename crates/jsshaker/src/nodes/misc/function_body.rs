@@ -6,7 +6,8 @@ use oxc::{
 use crate::{analyzer::Analyzer, ast::AstKind2, transformer::Transformer};
 
 impl<'a> Analyzer<'a> {
-  pub fn exec_function_body(&mut self, node: &'a FunctionBody<'a>) {
+  pub fn exec_function_body(&mut self, scope_id: ScopeId, node: &'a FunctionBody<'a>) {
+    self.declare_hoisted_vars(scope_id, self.call_scope().body_variable_scope);
     self.exec_statement_vec(AstKind2::FunctionBody(node), &node.statements);
 
     if !self.cf_scope().must_exited() {
