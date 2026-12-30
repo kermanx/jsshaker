@@ -36,7 +36,16 @@ impl<'a> Analyzer<'a> {
 
     let callsite = AstKind2::CallExpression(node);
     let (scope_count, callee, undefined, this) = self.exec_call_target(node)?;
-    let args = self.exec_arguments(&node.arguments);
+    // An argument effect cannot be lifted out of an earlier optional
+    // operation, even if the call at the end of the chain is pure.
+    let args = if scope_count > usize::from(node.optional) && !node.arguments.is_empty() {
+      self.push_dependent_cf_scope((callsite, callee.get_shallow_dep(self.factory)));
+      let args = self.exec_arguments(&node.arguments);
+      self.pop_cf_scope();
+      args
+    } else {
+      self.exec_arguments(&node.arguments)
+    };
 
     // An inner invocation can return to a different candidate of the same call.
     let previous = std::mem::replace(&mut self.scoping.current_callsite, callsite);

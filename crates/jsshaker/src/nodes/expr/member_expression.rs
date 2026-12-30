@@ -104,7 +104,10 @@ impl<'a> Analyzer<'a> {
     node: &'a MemberExpression<'a>,
   ) -> MemberExpressionReadResult<'a> {
     let (scope_count, object, undefined) = self.exec_member_expression_object_in_chain(node)?;
-    let key = self.exec_member_key(node, None::<Entity<'a>>);
+    // The key can still be conditional when this particular read is not.
+    let guard = (scope_count > usize::from(node.optional()))
+      .then(|| (AstKind2::MemberExpression(node), object.get_shallow_dep(self.factory)));
+    let key = self.exec_member_key(node, guard);
     let value = MemberExpressionReference { node, object, key }.read(self);
 
     Ok((scope_count, value, undefined, object))
@@ -115,8 +118,7 @@ impl<'a> Analyzer<'a> {
     node: &'a MemberExpression<'a>,
     dep: AstKind2<'a>,
   ) -> Entity<'a> {
-    let Ok((scope_count, object, undefined)) = self.exec_member_expression_object_in_chain(node)
-    else {
+    let Ok((scope_count, object, _)) = self.exec_member_expression_object_in_chain(node) else {
       return self.factory.r#true;
     };
 
@@ -125,7 +127,7 @@ impl<'a> Analyzer<'a> {
       self.include_atom(dep);
     } else {
       // A key's effects must stay inside any preceding optional guard.
-      let guard = undefined.map(|_| (dep, object.get_shallow_dep(self.factory)));
+      let guard = (scope_count != 0).then(|| (dep, object.get_shallow_dep(self.factory)));
       let key = self.exec_member_key(node, guard);
       MemberExpressionReference { node, object, key }.delete(self, dep);
     }

@@ -6,9 +6,9 @@ input_file: crates/jsshaker/tests/fixtures/delete_optional_chain.js
 effect(false);
 const nested = { get a() {
 	effect("middle");
-	return;
+	return {};
 } };
-effect((nested.a, effect("key"), true));
+effect(delete nested.a[effect("key"), "_"]);
 effect(true);
 export function remove(o) {
 	return delete o?.nested[effect("conditional key"), "x"];
