@@ -9,11 +9,12 @@ use crate::{
   entity::Entity,
   scope::VariableScopeId,
   utils::CalleeInstanceId,
-  value::{ArgumentsValue, TypeofResult, cacheable::Cacheable, call::FnCallInfo},
+  value::{ArgumentsValue, LiteralValue, TypeofResult, cacheable::Cacheable, call::FnCallInfo},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FnCachedInput<'a> {
+  root: Option<CalleeInstanceId>,
   pub is_ctor: bool,
   pub this: &'a Cacheable<'a>,
   pub args: &'a [Cacheable<'a>],
@@ -265,7 +266,21 @@ impl<'a> FnCache<'a> {
       stats.get_or_create_fn_stats(fn_name).cache_attempts += 1;
     }
 
-    Some(FnCachedInput { is_ctor: IS_CTOR, this, args: cargs.into_bump_slice(), rest })
+    // Specialization is charged to the outer callback on a miss. A
+    // concrete hit from a different callback would skip its own charge.
+    // Fully widened inputs can still share their convergence point.
+    let general = matches!(this, Cacheable::Unknown | Cacheable::Literal(LiteralValue::Undefined))
+      && cargs.iter().chain(rest).all(|x| matches!(x, Cacheable::Unknown));
+    let root = if general || analyzer.summarize_callbacks {
+      None
+    } else {
+      analyzer
+        .callback_base
+        .max(analyzer.specialization_base)
+        .and_then(|base| analyzer.scoping.call.get(base))
+        .map(|call| call.callee.instance_id)
+    };
+    Some(FnCachedInput { root, is_ctor: IS_CTOR, this, args: cargs.into_bump_slice(), rest })
   }
 
   pub fn retrieve(

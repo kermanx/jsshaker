@@ -362,3 +362,21 @@ function forward(i, cb) {
 	emit(i, cb);
 }");
 }
+
+#[test]
+fn callback_specializations_are_independent_of_cache_warmup() {
+  let compile = |order: &str| {
+    let source = format!(
+      "function inc(x) {{ return x + 1 }}
+       function once() {{ log(inc(1)) }}
+       function batch() {{ for (const i of [1,2,3,4,5,6,7,8,9]) log(inc(i)) }}
+       {order}"
+    );
+    let (code, _) = shake(&source, true, true);
+    code.split_once("publish(").unwrap().0.to_owned()
+  };
+  let cold = compile("publish(batch); publish(once)");
+  assert_eq!(cold, compile("publish(once); publish(batch)"));
+  let once = cold.lines().find(|line| line.contains("log(")).unwrap();
+  assert_snapshot!(once.trim(), @"log(2);");
+}
