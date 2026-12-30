@@ -63,6 +63,57 @@ fn fresh_and_shared_identities() {
 }
 
 #[test]
+fn using_a_loop_value_does_not_publish_later_stores() {
+  let run = |callbacks: &str| {
+    let source = format!(
+      "let active=true; function set(v) {{ active=v }}
+       function run(next) {{
+         if (active) {{ let w=0; while(next()) if (w<next()) w++; return w /= 2 }}
+       }}
+       expose({callbacks})"
+    );
+    let (code, _) = shake(&source, true, true);
+    code.split_once("expose(").unwrap().0.trim().to_owned()
+  };
+  let code = run("run,set");
+  assert_eq!(code, run("set,run"));
+  assert_snapshot!(code, @r#"
+let active = true;
+function set(v) {
+	active = v;
+}
+function run(next) {
+	if (active) {
+		let w = 0;
+		while (next()) if (w < next()) w++;
+		return w / 2;
+	}
+}
+"#);
+}
+
+#[test]
+fn an_escaped_setter_can_write_after_a_definite_store() {
+  assert_snapshot!(cached(
+    "function run(next) {
+       let x=0; while(next()) x=next();
+       expose(v=>x=v); x=456; return ()=>x
+     }
+     expose(run)"
+  ), @r#"
+hits: 0
+function run(next) {
+	let x = 0;
+	while (next()) x = next();
+	expose((v) => x = v);
+	x = 456;
+	return () => x;
+}
+expose(run);
+"#);
+}
+
+#[test]
 fn cache_hits_propagate_reads() {
   assert_snapshot!(cached(
     "let n=1; function inner(){return n} function outer(){return inner()}

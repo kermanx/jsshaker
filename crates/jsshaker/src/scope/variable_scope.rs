@@ -33,6 +33,8 @@ pub struct Variable<'a> {
   pub kind: DeclarationKind,
   pub cf_scope: CfScopeId,
   pub exhausted: Option<LazyDep<'a, Dep<'a>>>,
+  // The binding itself escapes or a callback can read or write it again.
+  // Including its current value alone does not make future writes observable.
   pub exhausted_forever: bool,
   pub value: EntityOrTDZ<'a>,
   pub decl_node: AstKind2<'a>,
@@ -219,7 +221,7 @@ impl<'a> Analyzer<'a> {
     scope: VariableScopeId,
     symbol: SymbolId,
   ) -> Option<EntityOrTDZ<'a>> {
-    let variable = self.variable(scope, symbol)?.borrow();
+    let mut variable = self.variable(scope, symbol)?.borrow_mut();
     if variable.kind == DeclarationKind::Import
       && let Some(&import) = self.modules.modules[module].imports.get(&symbol)
     {
@@ -236,8 +238,9 @@ impl<'a> Analyzer<'a> {
     let value = if let Some(dep) = variable.exhausted {
       // A definite assignment may replace this lazy dependency even though
       // the variable's abstract value stays unknown.
-      if !variable.exhausted_forever && !dep.is_included() {
-        self.invalidate_fn_cache_since(self.find_first_different_cf_scope(variable.cf_scope));
+      if !variable.exhausted_forever {
+        variable.exhausted_forever =
+          self.invalidate_fn_cache_since(self.find_first_different_cf_scope(cf_scope));
       }
       drop(variable);
       if let Some(value) = value {
@@ -292,7 +295,7 @@ impl<'a> Analyzer<'a> {
     let Some(variable_cell) = self.variable(scope, symbol) else {
       return false;
     };
-    let variable = variable_cell.borrow();
+    let mut variable = variable_cell.borrow_mut();
     let kind = variable.kind;
     let decl_node = variable.decl_node;
     if let Some(tdz_dep) = self.scoping.variable.get(scope).for_head_tdz {
@@ -327,23 +330,23 @@ impl<'a> Analyzer<'a> {
       let target_cf_scope = self.find_first_different_cf_scope(variable.cf_scope);
       let (exec_dep, non_det) = self.get_exec_dep(target_cf_scope);
 
-      if let Some(deps) = &variable.exhausted {
-        if !variable.exhausted_forever && !deps.is_included() {
-          self.invalidate_fn_cache_since(target_cf_scope);
+      if let Some(deps) = variable.exhausted {
+        if !variable.exhausted_forever {
+          variable.exhausted_forever = self.invalidate_fn_cache_since(target_cf_scope);
         }
         let dep = (exec_dep, decl_node, new_val);
-        if deps.is_included() {
-          drop(variable);
-          self.include(dep);
-        } else if non_det || variable.exhausted_forever {
-          deps.track_writer(self, target_cf_scope, new_val);
-          deps.push(self, self.dep(dep));
-        } else {
-          drop(variable);
+        if !non_det && !variable.exhausted_forever {
           let deps = self.factory.lazy_dep(self.factory.vec1(self.dep(dep)));
           deps.track_writer(self, target_cf_scope, new_val);
-          variable_cell.borrow_mut().exhausted = Some(deps);
+          variable.exhausted = Some(deps);
+          drop(variable);
           self.request_exhaustive_callbacks(ReadWriteTarget::Variable(scope, symbol));
+        } else if deps.is_included() {
+          drop(variable);
+          self.include(dep);
+        } else {
+          deps.track_writer(self, target_cf_scope, new_val);
+          deps.push(self, self.dep(dep));
         }
       } else {
         let old_val = variable.value;
@@ -387,6 +390,7 @@ impl<'a> Analyzer<'a> {
   pub fn include_on_scope(&mut self, scope: VariableScopeId, symbol: SymbolId) -> bool {
     if let Some(variable_cell) = self.variable(scope, symbol) {
       let mut variable = variable_cell.borrow_mut();
+      variable.exhausted_forever = true;
       if let Some(dep) = variable.exhausted {
         drop(variable);
         self.include(dep);
