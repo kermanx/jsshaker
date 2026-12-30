@@ -1,0 +1,8 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/prototype_legacy_dynamic.js
+---
+// @safest
+external[key].mark = 3;
+log({}.mark);

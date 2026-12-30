@@ -12,6 +12,7 @@ fn do_tree_shake(input: String) -> String {
   let folding = !input.contains("@no-constant-folding");
   let branch_folding = !input.contains("@no-branch-folding");
   let smallest = input.contains("@smallest");
+  let safest = input.contains("@safest");
   let advanced = !input.contains("@no-advanced");
   let script = input.contains("@script");
   let shared_globals = input.contains("@shared-globals");
@@ -21,8 +22,13 @@ fn do_tree_shake(input: String) -> String {
     JsShakerOptions {
       vfs: SingleFileFs(input),
       config: {
-        let mut config =
-          if smallest { TreeShakeConfig::smallest() } else { TreeShakeConfig::recommended() };
+        let mut config = if safest {
+          TreeShakeConfig::safest()
+        } else if smallest {
+          TreeShakeConfig::smallest()
+        } else {
+          TreeShakeConfig::recommended()
+        };
         if react_jsx {
           config.jsx = jsshaker::TreeShakeJsxPreset::React;
         }
