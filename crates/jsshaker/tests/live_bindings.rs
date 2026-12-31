@@ -558,6 +558,27 @@ fn dynamic_templates_can_escape_static_directories() {
 }
 
 #[test]
+fn invalid_paths_only_reject_the_requested_import() {
+  let lazy = shake(
+    "import('./?rev').catch(report); import('./%00bad.mjs').catch(report); import('./lazy.mjs')",
+    &[("lazy.mjs", "import './assets/' with {type:'json'}")],
+  );
+  let eager = shake("import './assets/'", &[]);
+  assert_snapshot!(format!(
+    "{}{}{}",
+    lazy.codegen_return["entry.mjs"].code,
+    lazy.codegen_return["lazy.mjs"].code,
+    eager.diagnostics.first().unwrap(),
+  ), @r#"
+    import("./?rev").catch(report);
+    import("./%00bad.mjs").catch(report);
+    import("./lazy.mjs");
+    import "./assets/" with { type: "json" };
+    Module path "./assets/" names a directory
+    "#);
+}
+
+#[test]
 fn lazy_link_errors_belong_to_the_requested_import() {
   let result = shake(
     "import(`./mods/${name}.mjs`).catch(report)",

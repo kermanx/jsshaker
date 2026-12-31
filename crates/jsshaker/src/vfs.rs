@@ -1,4 +1,5 @@
 use std::{
+  borrow::Cow,
   collections::HashMap,
   fs,
   io::{self, ErrorKind},
@@ -23,10 +24,14 @@ pub struct StdFs;
 
 impl Vfs for StdFs {
   fn resolve_module(&self, importer: &str, specifier: &str) -> io::Result<Option<String>> {
-    let path = if is_relative_specifier(specifier) {
-      relative_path(importer, specifier)
-    } else if let Some(root_relative) = specifier.strip_prefix('/').filter(|p| !p.starts_with('/'))
+    if !(is_relative_specifier(specifier)
+      || specifier.starts_with('/') && !specifier.starts_with("//"))
     {
+      return Ok(None);
+    }
+    // The entry path is a filename, but its imports are URL references.
+    let name = decode_path(url_path(specifier))?;
+    let path = if let Some(root_relative) = name.strip_prefix('/') {
       // A single leading slash refers to the working directory.
       let root_relative = Path::new(root_relative);
       if root_relative.has_root()
@@ -40,10 +45,10 @@ impl Vfs for StdFs {
         root_relative.to_owned()
       }
     } else {
-      return Ok(None);
+      relative_path(importer, &name)
     };
 
-    resolve_file(importer, specifier, &path, |path| match fs::metadata(path) {
+    resolve_file(importer, &name, &path, |path| match fs::metadata(path) {
       Ok(metadata) => Ok(metadata.is_file()),
       Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
       Err(error) => Err(error),
@@ -132,7 +137,7 @@ impl Vfs for MultiModuleFs {
     };
     // Prefer explicit virtual IDs. Otherwise a relative URL's search and
     // fragment identify an instance, but are not part of the backing file.
-    let path = specifier.split(['?', '#']).next().unwrap();
+    let path = url_path(specifier);
     // A slash in a query is not a directory. In particular "/../" there
     // must never select a different module during path normalization.
     let raw = if specifier[path.len()..].contains(['/', '\\']) { path } else { specifier };
@@ -141,13 +146,7 @@ impl Vfs for MultiModuleFs {
         if error.kind() != ErrorKind::NotFound || (raw == path && !path.contains('%')) {
           return Err(error);
         }
-        let Ok(decoded) = percent_encoding::percent_decode_str(path).decode_utf8() else {
-          return Err(error);
-        };
-        if decoded.matches(['/', '\\']).count() != path.matches(['/', '\\']).count() {
-          return Err(error);
-        }
-        resolve(&decoded)
+        resolve(&decode_path(path)?)
       })
       .map(Some)
   }
@@ -182,6 +181,23 @@ impl Vfs for MultiModuleFs {
     paths.sort_unstable();
     paths
   }
+}
+
+fn url_path(specifier: &str) -> &str {
+  specifier.split(['?', '#']).next().unwrap()
+}
+
+fn decode_path(path: &str) -> io::Result<Cow<'_, str>> {
+  if !path.contains('%') {
+    return Ok(Cow::Borrowed(path));
+  }
+  let invalid = || io::Error::new(ErrorKind::NotFound, format!("Invalid module URL path {path:?}"));
+  let decoded = percent_encoding::percent_decode_str(path).decode_utf8().map_err(|_| invalid())?;
+  // Decoding must not introduce a new path component.
+  if decoded.matches(['/', '\\']).count() != path.matches(['/', '\\']).count() {
+    return Err(invalid());
+  }
+  Ok(decoded)
 }
 
 fn is_relative_specifier(specifier: &str) -> bool {
@@ -278,6 +294,29 @@ pub mod normalize_path {
 mod tests {
   use super::*;
   use insta::assert_snapshot;
+
+  #[test]
+  fn resolve_filesystem_urls() {
+    let mut results = vec![];
+    for name in [
+      "./array_index.js?next=/../throw_catch.js",
+      "./dir/%2e%2e/%74hrow_catch.js#anchor",
+      "/tests/fixtures/array_index.js?rev=/",
+      "./dir%2F..%2Farray_index.js",
+    ] {
+      results.push(match StdFs.resolve_module("tests/fixtures/main.js", name) {
+        Ok(Some(path)) => path.replace('\\', "/"),
+        Ok(None) => "external".to_owned(),
+        Err(error) => format!("{:?}", error.kind()),
+      });
+    }
+    assert_snapshot!(results.join("\n"), @"
+    tests/fixtures/array_index.js
+    tests/fixtures/throw_catch.js
+    tests/fixtures/array_index.js
+    NotFound
+    ");
+  }
 
   #[test]
   fn resolve_virtual_modules() -> io::Result<()> {
