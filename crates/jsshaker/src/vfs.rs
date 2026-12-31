@@ -138,26 +138,31 @@ impl Vfs for MultiModuleFs {
     })
   }
 
-  fn dynamic_import_candidates(&self, importer: &str, quasis: &[&str]) -> Vec<String> {
+  fn dynamic_import_candidates(&self, _importer: &str, quasis: &[&str]) -> Vec<String> {
     let Some((first, rest)) = quasis.split_first() else {
       return self.matching_modules(|_| true);
     };
-    if first.is_empty() {
-      return self.matching_modules(|path| matches_tail(path, rest));
-    }
-    if !is_relative_specifier(first) {
+    if !first.is_empty() && !is_relative_specifier(first) {
       return Vec::new();
     }
-    let base = normalize_path::normalize(&relative_path(importer, first));
-    let mut prefix = base.to_string_lossy().replace('\\', "/");
-    if prefix == "." {
-      prefix.clear();
-    }
-    if first.ends_with('/') && !prefix.is_empty() && !prefix.ends_with('/') {
-      prefix.push('/');
-    }
+    // A substitution can contain slashes and parent segments, erasing all
+    // previous components. Only the tail after the last substitution is fixed.
+    let suffix = rest.last().copied().unwrap_or("");
+    let tail = suffix.split_once(std::path::is_separator).map(|(_, tail)| {
+      normalize_path::normalize(Path::new(tail))
+        .components()
+        .filter(|c| matches!(c, Component::Normal(_)))
+        .collect::<PathBuf>()
+    });
+    let matches = |path: &str| match &tail {
+      Some(tail) => Path::new(path).ends_with(tail),
+      None => path.ends_with(suffix),
+    };
     self.matching_modules(|path| {
-      path.strip_prefix(&prefix).is_some_and(|tail| matches_tail(tail, rest))
+      matches(path)
+        || path
+          .rsplit_once('.')
+          .is_some_and(|(stem, _)| matches(stem) && Path::new(stem).extension().is_none())
     })
   }
 }
@@ -178,17 +183,6 @@ impl MultiModuleFs {
     paths.sort_unstable();
     paths
   }
-}
-
-fn matches_tail(mut path: &str, parts: &[&str]) -> bool {
-  let Some((suffix, middle)) = parts.split_last() else { return true };
-  let Some(head) = path.strip_suffix(suffix) else { return false };
-  path = head;
-  for part in middle {
-    let Some((_, rest)) = path.split_once(part) else { return false };
-    path = rest;
-  }
-  true
 }
 
 fn is_relative_specifier(specifier: &str) -> bool {
