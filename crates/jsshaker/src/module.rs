@@ -326,6 +326,19 @@ impl Modules<'_> {
   }
 }
 
+// A missing or invalid request in a lazy graph rejects import() at run time.
+// Other I/O failures still mean the compiler could not inspect the input.
+fn is_request_error(error: &std::io::Error) -> bool {
+  use std::io::ErrorKind;
+  matches!(
+    error.kind(),
+    ErrorKind::NotFound
+      | ErrorKind::InvalidInput
+      | ErrorKind::IsADirectory
+      | ErrorKind::NotADirectory
+  )
+}
+
 impl<'a> Analyzer<'a> {
   pub fn set_current_module(&mut self, module_id: ModuleId) -> ModuleId {
     mem::replace(&mut self.current_module, module_id)
@@ -374,8 +387,7 @@ impl<'a> Analyzer<'a> {
         self.load_module(path, lazy, variant)
       }
       Ok(None) => None,
-      // A missing dynamic target rejects the promise only if it is requested.
-      Err(error) if lazy && error.kind() == std::io::ErrorKind::NotFound => None,
+      Err(error) if lazy && is_request_error(&error) => None,
       Err(error) => {
         self.abort_analysis(error.to_string());
         None
@@ -573,7 +585,7 @@ impl<'a> Analyzer<'a> {
         // The same URL may also be imported without attributes.
         if has_attributes(clause.as_deref()) {
           if let Err(error) = self.vfs.resolve_module(&self.modules.modules[id].path, &source.value)
-            && (first == 0 || error.kind() != std::io::ErrorKind::NotFound)
+            && (first == 0 || !is_request_error(&error))
           {
             self.abort_analysis(error.to_string());
             return;
