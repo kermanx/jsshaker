@@ -373,7 +373,18 @@ impl<'a> Analyzer<'a> {
           self.track_write(target_cf_scope, ReadWriteTarget::Variable(scope, symbol));
         drop(variable);
         if self.request_exhaustive_callbacks(ReadWriteTarget::Variable(scope, symbol)) {
-          exhaustive = Some(true);
+          // An early caller saw undefined. Replay it with the one definite
+          // initializer without permanently losing the value after this write.
+          let initializes_once = old_val.is_none()
+            && !non_det
+            && kind == DeclarationKind::Var
+            && scope == self.module_info().variable_scope
+            && self.module_info().program.source_type.is_module()
+            && self.semantic().scoping().symbol_redeclarations(symbol).is_empty()
+            && self.is_readonly_symbol(self.current_module, symbol);
+          if !initializes_once {
+            exhaustive = Some(true);
+          }
         }
 
         let mut variable = variable_cell.borrow_mut();

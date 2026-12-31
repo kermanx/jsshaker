@@ -11,7 +11,7 @@ function Probe(props) {
 		typeof props.ref === "function" ? props.ref() : "hidden",
 		Object.hasOwn(props, "ref"),
 		Object.hasOwn(props, "key") ? "warning" : "stripped",
-		false
+		Object.hasOwn({ ...props }, "key")
 	];
 }
 const Input = React.forwardRef((props, ref) => <input ref={ref} />);

@@ -291,17 +291,19 @@ impl<'a> Analyzer<'a> {
   pub fn include_exports(&mut self, id: ModuleId) {
     // Exposing a namespace makes all its bindings observable at once. Do not
     // execute an exported function against a partially exposed namespace.
-    self.with_deferred_calls(|analyzer| analyzer.register_exports(id));
+    self.with_deferred_calls(|analyzer| analyzer.register_exports(id, false));
   }
 
-  fn register_exports(&mut self, id: ModuleId) {
+  pub(super) fn register_exports(&mut self, id: ModuleId, early: bool) {
+    let mut visited = FxHashSet::default();
     let mut pending = vec![id];
     while let Some(id) = pending.pop() {
       let module = &mut self.modules.modules[id];
-      if module.exports_included {
+      if module.exports_included || (early && !visited.insert(id)) {
         continue;
       }
-      module.exports_included = true;
+      // The final exposure must still observe initialized values and reassignments.
+      module.exports_included = !early;
       pending.extend(module.reexport_all.iter().copied());
       let names = module.named_exports.keys().copied().collect::<Vec<_>>();
       let call_id = module.call_id;
@@ -311,6 +313,12 @@ impl<'a> Analyzer<'a> {
         if let Binding::Namespace(source) = link.binding {
           self.include(link.path);
           pending.push(source);
+        } else if early && let Binding::Local(source, symbol) = link.binding {
+          // Use the value installed by declaration instantiation. Escaping the
+          // binding itself here would widen every subsequent initialization.
+          let scope = self.modules.modules[source].variable_scope;
+          let value = self.scoping.variable.get(scope).variables[&symbol].borrow().value;
+          self.include(value);
         } else {
           let value = self.read_link(link, true);
           self.include(value);
