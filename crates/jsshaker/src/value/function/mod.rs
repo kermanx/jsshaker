@@ -436,7 +436,7 @@ impl<'a> FunctionValue<'a> {
       && self.lexical_scope.is_some_and(|scope| analyzer.body_queues.contains_key(&scope))
   }
 
-  fn publish_sibling_inputs(
+  fn publish_pending_inputs(
     &self,
     analyzer: &mut Analyzer<'a>,
     this: Entity<'a>,
@@ -446,6 +446,30 @@ impl<'a> FunctionValue<'a> {
     // first traversal is pending or already finished.
     if self.in_body_queue(analyzer) {
       analyzer.include((this, args));
+      return;
+    }
+    // A recursive call may supply a local object or closure before the
+    // shared body has reached its first use of that parameter. The caller
+    // can read the result of a synchronous write as soon as the call returns.
+    let Some(depth) = analyzer.scoping.call.iter().rev().find_map(|frame| {
+      (frame.callee.instance_id == self.callee.instance_id
+        && frame.callsite == AstKind2::ENVIRONMENT)
+        .then_some(frame.cf_scope_depth)
+    }) else {
+      return;
+    };
+    // Reads of objects from outside this invocation already subscribe to
+    // later writes. Unknown values have no local state to invalidate.
+    for input in std::iter::once(this).chain(args.elements.iter().copied()).chain(args.rest) {
+      if input.test_nullish() != Some(true)
+        && input.test_typeof().intersects(TypeofResult::Object | TypeofResult::Function)
+        && !matches!(input.as_cacheable(analyzer.factory), Some(Cacheable::Unknown))
+        && input
+          .as_object()
+          .is_none_or(|obj| analyzer.find_first_different_cf_scope(obj.cf_scope.0) > depth)
+      {
+        analyzer.include(input);
+      }
     }
   }
 
@@ -544,7 +568,7 @@ impl<'a> FunctionValue<'a> {
     }
     self.flush_body(analyzer);
     let tracker = self.body_included.get()?;
-    self.publish_sibling_inputs(analyzer, this, args);
+    self.publish_pending_inputs(analyzer, this, args);
     Some(tracker)
   }
 
@@ -599,7 +623,7 @@ impl<'a> FunctionValue<'a> {
     if let Some(deps) = self.body_included.get()
       && deps.covers(args)
     {
-      self.publish_sibling_inputs(analyzer, this, args);
+      self.publish_pending_inputs(analyzer, this, args);
       deps.assoc::<false>(analyzer, analyzer.factory.no_dep, this, &args);
       return;
     }
@@ -623,11 +647,19 @@ impl<'a> FunctionValue<'a> {
       analyzer.dispatch_arm.map_or(0, |(depth, _)| depth)
     };
     let previous = analyzer.publication_base;
+    // Draining a registered sibling during a call must give it the
+    // same recursion budget as draining it from the original queue.
+    let sibling = self.body_registered.get()
+      && self.lexical_scope.is_some()
+      && analyzer.specialization_base.and_then(|root| calls.get(root)).is_some_and(|owner| {
+        self.lexical_scope == analyzer.scoping.variable.get_parent(owner.body_variable_scope)
+      });
     if boundary > previous
-      && calls
-        .iter()
-        .rposition(|s| s.callee.instance_id == self.callee.instance_id)
-        .is_some_and(|active| active < boundary)
+      && (sibling
+        || calls
+          .iter()
+          .rposition(|s| s.callee.instance_id == self.callee.instance_id)
+          .is_some_and(|active| active < boundary))
     {
       analyzer.publication_base = calls.len();
     }

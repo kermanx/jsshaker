@@ -187,14 +187,28 @@ impl<'a> Analyzer<'a> {
     let mut exhaustive_drain = false;
     let mut exhaustive_register = false;
     let mut must_mark = true;
+    let active_body = match target {
+      ReadWriteTarget::FunctionBody(id) => {
+        self.scoping.call.iter().any(|frame| frame.callee.instance_id == id)
+      }
+      _ => false,
+    };
     for depth in scope_depth..self.scoping.cf.stack_len() {
       let scope = self.scoping.cf.data_at_mut(depth);
       if let CfScopeKind::Dispatch(accesses) = &mut scope.kind {
         accesses.write(target);
       }
-      // Publication already invalidates cached calls via their registration
-      // flag and notifies callbacks when the shared body is installed.
+      // A recursive cutoff can replace the very call an active callback
+      // just specialized. It has not yet subscribed to future invalidations.
+      // Completed callbacks are notified when the shared body is installed.
       if matches!(target, ReadWriteTarget::FunctionBody(_)) {
+        if active_body
+          && let Some(data) = scope.exhaustive_data_mut()
+          && data.register
+          && data.temp_deps.as_ref().is_some_and(|deps| deps.contains(&target))
+        {
+          data.clean = false;
+        }
         continue;
       }
       // A replayable write would have to preserve both order and control
