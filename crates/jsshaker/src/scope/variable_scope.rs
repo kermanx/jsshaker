@@ -495,6 +495,16 @@ impl<'a> Analyzer<'a> {
 
     if let Some(exporting) = exporting {
       let name = Atom::from_in(self.semantic().scoping().symbol_name(symbol), self.allocator);
+      // A later var can supply the live value without carrying the export.
+      // Keep the original binding when this particular export is requested.
+      let exporting =
+        if kind.is_var() && !self.semantic().scoping().symbol_redeclarations(symbol).is_empty() {
+          let link = DepAtom::from_counter();
+          self.add_assoc_dep(link, self.dep((exporting, decl_node)));
+          link
+        } else {
+          exporting
+        };
       self.module_info_mut().named_exports.insert(name, ExportedValue::Variable(symbol, exporting));
     }
 

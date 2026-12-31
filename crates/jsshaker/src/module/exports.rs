@@ -46,12 +46,31 @@ impl<'a> Analyzer<'a> {
       None => (self.current_module, symbol),
     };
     let semantic = &self.modules.modules[module].semantic;
-    let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(symbol).kind() else {
-      return None;
-    };
-    let BindingPattern::BindingIdentifier(_) = &decl.id else { return None };
-    let Some(Expression::StringLiteral(init)) = &decl.init else { return None };
-    let mut names = vec![init.value];
+    // Initializers of redeclared vars are writes too, but do not appear
+    // in the symbol's reference list. Oxc includes the original declaration.
+    let scope = semantic.scoping();
+    let redeclarations = scope.symbol_redeclarations(symbol);
+    let declarations = std::iter::once(scope.symbol_declaration(symbol))
+      .chain(redeclarations.iter().skip(1).map(|r| r.declaration));
+    let mut names = Vec::new();
+    for id in declarations {
+      let AstKind::VariableDeclarator(decl) = semantic.nodes().get_node(id).kind() else {
+        return None;
+      };
+      let BindingPattern::BindingIdentifier(_) = &decl.id else { return None };
+      if let Some(Expression::StringLiteral(init)) = &decl.init {
+        names.push(init.value);
+      } else if decl.init.is_some()
+        || names.is_empty()
+        // A bare redeclaration is a no-op, except in for-in and for-of heads.
+        || matches!(
+          semantic.nodes().parent_kind(semantic.nodes().parent_id(id)),
+          AstKind::ForInStatement(_) | AstKind::ForOfStatement(_)
+        )
+      {
+        return None;
+      }
+    }
     for reference in semantic.symbol_references(symbol).filter(|reference| reference.is_write()) {
       if let AstKind::AssignmentExpression(assignment) =
         semantic.nodes().parent_kind(reference.node_id())
