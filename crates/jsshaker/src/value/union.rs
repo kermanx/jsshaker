@@ -556,7 +556,12 @@ impl<'a> UnionMerger<'a> {
     if let Some(unknown) = merger.unknown {
       // A union with an unknown global can still point to the original
       // constructor. Keep its mutable prototype reachable through aliases.
-      if merger.objects.is_empty() && !merger.others.contains_key(&Cacheable::BuiltinFn("Object")) {
+      if merger.objects.is_empty()
+        && !merger
+          .others
+          .keys()
+          .any(|key| matches!(key, Cacheable::BuiltinFn("Object" | "Array" | "Function")))
+      {
         return if results.is_empty() { unknown } else { factory.computed(unknown, results) };
       } else {
         results.push(unknown);

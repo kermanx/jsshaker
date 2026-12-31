@@ -1,0 +1,10 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/function_global_access.js
+---
+// @script
+var read = Function.call(this, "return planet");
+log(read());
+var planet = "mars";
+log(read());

@@ -1,0 +1,11 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/function_prototype_alias.js
+---
+function f() {}
+const proto = Array.from.constructor.prototype;
+proto.extra = 1;
+log(f.extra);
+Array.from.__proto__.call = () => 9;
+log(f.call(null));

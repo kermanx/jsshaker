@@ -89,10 +89,9 @@ impl<'a, T: BuiltinFnImpl<'a>> ValueTrait<'a> for T {
       analyzer.include((dep, key));
       analyzer.global_effect();
     }
-    // Object.prototype is non-writable and non-configurable. Reading this
-    // slot still yields the same prototype after the constructor escapes.
-    if self.name() == "Object" {
-      let prototype = analyzer.builtins.object_prototype;
+    // These constructors keep their non-writable, non-configurable
+    // prototype slot even after the constructor itself escapes.
+    if let Some(prototype) = analyzer.builtins.tracked_prototype(self.name()) {
       if matches!(key.get_literal(analyzer), Some(LiteralValue::String(k, _)) if k.as_str() == "prototype")
       {
         return analyzer.factory.computed(prototype.into(), (dep, key));
@@ -112,6 +111,8 @@ impl<'a, T: BuiltinFnImpl<'a>> ValueTrait<'a> for T {
     self.track_shape_read(analyzer, None);
     if let Some(object) = self.statics() {
       object.get_property(analyzer, self, dep, key)
+    } else if analyzer.builtins.function_prototype.has_escaped(analyzer) {
+      escaped::get_property(self, analyzer, dep, key)
     } else {
       analyzer.builtins.prototypes.function.get_property(analyzer, self.into(), key, dep)
     }

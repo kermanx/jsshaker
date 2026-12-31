@@ -1,0 +1,15 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/function_prototype_edges.js
+---
+function target() {}
+log("function");
+try {
+	Function.prototype.toString.call(null);
+} catch (error) {
+	log(error.name);
+}
+globalThis.ready = true;
+globalThis.Function.prototype.extra = 7;
+log(target.extra);

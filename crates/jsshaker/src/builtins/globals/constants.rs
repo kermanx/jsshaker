@@ -51,7 +51,10 @@ impl Builtins<'_> {
       // "structuredClone" => builtin_function,
 
       // Fundamental objects
-      "Function" => builtin_function,
+      // Dynamic code may observe script globals through a call with globalThis.
+      "Function" => factory.implemented_builtin_fn("Function", |analyzer, dep, this, args| {
+        analyzer.factory.unknown.call(analyzer, dep, this, args)
+      }),
       "Boolean" => builtin_function,
 
       // Error objects
