@@ -345,6 +345,50 @@ function __rows2_0(a) {
 }
 
 #[test]
+fn shared_integer_tables_match_runs_and_leave_exceptions() {
+  let gap = " ".repeat(32768);
+  let ints = (0..66).map(|i| format!("k{i}:{},", i * 257)).collect::<String>();
+  let bytes = (0..66).map(|i| format!("k{i}:[{i},{i}],")).collect::<String>();
+  let hex = (0..66).map(|i| format!("k{i}:'u{:04x}',", i * 257)).collect::<String>();
+  let source = format!(
+    "{gap}show(__words,__wordRange);const a={{{ints}}},b={{data:{{{bytes}}}}},c={{{hex}}};keep(a,b,c);"
+  ).replace("k32:[", "extra:read(),k32:[");
+  let output = do_tree_shake(source.clone());
+  assert!(output.contains("const __words_0 = ["));
+  let calls = output
+    .split("...__wordRange_0(")
+    .skip(1)
+    .map(|s| s.split_once(')').unwrap().0)
+    .collect::<Vec<_>>();
+  assert_snapshot!(calls.join("\n"), @r#"
+    0, 132, 0
+    0, 64, 2
+    64, 132, 2
+    0, 132, 4, "u"
+    "#);
+  assert!(output.contains("extra: read()"));
+  for bad in ["[-0,0]", "[,0]", "[0,256]", "[read(),0]", "[1,0]"] {
+    assert!(!do_tree_shake(source.replace("[0,0]", bad)).contains("function __wordRange"));
+  }
+  for other in [
+    source.replace("k0:0,", "k0:4294967296,"),
+    source.replace("k0:0,", "k0:-0,"),
+    source.replace("k0:0,", "__proto__:0,"),
+    source.replace("k0:0,", "[key()]:0,"),
+    source.replace("k0:0,", "k1:0,"),
+    source.replace("u0000", "U0000"),
+    source.replace(&hex, &ints),
+    source.replace("k16:[", "split:read(),k16:["),
+    source.replace(&gap, ""),
+    format!("eval(code);{source}"),
+    format!("// @script\n{source}"),
+    format!("// @no-advanced\n{source}"),
+  ] {
+    assert!(!do_tree_shake(other).contains("function __wordRange"));
+  }
+}
+
+#[test]
 fn sparse_rows_preserve_call_shapes_and_references() {
   let gap = " ".repeat(32768);
   let rows = (0..256).map(|i| format!("{{3:A,4:[{i},2]}},op(A,[1,{i}]),")).collect::<String>();
