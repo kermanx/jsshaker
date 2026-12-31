@@ -345,6 +345,54 @@ function __rows2_0(a) {
 }
 
 #[test]
+fn sparse_rows_preserve_call_shapes_and_references() {
+  let gap = " ".repeat(32768);
+  let rows = (0..256).map(|i| format!("{{3:A,4:[{i},2]}},op(A,[1,{i}]),")).collect::<String>();
+  let source = format!(
+    "{gap}show(__rowData,__readRows); const out=(function(){{var op=host,A=[2,3];\
+     var rec={{rows:[{rows}op([3],A,{{}}),op(A,42,{{2147483647:536870911}})]}};\
+     return rec}})(); keep(out);"
+  );
+  let code = do_tree_shake(source.clone());
+  assert!(code.contains("const __rowData_0 = [["));
+  assert!(code.contains("function __readRows_0("));
+  assert!(code.contains(&format!("\"{}\"", "de".repeat(256) + "______b")));
+  assert!(code.contains(&format!("\"{}\"", "bl".repeat(256) + "8_____b")));
+  // Bare two-field object, two arguments, then empty and nonempty third arguments.
+  let call = code.split_once("rows: ").unwrap().1.split_once(" };").unwrap().0;
+  let call = call.split_whitespace().collect::<String>().replace(&"4,1,".repeat(256), "4,1,...,");
+  assert_snapshot!(call, @"__readRows_0(op,[A],[4,1,...,3,5],[[3]],__rowData_0[0])");
+  for replacement in [
+    "op(A,42,{2147483648:0})",
+    "op(A,42,{1:536870912})",
+    "op(A,42,{[key()]:1})",
+    "op(A,42,{'01':2})",
+    "op(A,42,{4:-0})",
+    "op(A,42,{4:read()})",
+    "op(A,42,{4:[,]})",
+    "op?.(A,42)",
+    "other(A,42)",
+    "op(...args)",
+    "op(A,42,{},0)",
+  ] {
+    let input = source.replace("op(A,42,{2147483647:536870911})", replacement);
+    assert!(!do_tree_shake(input).contains("function __readRows"), "{replacement}");
+  }
+  for input in [
+    source.replace("var rec=", "expose(()=>A=[]);var rec="),
+    source.replace("var rec=", "expose(()=>({op}=update()));var rec="),
+    source.replace("var rec=", "expose(()=>{for(op of xs){}});var rec="),
+    source.replace("var rec=", "eval(code);var rec="),
+    source.replace(&rows, &"op(A,[1,2]),".repeat(1024)),
+    source.replace(&gap, ""),
+    format!("// @script\n{source}"),
+    format!("// @no-advanced\n{source}"),
+  ] {
+    assert!(!do_tree_shake(input).contains("function __readRows"));
+  }
+}
+
+#[test]
 fn dense_index_with_partial_inverse() {
   let keys = (0..128).map(|i| format!("\t\"k{i}\"")).collect::<Vec<_>>().join(",\n");
   let index = (0..128).map(|i| format!("k{i}:{},", (i + 3) % 128)).collect::<String>();

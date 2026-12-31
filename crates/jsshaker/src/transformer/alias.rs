@@ -158,3 +158,10 @@ impl<'a> Transformer<'a> {
     aliases.visit_program(program);
   }
 }
+
+// Include all nested writes and any declarations that could shadow a local.
+pub(super) fn writes_in<'a>(body: &FunctionBody<'a>) -> FxHashMap<Atom<'a>, usize> {
+  let mut uses = Uses::default();
+  uses.visit_function_body(body);
+  uses.writes
+}
