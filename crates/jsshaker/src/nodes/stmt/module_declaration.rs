@@ -22,7 +22,9 @@ impl<'a> Analyzer<'a> {
         if let Some(exported) = &node.exported {
           // export * as exported from 'module'
           let dep = AstKind2::ExportAllDeclaration(node);
-          let value = if let Some(module_id) = module.resolved(&node.source.value) {
+          let value = if let Some(module_id) =
+            module.resolved(&node.source.value, node.with_clause.as_deref())
+          {
             ExportedValue::Namespace(module_id, dep.into())
           } else {
             ExportedValue::Unknown(dep.into())
@@ -30,7 +32,8 @@ impl<'a> Analyzer<'a> {
           self.module_info_mut().named_exports.insert(exported.name(), value);
         } else {
           // export * from 'module'
-          if let Some(module_id) = module.resolved(&node.source.value) {
+          if let Some(module_id) = module.resolved(&node.source.value, node.with_clause.as_deref())
+          {
             module.reexport_all.insert(module_id);
           } else {
             module.reexport_unknown = true;
@@ -59,7 +62,7 @@ impl<'a> Analyzer<'a> {
       ModuleDeclaration::ExportNamedDeclaration(node) => {
         if let Some(source) = &node.source {
           // export { ... } from 'module'
-          if let Some(module_id) = module.resolved(&source.value) {
+          if let Some(module_id) = module.resolved(&source.value, node.with_clause.as_deref()) {
             for specifier in &node.specifiers {
               let exported = specifier.exported.name();
               let local = specifier.local.name();
@@ -113,12 +116,13 @@ impl<'a> Analyzer<'a> {
   fn declare_import_declaration(&mut self, node: &'a ImportDeclaration<'a>) {
     let Some(specifiers) = &node.specifiers else { return };
     let known = self.builtins.get_known_module(node.source.value.as_str());
-    let resolved = self.module_info().resolved(&node.source.value);
+    let resolved = self.module_info().resolved(&node.source.value, node.with_clause.as_deref());
+    let host = node.phase.is_some() || crate::module::has_attributes(node.with_clause.as_deref());
     for specifier in specifiers {
       let local = specifier.local();
       self.declare_binding_identifier(local, None, DeclarationKind::Import);
-      let value = if node.phase.is_some() {
-        // A source import needs its binding even when unused.
+      let value = if host {
+        // Preserve host validation of even unused imported names.
         self.include(AstKind2::BindingIdentifier(local));
         self.factory.unknown
       } else if let Some(known) = known {
