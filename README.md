@@ -245,6 +245,8 @@ In large ES modules, advanced mode can store tables with increasing integer keys
 
 For adjacent properties containing a dense string-to-integer index and a full or partial inverse, advanced mode can store the strings once. A private helper recreates both objects during module initialization using a loop and ES2018 object spread.
 
+For large ES modules, advanced mode can replace constant returns in a function's final dense integer switch with a private lookup table. The remaining cases run with the original key. This adds a bounds check and a helper call on the lookup path.
+
 Report savings from sharing and data or code layout separately from dead code elimination.
 
 ## Comparison

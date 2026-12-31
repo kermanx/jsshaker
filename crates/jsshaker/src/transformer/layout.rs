@@ -3,7 +3,7 @@ use super::{
   share::{MIN_SHARED_BODY, WINDOW, retained_size},
 };
 use oxc::{
-  ast::{NONE, ast::*},
+  ast::ast::*,
   span::{GetSpan, SPAN, Span},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -121,14 +121,7 @@ impl<'a> Transformer<'a> {
         elements.push(std::mem::replace(expr, slot.into()).into());
       }
       let kind = VariableDeclarationKind::Const;
-      let item = ast.variable_declarator(
-        SPAN,
-        kind,
-        ast.binding_pattern_binding_identifier(SPAN, name),
-        NONE,
-        Some(ast.expression_array(SPAN, elements)),
-        false,
-      );
+      let item = self.const_declarator(name, ast.expression_array(SPAN, elements));
       additions.push((
         index,
         Statement::from(ast.declaration_variable(SPAN, kind, ast.vec1(item), false)),

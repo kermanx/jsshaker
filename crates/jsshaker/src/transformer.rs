@@ -18,7 +18,7 @@ use oxc::{
       AssignmentTarget, BinaryOperator, BindingIdentifier, BindingPattern, Expression,
       ForStatementLeft, FormalParameterKind, FunctionType, IdentifierReference, LogicalOperator,
       NumberBase, Program, SimpleAssignmentTarget, Statement, UnaryOperator,
-      VariableDeclarationKind,
+      VariableDeclarationKind, VariableDeclarator,
     },
   },
   semantic::{ScopeId, Semantic, SymbolId},
@@ -182,6 +182,17 @@ impl<'a> Transformer<'a> {
 impl<'a> Transformer<'a> {
   pub fn clone_node<T: CloneIn<'a>>(&self, node: &T) -> T::Cloned {
     node.clone_in(self.allocator)
+  }
+
+  fn const_declarator(&self, name: Atom<'a>, init: Expression<'a>) -> VariableDeclarator<'a> {
+    self.ast.variable_declarator(
+      SPAN,
+      VariableDeclarationKind::Const,
+      self.ast.binding_pattern_binding_identifier(SPAN, name),
+      NONE,
+      Some(init),
+      false,
+    )
   }
 
   fn reserve_generated_name(&self, preferred: &str) -> Atom<'a> {

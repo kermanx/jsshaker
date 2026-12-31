@@ -5,7 +5,8 @@ use oxc::{
   parser::Parser,
   span::{Atom, ContentEq, GetSpan, SPAN, SourceType, Span},
 };
-use oxc_ast_visit::VisitMut;
+use oxc_ast_visit::{VisitMut, walk_mut};
+use oxc_syntax::scope::ScopeFlags;
 use std::collections::BTreeMap;
 
 impl<'a> Transformer<'a> {
@@ -259,5 +260,136 @@ impl<'a> Transformer<'a> {
     }
     Synthetic.visit_statement(&mut helper);
     helper
+  }
+}
+
+// A switch at the end of a function can return its constant results from a
+// private array. Keep the effectful cases in the switch, evaluating the key
+// once even when the remaining code changes its original binding.
+struct SwitchTables<'a, 't> {
+  transformer: &'t Transformer<'a>,
+  helper: Atom<'a>,
+  tables: oxc::allocator::Vec<'a, VariableDeclarator<'a>>,
+}
+
+// A conditional break before the return could bypass it.
+fn table_result(case: &SwitchCase) -> bool {
+  let Some((Statement::ReturnStatement(r), prefix)) = case.consequent.split_last() else {
+    return false;
+  };
+  r.argument.as_ref().is_some_and(|v| v.is_literal() && !matches!(v, Expression::RegExpLiteral(_)))
+    && prefix.iter().all(|stmt| matches!(stmt, Statement::ExpressionStatement(_)))
+}
+
+impl<'a> VisitMut<'a> for SwitchTables<'a, '_> {
+  fn visit_function(&mut self, f: &mut Function<'a>, flags: ScopeFlags) {
+    // An explicit return in an async generator awaits even undefined.
+    // A miss used to fall off the end without an additional microtask.
+    if !f.r#async || !f.generator {
+      walk_mut::walk_function(self, f, flags);
+    }
+  }
+
+  fn visit_function_body(&mut self, body: &mut FunctionBody<'a>) {
+    walk_mut::walk_function_body(self, body);
+    let Some(Statement::SwitchStatement(s)) = body.statements.last_mut() else { return };
+    if s.cases.len() < 8 || !matches!(s.discriminant, Expression::Identifier(_)) {
+      return;
+    }
+    // Require increasing integer labels, no default, and no fallthrough.
+    let (mut entries, mut removed, mut width) = (0, 0, 0);
+    for c in &s.cases {
+      let Some(Expression::NumericLiteral(n)) = &c.test else { return };
+      let i = n.value as usize;
+      if n.value != i as f64 || i < width || i >= 2 * s.cases.len() {
+        return;
+      }
+      width = i + 1;
+      match c.consequent.last() {
+        Some(Statement::ReturnStatement(_)) if table_result(c) => {
+          entries += 1;
+          removed += usize::from(c.consequent.len() == 1);
+        }
+        Some(
+          Statement::ReturnStatement(_)
+          | Statement::BreakStatement(_)
+          | Statement::ThrowStatement(_),
+        ) => {}
+        _ => return,
+      }
+    }
+    // A deleted case label and return pay for about two explicit void slots.
+    if entries < 8 || removed < 4 || width - entries > 2 * removed {
+      return;
+    }
+
+    let t = self.transformer;
+    let ast = t.ast;
+    let mut values = ast.vec_with_capacity(width);
+    s.cases.retain_mut(|c| {
+      let Some(Expression::NumericLiteral(n)) = &c.test else { unreachable!() };
+      // Fill gaps explicitly so inherited getters cannot affect misses.
+      while values.len() < n.value as usize {
+        values.push(ast.void_0(SPAN).into());
+      }
+      if table_result(c) {
+        let Some(Statement::ReturnStatement(r)) = c.consequent.pop() else { unreachable!() };
+        values.push(r.unbox().argument.unwrap().into());
+        if c.consequent.is_empty() {
+          return false;
+        }
+        c.consequent.push(ast.statement_break(SPAN, None));
+      } else {
+        values.push(ast.void_0(SPAN).into());
+      }
+      !matches!(c.consequent.as_slice(), [Statement::BreakStatement(b)] if b.label.is_none())
+    });
+
+    let name = t.reserve_generated_name("__results");
+    let key = t.reserve_generated_name("__key");
+    let kind = VariableDeclarationKind::Const;
+    let var = |id: Atom<'a>| ast.expression_identifier(SPAN, id);
+    let value = std::mem::replace(&mut s.discriminant, var(key));
+    let empty = s.cases.is_empty();
+    self.tables.push(t.const_declarator(name, ast.expression_array(SPAN, values)));
+    let key = if empty {
+      body.statements.pop();
+      value
+    } else {
+      let binding =
+        ast.declaration_variable(SPAN, kind, ast.vec1(t.const_declarator(key, value)), false);
+      let before = body.statements.len() - 1;
+      body.statements.insert(before, Statement::from(binding));
+      var(key)
+    };
+    let call = ast.expression_call(
+      SPAN,
+      var(self.helper),
+      NONE,
+      ast.vec_from_array([key.into(), var(name).into()]),
+      false,
+    );
+    body.statements.push(ast.statement_return(SPAN, Some(call)));
+  }
+}
+
+impl<'a> Transformer<'a> {
+  pub(super) fn table_returns(&self, program: &mut Program<'a>) {
+    if !self.semantic.source_text().contains("switch") {
+      return;
+    }
+    let helper = self.reserve_generated_name("__lookup");
+    let mut pass = SwitchTables { transformer: self, helper, tables: self.ast.vec() };
+    pass.visit_program(program);
+    if pass.tables.is_empty() {
+      return;
+    }
+    let decl =
+      self.ast.declaration_variable(SPAN, VariableDeclarationKind::Const, pass.tables, false);
+    program.body.insert(0, Statement::from(decl));
+    // Reject non-numbers before any conversion. Only read own, in-bounds slots.
+    program.body.push(self.parse_table_helper(format!(
+      "function {helper}(x,a){{if(typeof x==='number'&&x>>>0===x&&x<a.length)return a[x]}}"
+    )));
   }
 }

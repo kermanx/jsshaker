@@ -542,3 +542,86 @@ show(a, b);
     assert!(!compact(&source.replace("first()", replacement)).contains("__callbacks"));
   }
 }
+
+#[test]
+fn switch_return_tables_keep_effects_and_gaps() {
+  let run = |src: &str| {
+    let cases = r#"case 0: return "zero"; case 1: return 42; case 2: return null;
+       case 3: return true; case 4: return false; case 5: return 15n;
+       case 6: return "six"; case 8: return 7;"#;
+    do_tree_shake(format!("{}{}", " ".repeat(32768), src.replace("CASES", cases)))
+      .replace(",\n\t", ", ")
+  };
+  let simple = "publish(x => { switch (x) { CASES } });";
+  assert_snapshot!(run(simple), @r#"
+const __results = [
+	"zero", 42, null, true, false, 15n, "six", void 0, 7
+];
+publish((x) => {
+	return __lookup(x, __results);
+});
+function __lookup(x, a) {
+	if (typeof x === "number" && x >>> 0 === x && x < a.length) return a[x];
+}
+"#);
+  assert_snapshot!(run("hold(function pick(x, __key) {
+     switch (x) {
+       CASES
+       case 9: log(x = mutate(), x); return 'old';
+       case 10: if (stop()) break; return 9;
+       case 11: return /foo/g;
+       case 12: break;
+       case 13: throw fail();
+     }
+  });"), @r#"
+const __results = [
+	"zero", 42, null, true, false, 15n, "six", void 0, 7, "old", void 0, void 0, void 0, void 0
+];
+hold(function pick(x, __key) {
+	const __key_0 = x;
+	switch (__key_0) {
+		case 9:
+			log(x = mutate(), x);
+			break;
+		case 10:
+			if (stop()) break;
+			return 9;
+		case 11: return /foo/g;
+		case 13: throw fail();
+	}
+	return __lookup(__key_0, __results);
+});
+function __lookup(x, a) {
+	if (typeof x === "number" && x >>> 0 === x && x < a.length) return a[x];
+}
+"#);
+  // An async generator must preserve the implicit completion on a miss.
+  assert_snapshot!(run(&simple.replace("x =>", "async function* (x)")), @r#"
+publish(async function* (x) {
+	switch (x) {
+		case 0: return "zero";
+		case 1: return 42;
+		case 2: return null;
+		case 3: return true;
+		case 4: return false;
+		case 5: return 15n;
+		case 6: return "six";
+		case 8: return 7;
+	}
+});
+"#);
+  for other in [
+    simple.replace("CASES", "CASES default: return 0;"),
+    simple.replace("CASES", "CASES case 8: return 9;"),
+    simple.replace("CASES", "CASES case 1e8: return 9;"),
+    simple.replace("CASES", "CASES case test(): return 9;"),
+    simple.replace("CASES", "CASES case 9: log();"),
+    simple.replace("} });", "} log(x) });"),
+    format!("export function run() {{ {simple} }}"),
+    format!("// @script\n{simple}"),
+    format!("// @no-advanced\n{simple}"),
+    format!("eval('use()'); {simple}"),
+  ] {
+    assert!(!run(&other).contains("__lookup"), "{other}");
+  }
+}

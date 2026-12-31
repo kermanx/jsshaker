@@ -254,7 +254,7 @@ impl<'a> Transformer<'a> {
     }
     self.share_objects(program);
     self.group_index_pairs(program);
-    self.pool_strings(program);
+    self.pool_constants(program);
     self.group_initializers(program);
     self.group_numeric_tables(program);
     self.group_functions(program);
@@ -301,14 +301,7 @@ impl<'a> Transformer<'a> {
           SPAN,
           ast.vec_from_array([self.build_unused_expression(SPAN), function]),
         );
-        declarations.push(ast.variable_declarator(
-          SPAN,
-          kind,
-          ast.binding_pattern_binding_identifier(SPAN, name),
-          NONE,
-          Some(init),
-          false,
-        ));
+        declarations.push(self.const_declarator(name, init));
       }
     }
     if !declarations.is_empty() {
