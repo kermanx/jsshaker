@@ -1,3 +1,4 @@
+mod chains;
 mod exports;
 
 use std::{cell::RefCell, collections::VecDeque, mem};
@@ -14,7 +15,7 @@ use oxc::{
     },
   },
   parser::Parser,
-  semantic::{Semantic, SemanticBuilder, SymbolId},
+  semantic::{ScopeId, Semantic, SemanticBuilder, SymbolId},
   span::{Atom, GetSpan, SPAN, SourceType},
 };
 use oxc_ast_visit::{VisitMut, walk_mut};
@@ -192,6 +193,7 @@ pub struct ModuleInfo<'a> {
   pub callee: CalleeInfo<'a>,
   pub call_id: DepAtom,
 
+  pub(crate) long_chains: FxHashSet<ScopeId>,
   pub readonly_symbol_cache: FxHashMap<SymbolId, bool>,
 
   resolutions: FxHashMap<Atom<'a>, Option<ModuleId>>,
@@ -523,6 +525,7 @@ impl<'a> Analyzer<'a> {
       url_variant,
       line_index,
       program,
+      long_chains: chains::long_chains(&semantic),
       semantic,
       callee,
       call_id: DepAtom::from_counter(),

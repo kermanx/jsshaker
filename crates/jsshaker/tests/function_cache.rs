@@ -1309,3 +1309,52 @@ function run() {
 }
 publish(run, apply);");
 }
+
+#[test]
+fn a_single_entry_can_reach_a_long_chain_of_synchronous_writes() {
+  let mut source = String::from(
+    "function read(o){return o.x+1}
+     function wrapper(o){return read(o)+1}
+     function start(){let ok=false;f0(v=>ok=v);if(ok)log(wrapper({x:2}))}",
+  );
+  for i in 0..260 {
+    source.push_str(&format!("const f{i} = done => f{}(done);", i + 1));
+  }
+  source.push_str("function f260(done){done(true)}publish(start)");
+  let (code, _) = shake(&source, true, true);
+  let (prefix, rest) = code.split_once("const f0").unwrap();
+  let suffix = rest.split_once("function f260").unwrap().1;
+  assert_snapshot!(format!("{prefix}function f260{suffix}"), @"function start() {
+	let ok = false;
+	f0((v) => ok = v);
+	if (ok) log(4);
+}
+function f260(done) {
+	done(true);
+}
+publish(start);");
+}
+
+#[test]
+fn published_calls_preserve_the_same_inputs_at_both_ends_of_a_cycle() {
+  let mut source = String::new();
+  for i in 0..140 {
+    source.push_str(&format!(
+      "function f{i}(x){{if(next())return f{}(undefined);return {i}}}",
+      (i + 1) % 140
+    ));
+  }
+  let run = |order: &str| {
+    let (code, _) = shake(&format!("{source}publish({order})"), true, true);
+    code.rsplit_once("publish(").unwrap().0.to_owned()
+  };
+  let code = run("f0,f70");
+  assert_eq!(code, run("f70,f0"));
+  let edges: Vec<_> = code
+    .lines()
+    .filter(|line| line.contains("return f0(") || line.contains("return f70("))
+    .map(str::trim)
+    .collect();
+  assert_snapshot!(edges.join("\n"), @"if (next()) return f70(void 0);
+if (next()) return f0(void 0);");
+}

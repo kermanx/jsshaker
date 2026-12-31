@@ -54,6 +54,7 @@ pub struct FunctionValue<'a> {
   pub lexical_scope: Option<VariableScopeId>,
   // The callback activation that allocated this closure, when present.
   created_in: Option<VariableScopeId>,
+  in_long_chain: bool,
   pub finite_recursion: bool,
   pub statics: &'a ObjectValue<'a>,
 
@@ -431,7 +432,8 @@ impl<'a> FunctionValue<'a> {
   }
 
   fn in_body_queue(&self, analyzer: &Analyzer<'a>) -> bool {
-    self.lexical_scope.is_some_and(|scope| analyzer.body_queues.contains_key(&scope))
+    (analyzer.summarize_callbacks || self.in_long_chain)
+      && self.lexical_scope.is_some_and(|scope| analyzer.body_queues.contains_key(&scope))
   }
 
   fn publish_sibling_inputs(
@@ -454,6 +456,7 @@ impl<'a> FunctionValue<'a> {
     // Sibling summaries in one activation share a fixed point. Another
     // activation of the same factory has distinct captured bindings.
     if self.in_body_queue(analyzer)
+      || self.in_long_chain && analyzer.specialization_base.is_some()
       || analyzer
         .replay_reads
         .at_recursion_limit(self.callee.instance_id, analyzer.config.max_recursion_depth)
@@ -519,6 +522,7 @@ impl<'a> FunctionValue<'a> {
       && self.body_registered.get()
       && self.body_included.get().is_none()
       && !analyzer.summarize_callbacks
+      && !self.in_long_chain
       && this.test_is_undefined() == Some(true)
       && args.rest.is_none()
       && args.elements.iter().all(|arg| {
@@ -631,10 +635,12 @@ impl<'a> FunctionValue<'a> {
     let registered_here = self.register_body(analyzer);
     let id = ReadWriteTarget::FunctionBody(self.callee.instance_id);
     analyzer.request_exhaustive_callbacks(id);
-    // On retry, sibling summaries inside a callback or a recursive cutoff
-    // share a worklist. Ordinary module initialization stays synchronous.
-    if analyzer.summarize_callbacks
-      && (registered_here || analyzer.specialization_base.is_some())
+    // Start the worklist at the first published member of a long chain,
+    // even if the other members have not been published. On a resource
+    // retry all sibling summaries in callbacks share the same worklist.
+    if (self.in_long_chain
+      || analyzer.summarize_callbacks
+        && (registered_here || analyzer.specialization_base.is_some()))
       && let Some(scope) = self.lexical_scope
     {
       if let Some(queue) = analyzer.body_queues.get_mut(&scope) {
@@ -813,6 +819,13 @@ impl<'a> Analyzer<'a> {
         .specialization_base
         .and_then(|root| self.scoping.call.get(root))
         .map(|s| s.body_variable_scope),
+      in_long_chain: match node {
+        CalleeNode::Function(f) => self.module_info().long_chains.contains(&f.scope_id()),
+        CalleeNode::ArrowFunctionExpression(f) => {
+          self.module_info().long_chains.contains(&f.scope_id())
+        }
+        _ => false,
+      },
       finite_recursion: self.has_finite_recursion_notation(node.span()),
       statics,
       body_registered: Cell::new(false),
