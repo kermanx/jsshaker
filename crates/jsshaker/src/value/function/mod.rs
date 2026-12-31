@@ -445,7 +445,11 @@ impl<'a> FunctionValue<'a> {
     }
     // Sibling summaries in one activation share a fixed point. Another
     // activation of the same factory has distinct captured bindings.
-    if self.in_body_queue(analyzer) {
+    if self.in_body_queue(analyzer)
+      || analyzer
+        .replay_reads
+        .at_recursion_limit(self.callee.instance_id, analyzer.config.max_recursion_depth)
+    {
       return true;
     }
     // A widened callback may use a fresh recursion allowance. Nested
