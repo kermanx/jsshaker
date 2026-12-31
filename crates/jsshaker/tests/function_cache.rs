@@ -1358,3 +1358,73 @@ fn published_calls_preserve_the_same_inputs_at_both_ends_of_a_cycle() {
   assert_snapshot!(edges.join("\n"), @"if (next()) return f70(void 0);
 if (next()) return f0(void 0);");
 }
+
+#[test]
+fn a_recursive_call_can_write_before_the_shared_body_reads_its_parameters() {
+  let (code, _) = shake(
+    "function visit(n, done, state) {
+       let ready = false;
+       const child = {};
+       if(n) visit(n - 1, () => ready = true, child);
+       if(ready) report(n);
+       if(child.seen) report(child.seen);
+       done();
+       state.seen = n;
+     }
+     publish(visit)",
+    true,
+    true,
+  );
+  assert_snapshot!(code, @"function visit(n, done, state) {
+	let ready = false;
+	const child = {};
+	if (n) visit(n - 1, () => ready = true, child);
+	if (ready) report(n);
+	if (child.seen) report(child.seen);
+	done();
+	state.seen = n;
+}
+publish(visit);");
+}
+
+#[test]
+fn an_active_wrapper_replays_the_same_calls_in_both_publication_orders() {
+  let mut source = String::from("function via(p){ p.fn(p.cb) }");
+  for i in 0..6 {
+    source.push_str(&format!(
+      "function f{i}(done){{via({{fn:f{},cb:()=>report({i})}});if(done)done()}}",
+      i + 1
+    ));
+  }
+  source.push_str("function f6(done){if(done)done()}");
+  let run = |order: &str| {
+    let (code, _) = shake(&format!("{source}publish({order})"), true, true);
+    code.rsplit_once("publish(").unwrap().0.to_owned()
+  };
+  // Partial publication used to specialize whichever entry ran first.
+  let two = run("f0,f3");
+  assert_eq!(two, run("f3,f0"));
+  let f1 = &two[two.find("function f1").unwrap()..two.find("function f2").unwrap()];
+  assert_snapshot!(f1, @"function f1(done) {
+	via({
+		fn: f2,
+		cb: () => report(1)
+	});
+	if (done) done();
+}");
+
+  // With every sibling registered, calling through via must not charge
+  // the suspended caller's recursion budget to the next entry.
+  let all = run("f0,f1,f2,f3,f4,f5,f6");
+  assert_eq!(all, run("f6,f5,f4,f3,f2,f1,f0"));
+  assert_snapshot!(all.split_once("function f1").unwrap().0, @"function via(p) {
+	p.a(p.cb);
+}
+function f0(done) {
+	via({
+		a: f1,
+		cb: () => report(0)
+	});
+	if (done) done();
+}");
+}
