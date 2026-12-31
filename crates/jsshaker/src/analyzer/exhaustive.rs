@@ -348,17 +348,15 @@ impl<'a> Analyzer<'a> {
     }
     self.callback_base = Some(self.scoping.call.len());
     while !self.pending_deps.is_empty() && !self.analysis_aborted() {
-      // A replay can enqueue more work. Its precision must not depend on
-      // which other callbacks happen to be pending in this round.
-      self.replay_sites = self.summarize_callbacks.then(Default::default);
       for callback in mem::take(&mut self.pending_deps) {
         self.replay_callback(callback);
         if self.analysis_aborted() {
           break;
         }
       }
+      // The next round can observe writes made during this round.
+      self.replay_sites = None;
     }
-    self.replay_sites = None;
     self.callback_base = None;
     !self.analysis_aborted()
   }

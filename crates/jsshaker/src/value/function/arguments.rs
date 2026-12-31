@@ -35,6 +35,19 @@ impl<'a> ArgumentsValue<'a> {
     self.elements.iter().rev().take_while(|arg| arg.test_is_undefined() == Some(true)).count()
   }
 
+  // A directly supplied dense literal creates a fresh array on every call.
+  // Its length is fixed at entry, even when all its elements vary.
+  pub(crate) fn literal_array_len(&self, index: usize) -> Option<usize> {
+    use oxc::ast::ast::ArrayExpressionElement;
+    let Expression::ArrayExpression(array) = self.source?.get(index)?.to_expression() else {
+      return None;
+    };
+    let len = array.elements.len();
+    (len <= MAX_TRACKED_ARRAY_LENGTH
+      && array.elements.iter().all(ArrayExpressionElement::is_expression))
+    .then_some(len)
+  }
+
   pub(crate) fn is_literal(&self, analyzer: &Analyzer<'a>, index: usize) -> bool {
     let Some(args) = self.source else { return false };
     let mut expr = args[index].to_expression();

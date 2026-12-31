@@ -170,6 +170,14 @@ impl<'a> FnCacheTrackDeps<'a> {
       arg_deps.push(arg_dep);
       new_args.push(if index >= widen_until || args.is_literal(analyzer, index) {
         factory.computed(*arg, arg_dep)
+      } else if let Some(len) = args.literal_array_len(index) {
+        // Keep the dependencies of every actual array. No value or alias of
+        // the first call may leak into the summary of subsequent calls.
+        let array = analyzer.new_empty_array();
+        for _ in 0..len {
+          array.push_element(factory.unknown);
+        }
+        factory.computed(array.into(), (*arg, arg_dep))
       } else {
         wrap(*arg, arg_dep)
       });

@@ -184,13 +184,17 @@ impl<'a> FunctionValue<'a> {
     // Alternatives can reach the same helper through common wrappers.
     // A conflict replay must not spend the original arm's budget again.
     let calls = &analyzer.scoping.call;
+    // An async call already returns an unknown promise. Repeating the body
+    // for each input registers a fresh subtree of callbacks on every replay.
+    // Share a summary from the first visit, including the initial analysis.
+    let summarize = base.is_some() && (analyzer.summarize_callbacks || self.callee.node.is_async());
     let (arm, mut owner) = match analyzer.dispatch_arm {
       Some((depth, replay)) if base.is_some() && (root..calls.len()).contains(&depth) => {
         let arm = calls[depth].callee.into_node().into();
         // Async tasks may replay without their original caller. Charge
         // the arm's synchronous work to the task in both cases. Keep
         // nested async calls and retries bounded by the outer callback.
-        let owner = if analyzer.summarize_callbacks || self.callee.node.is_async() {
+        let owner = if summarize {
           root
         } else {
           root
@@ -215,9 +219,6 @@ impl<'a> FunctionValue<'a> {
       trailing_undefined: args.trailing_undefined(),
       has_rest: args.rest.is_some(),
     };
-    // Module initialization builds concrete objects and prototype chains.
-    // Only replayable callbacks switch to immediate summaries on retry.
-    let summarize = analyzer.summarize_callbacks && base.is_some();
     // A shared hit skips its entire subtree. A cold traversal of that
     // subtree must not spend the budget of a callback-local path, even
     // when both reach this site through the same forwarding functions.
@@ -245,7 +246,7 @@ impl<'a> FunctionValue<'a> {
         owner = caller;
       }
     }
-    let site = analyzer.specializations(owner).entry(key).or_default();
+    let site = analyzer.specializations(owner, summarize).entry(key).or_default();
     if !summarize && site.count < MAX_SPECIALIZATIONS {
       site.count += 1;
       return false;
@@ -260,7 +261,7 @@ impl<'a> FunctionValue<'a> {
     if summary.is_none() {
       let tracker =
         FnCacheTrackDeps::wrap::<true>(analyzer, DepAtom::placeholder(), &mut this, &mut args);
-      analyzer.specializations(owner).get_mut(&key).unwrap().summary =
+      analyzer.specializations(owner, summarize).get_mut(&key).unwrap().summary =
         Some(analyzer.allocator.alloc(tracker));
     }
     analyzer.global_effect();
@@ -307,7 +308,12 @@ impl<'a> Analyzer<'a> {
     }
   }
 
-  fn specializations(&mut self, root: usize) -> &mut SpecializationMap<'a> {
-    self.replay_sites.as_mut().unwrap_or(&mut self.scoping.call[root].specializations)
+  fn specializations(&mut self, root: usize, summarize: bool) -> &mut SpecializationMap<'a> {
+    // Only a fully widened summary is independent of which callback ran first.
+    if summarize && self.callback_base.is_some() {
+      self.replay_sites.get_or_insert_with(Default::default)
+    } else {
+      &mut self.scoping.call[root].specializations
+    }
   }
 }

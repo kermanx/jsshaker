@@ -640,7 +640,8 @@ impl<'a> FunctionValue<'a> {
     let arity = args.elements.len();
     let trailing_undefined = args.trailing_undefined();
     let literal_site = if let Some(first) = args.source.and_then(|list| list.first())
-      && (trailing_undefined != 0 || (0..arity).any(|i| args.is_literal(analyzer, i)))
+      && (trailing_undefined != 0
+        || (0..arity).any(|i| args.is_literal(analyzer, i) || args.literal_array_len(i).is_some()))
     {
       AstKind2::Argument(first).into()
     } else {
