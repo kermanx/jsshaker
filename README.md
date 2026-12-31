@@ -235,7 +235,7 @@ In advanced mode, JsShaker can factor distant copies of the same function expres
 
 For two large functions with the same bindings and a few different statements, a factory can also select between the alternatives using the factory index. The returned function checks this index at each point of difference. Its source text and debugging locations can change.
 
-Large ES modules can also reuse distant string literals and property names through local constants. Frequently used object literal keys may become computed keys that read those constants. Run tools that require static keys before this optimization. JsShaker skips this step if an exported function can run before module initialization in an import cycle.
+Large ES modules can also reuse distant string literals and property names through local constants. Frequently used object literal keys may become computed keys that read those constants. Run tools that require static keys before this optimization. If an import cycle can call an exported function before module initialization, JsShaker leaves that function and the hoisted functions it may reference out of the string pool.
 
 For large ES modules with similar immediately invoked function expressions in top-level declarations, advanced mode can group the function literals in private constants. Calls and their arguments stay in place. This can improve gzip compression. Uncompressed output can grow, and some functions may stay in memory longer.
 

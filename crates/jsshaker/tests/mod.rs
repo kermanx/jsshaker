@@ -188,6 +188,74 @@ export { read as get };
 }
 
 #[test]
+fn pool_excludes_early_default_arguments_and_helpers() {
+  let text = "x".repeat(32769);
+  let input = format!(
+    r#"function leaf() {{ return "{text}" }}
+       function bridge(a = leaf()) {{ return () => a }}
+       export {{ bridge as entry }};
+       function late() {{ return ["{text}", "{text}"] }}
+       keep(late);"#
+  );
+  assert_snapshot!(do_tree_shake(input).replace(&text, "text"), @r#"
+const $a = "text";
+function leaf() {
+	return "text";
+}
+function bridge(a = leaf()) {
+	return () => a;
+}
+export { bridge as entry };
+function late() {
+	return [$a, $a];
+}
+keep(late);
+"#);
+}
+
+#[test]
+fn default_export_can_return_an_early_closure() {
+  let text = "x".repeat(32769);
+  let input = format!(
+    r#"function early() {{ return "{text}" }}
+       export default function() {{ return () => early() }}
+       publish("{text}", "{text}");"#
+  );
+  assert_snapshot!(do_tree_shake(input).replace(&text, "text"), @r#"
+const $a = "text";
+function early() {
+	return "text";
+}
+export default function() {
+	return () => early();
+}
+publish($a, $a);
+"#);
+}
+
+#[test]
+fn smaller_pools_need_distributed_reuse() {
+  let gap = "g".repeat(32768);
+  let output = |length: usize, rows, extra: &str| {
+    let pad = "x".repeat(length - 2);
+    let keys = (0..16).map(|i| format!(r#""{pad}{i:02}","#)).collect::<String>();
+    let input =
+      (0..rows).map(|i| format!(r#"keep({keys}); {extra} gap("{gap}{i}");"#)).collect::<String>();
+    let code = do_tree_shake(input);
+    let calls: Vec<_> = code.lines().filter(|line| line.starts_with("keep(")).collect();
+    assert_eq!(calls.len(), rows);
+    assert!(calls.iter().all(|s| *s == calls[0]));
+    calls[0].replace(&pad, "")
+  };
+  let fields = (0..16).map(|i| format!("commonPropertyName_{i:02}:0,")).collect::<String>();
+  let objects = format!("useKeys({{{fields}}}, {{{fields}}});");
+  let unpooled = output(256, 3, &objects);
+  assert_eq!(unpooled, output(16, 16, ""));
+  assert_snapshot!(unpooled, @r#"keep("00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15");"#);
+  assert_snapshot!(output(16, 17, ""), @"keep($a, $b, $c, $d, $e, $f, $g, $h, $i, $j, $k, $l, $m, $n, $o, $p);");
+}
+
+#[test]
 fn function_variants_keep_local_bindings() {
   let gap = "g".repeat(32768);
   let text = "t".repeat(1200);
