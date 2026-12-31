@@ -479,6 +479,58 @@ fn dynamic_import_follows_reexported_literal_writes_after_suspension() {
 }
 
 #[test]
+fn local_urls_can_evaluate_one_file_with_independent_bindings() {
+  let files = &[("state.mjs", "export let n=1; export function inc(){n++}")];
+  let distinct = shake(
+    "import {n,inc} from './state.mjs?a'; import {n as other} from './state.mjs#b'; inc(); log(n,other)",
+    files,
+  );
+  let same = shake(
+    "import {n} from './state.mjs?a'; import {inc} from './state.mjs?a'; inc(); log(n)",
+    files,
+  );
+  assert_snapshot!(format!(
+    "{}\n{}{}",
+    emitted_paths(&distinct),
+    distinct.codegen_return["entry.mjs"].code,
+    same.codegen_return["entry.mjs"].code,
+  ), @r#"
+    entry.mjs state.mjs
+    import { n, inc } from "./state.mjs?a";
+    import { n as other } from "./state.mjs#b";
+    inc();
+    log(n, other);
+    import {} from "./state.mjs?a";
+    import {} from "./state.mjs?a";
+    log(2);
+    "#);
+}
+
+#[test]
+fn indexed_url_paths_keep_the_original_requests() {
+  let files = &[("dep.mjs", "export const n=1"), ("other.mjs", "")];
+  let literal = shake(
+    "await import('./dir/%2e%2e/%64ep.mjs'); await import('./dep.mjs?next=/../other.mjs')",
+    files,
+  );
+  let template = shake("import(`./${name}.mjs?rev=7`)", files);
+  let remote = shake("import(`https://example.com/${name}.mjs?rev=7`)", files);
+  assert_snapshot!(format!(
+    "{}\n{}{}\n{}",
+    emitted_paths(&literal),
+    literal.codegen_return["entry.mjs"].code,
+    emitted_paths(&template),
+    emitted_paths(&remote),
+  ), @r#"
+    dep.mjs entry.mjs
+    await import("./dir/%2e%2e/%64ep.mjs");
+    await import("./dep.mjs?next=/../other.mjs");
+    dep.mjs entry.mjs other.mjs
+    entry.mjs
+    "#);
+}
+
+#[test]
 fn dynamic_templates_can_escape_static_directories() {
   let files = &[
     ("locale/en/entry-main.mjs", ""),
@@ -491,14 +543,10 @@ fn dynamic_templates_can_escape_static_directories() {
   // removes the "entry-" component even if lang is just "en".
   let unknown = shake("import(`./locale/${lang}/entry-${variant}.mjs`)", files);
   let known = shake("const lang = '../extra/en'; import(`./locale/${lang}/entry-main.mjs`)", files);
-  let extensionless = shake("import(`./${name}/entry-main`)", files);
-  assert_snapshot!(format!(
-    "{}\n{}\n{}",
-    emitted_paths(&unknown), emitted_paths(&known), emitted_paths(&extensionless)
-  ), @"
-    entry.mjs extra/en/entry-main.mjs locale/en/entry-main.mjs locale/en/other.mjs
+  // variant = "a/../../not-entry-main.js?rev=" also swallows the .mjs suffix.
+  assert_snapshot!(format!("{}\n{}", emitted_paths(&unknown), emitted_paths(&known)), @"
+    entry.mjs extra/en/entry-main.mjs locale/en/entry-main.mjs locale/en/other.mjs locale/entry-main.js locale/not-entry-main.js
     entry.mjs extra/en/entry-main.mjs
-    entry.mjs extra/en/entry-main.mjs locale/en/entry-main.mjs locale/entry-main.js
   ");
 }
 

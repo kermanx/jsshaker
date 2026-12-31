@@ -12,6 +12,8 @@ import { shakeSingleModule, shakeMultiModule, shakeFsModule } from "jsshaker";
 
 For multi-module inputs, missing static dependencies and syntax errors in the entry graph fail the build. If only a dynamic import can reach a broken module, the host rejects the promise when requested. JsShaker copies invalid JavaScript targets verbatim without minification or a generated source map.
 
+In `shakeMultiModule`, a relative URL such as `./state.js?tab=1` can load the source indexed as `state.js`. A matching virtual ID takes precedence when the suffix contains no path separators. When different URLs identify separate instances of a file, JsShaker preserves the module graph and leaves evaluation to the host. An unknown local request can reach any indexed JavaScript file, even with a fixed template suffix, so these files are retained.
+
 ## CLI
 
 ```sh

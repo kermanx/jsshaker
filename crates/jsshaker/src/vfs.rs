@@ -125,10 +125,31 @@ impl Vfs for MultiModuleFs {
       return Ok(None);
     }
 
-    resolve_file(importer, specifier, &relative_path(importer, specifier), |path| {
-      Ok(self.source(path_as_str(path)?).is_some())
-    })
-    .map(Some)
+    let resolve = |name: &str| {
+      resolve_file(importer, name, &relative_path(importer, name), |path| {
+        Ok(self.source(path_as_str(path)?).is_some())
+      })
+    };
+    // Prefer explicit virtual IDs. Otherwise a relative URL's search and
+    // fragment identify an instance, but are not part of the backing file.
+    let path = specifier.split(['?', '#']).next().unwrap();
+    // A slash in a query is not a directory. In particular "/../" there
+    // must never select a different module during path normalization.
+    let raw = if specifier[path.len()..].contains(['/', '\\']) { path } else { specifier };
+    resolve(raw)
+      .or_else(|error| {
+        if error.kind() != ErrorKind::NotFound || (raw == path && !path.contains('%')) {
+          return Err(error);
+        }
+        let Ok(decoded) = percent_encoding::percent_decode_str(path).decode_utf8() else {
+          return Err(error);
+        };
+        if decoded.matches(['/', '\\']).count() != path.matches(['/', '\\']).count() {
+          return Err(error);
+        }
+        resolve(&decoded)
+      })
+      .map(Some)
   }
 
   fn read_file(&self, path: &str) -> io::Result<String> {
@@ -139,36 +160,14 @@ impl Vfs for MultiModuleFs {
   }
 
   fn dynamic_import_candidates(&self, _importer: &str, quasis: &[&str]) -> Vec<String> {
-    let Some((first, rest)) = quasis.split_first() else {
-      return self.matching_modules(|_| true);
-    };
-    if !first.is_empty() && !is_relative_specifier(first) {
+    if let Some(first) = quasis.first()
+      && !first.is_empty()
+      && !is_relative_specifier(first)
+    {
       return Vec::new();
     }
-    // A substitution can contain slashes and parent segments, erasing all
-    // previous components. Only the tail after the last substitution is fixed.
-    let suffix = rest.last().copied().unwrap_or("");
-    let tail = suffix.split_once(std::path::is_separator).map(|(_, tail)| {
-      normalize_path::normalize(Path::new(tail))
-        .components()
-        .filter(|c| matches!(c, Component::Normal(_)))
-        .collect::<PathBuf>()
-    });
-    let matches = |path: &str| match &tail {
-      Some(tail) => Path::new(path).ends_with(tail),
-      None => path.ends_with(suffix),
-    };
-    self.matching_modules(|path| {
-      matches(path)
-        || path
-          .rsplit_once('.')
-          .is_some_and(|(stem, _)| matches(stem) && Path::new(stem).extension().is_none())
-    })
-  }
-}
-
-impl MultiModuleFs {
-  fn matching_modules(&self, matches: impl Fn(&str) -> bool) -> Vec<String> {
+    // An unknown interpolation can escape any directory with "../" and
+    // turn the entire suffix into a search or fragment with "?" or "#".
     let mut paths: Vec<_> = self
       .0
       .keys()
@@ -176,7 +175,7 @@ impl MultiModuleFs {
         matches!(
           Path::new(path).extension().and_then(|ext| ext.to_str()),
           Some("js" | "mjs" | "cjs")
-        ) && matches(&path.replace('\\', "/"))
+        )
       })
       .cloned()
       .collect();
@@ -283,21 +282,29 @@ mod tests {
   #[test]
   fn resolve_virtual_modules() -> io::Result<()> {
     let fs = MultiModuleFs::new(
-      ["exact", "exact.js", "dep.js", "dep.mjs", "common.cjs"]
+      ["exact", "exact.js", "dep.js", "dep.mjs", "common.cjs", "dep.js?raw", "sub/dep.js"]
         .map(|file| (format!("./src/{file}"), file.to_string()))
         .into(),
     )?;
     let mut results = vec![];
-    for name in
-      ["../exact", "../sub/../dep", "../dep.mjs", "../common", "../dep.jsx", "../dep.js/", "pkg"]
-    {
+    for name in [
+      "../exact",
+      "../sub/../dep",
+      "../dep.mjs",
+      "../common",
+      "../dep.jsx",
+      "../dep.js/",
+      "pkg",
+      "../dep.js?raw",
+      "../sub%2Fdep.js",
+    ] {
       results.push(match fs.resolve_module("src/app/main.js", name) {
         Ok(Some(path)) => fs.read_file(&path)?,
         Ok(None) => "external".to_owned(),
         Err(error) => format!("{:?}", error.kind()),
       });
     }
-    assert_snapshot!(results.join(", "), @"exact, dep.js, dep.mjs, common.cjs, NotFound, IsADirectory, external");
+    assert_snapshot!(results.join(", "), @"exact, dep.js, dep.mjs, common.cjs, NotFound, IsADirectory, external, dep.js?raw, NotFound");
     Ok(())
   }
 }
