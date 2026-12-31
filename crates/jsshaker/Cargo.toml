@@ -35,6 +35,7 @@ oxc_ast_visit = { workspace = true }
 oxc_ecmascript = { workspace = true }
 oxc_index = { workspace = true }
 oxc_syntax = { workspace = true, features = ["to_js_string"] }
+percent-encoding = { workspace = true }
 regex = { workspace = true }
 rustc-hash = { workspace = true }
 line-index = { workspace = true }

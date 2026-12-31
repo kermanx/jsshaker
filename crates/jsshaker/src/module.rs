@@ -185,6 +185,7 @@ impl<'a> ExportedValue<'a> {
 pub struct ModuleInfo<'a> {
   pub id: ModuleId,
   pub path: Atom<'a>,
+  url_variant: Option<Atom<'a>>,
   pub line_index: LineIndex,
   pub program: &'a Program<'a>,
   pub semantic: Semantic<'a>,
@@ -270,7 +271,7 @@ pub struct Modules<'a> {
   links: RefCell<FxHashMap<(ModuleId, Atom<'a>), exports::Link<'a>>>,
   pub(crate) dynamic_imports: VecDeque<ModuleId>,
   has_async_work: bool,
-  pub(crate) has_deferred_imports: bool,
+  pub(crate) preserve_graph: bool,
   pub(crate) dynamic_patterns: FxHashSet<DepAtom>,
   pub(crate) opaque_candidates: Vec<String>,
   pub(crate) rejected_sources: FxHashMap<String, String>,
@@ -368,7 +369,10 @@ impl<'a> Analyzer<'a> {
     let resolved = match self.vfs.resolve_module(&module.path, &name) {
       // A JSON asset stays with the host, which also validates missing attributes.
       Ok(Some(path)) if path.ends_with(".json") => None,
-      Ok(Some(path)) => self.load_module(path, lazy),
+      Ok(Some(path)) => {
+        let variant = name.contains(['?', '#', '%']).then_some(name);
+        self.load_module(path, lazy, variant)
+      }
       Ok(None) => None,
       // A missing dynamic target rejects the promise only if it is requested.
       Err(error) if lazy && error.kind() == std::io::ErrorKind::NotFound => None,
@@ -383,15 +387,15 @@ impl<'a> Analyzer<'a> {
 
   pub fn parse_module(&mut self, path: String) -> Option<ModuleId> {
     let first = self.modules.modules.len();
-    let id = self.load_module(path, false)?;
+    let id = self.load_module(path, false, None)?;
     self.link_modules(first);
     (!self.analysis_aborted()).then_some(id)
   }
 
-  // When a deferred import prevents us from predicting execution order,
+  // When deferred evaluation or distinct URLs prevent us from predicting execution order,
   // a dynamic request in an apparently dead branch can still be reached.
   // Follow literal requests once and retain indexed candidates for unknowns.
-  pub(crate) fn link_deferred_graph(&mut self) {
+  pub(crate) fn link_preserved_graph(&mut self) {
     let mut next = 0;
     while next < self.modules.modules.len() && !self.analysis_aborted() {
       let id = ModuleId::from_usize(next);
@@ -419,29 +423,13 @@ impl<'a> Analyzer<'a> {
   }
 
   pub(crate) fn queue_dynamic_candidates(&mut self, quasis: &[&str]) {
-    if quasis.iter().all(|q| q.is_empty()) {
-      if self.modules.opaque_candidates.is_empty() {
-        // An unconstrained runtime request can reference any indexed module.
-        // Preserve the public surface of the known graph, but never instantiate
-        // unrelated files or report their link errors as errors in the entry.
-        self.modules.opaque_candidates =
-          self.vfs.dynamic_import_candidates(&self.module_info().path, &[]);
-        if !self.modules.opaque_candidates.is_empty() {
-          for index in 0..self.modules.modules.len() {
-            self.mark_dynamic(ModuleId::from_usize(index));
-          }
-        }
-      }
-      return;
+    if self.modules.opaque_candidates.is_empty() {
+      self.modules.opaque_candidates =
+        self.vfs.dynamic_import_candidates(&self.module_info().path, quasis);
+      // An unknown URL can also evaluate an already linked file again.
+      // Copy candidates without instantiating unrelated modules here.
+      self.modules.preserve_graph |= !self.modules.opaque_candidates.is_empty();
     }
-
-    let first = self.modules.modules.len();
-    for path in self.vfs.dynamic_import_candidates(&self.module_info().path, quasis) {
-      if let Some(id) = self.load_module(path, true) {
-        self.mark_dynamic(id);
-      }
-    }
-    self.link_modules(first);
   }
 
   fn mark_dynamic(&mut self, id: ModuleId) {
@@ -458,8 +446,16 @@ impl<'a> Analyzer<'a> {
     }
   }
 
-  fn load_module(&mut self, path: String, lazy: bool) -> Option<ModuleId> {
+  fn load_module(
+    &mut self,
+    path: String,
+    lazy: bool,
+    url_variant: Option<Atom<'a>>,
+  ) -> Option<ModuleId> {
     if let Some(module_id) = self.modules.paths.get(path.as_str()) {
+      // One output file can be evaluated as several independent modules.
+      // Do not fold a write through one URL into a read through another.
+      self.modules.preserve_graph |= self.modules.modules[*module_id].url_variant != url_variant;
       return Some(*module_id);
     }
     if self.modules.rejected_sources.contains_key(&path) || !self.analysis_step() {
@@ -512,6 +508,7 @@ impl<'a> Analyzer<'a> {
     self.modules.modules.push(ModuleInfo {
       id: module_id,
       path: Atom::from_in(path.clone(), self.allocator),
+      url_variant,
       line_index,
       program,
       semantic,
@@ -547,9 +544,6 @@ impl<'a> Analyzer<'a> {
     while next < self.modules.modules.len() && !self.analysis_aborted() {
       let id = ModuleId::from_usize(next);
       next += 1;
-      if !self.modules.opaque_candidates.is_empty() {
-        self.mark_dynamic(id);
-      }
       let module = &mut self.modules.modules[id];
       // Only the initial link pass belongs to the synchronous entry graph.
       module.lazy_root = (first != 0).then_some(id);
@@ -565,7 +559,7 @@ impl<'a> Analyzer<'a> {
           // A source import requests a host module source, not a JS evaluation.
           Statement::ImportDeclaration(node) if node.phase == Some(ImportPhase::Source) => continue,
           Statement::ImportDeclaration(node) => {
-            self.modules.has_deferred_imports |= node.phase == Some(ImportPhase::Defer);
+            self.modules.preserve_graph |= node.phase == Some(ImportPhase::Defer);
             (&node.source, &node.with_clause)
           }
           Statement::ExportAllDeclaration(node) => (&node.source, &node.with_clause),

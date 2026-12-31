@@ -719,6 +719,7 @@ dependencies = [
  "oxc_ecmascript",
  "oxc_index",
  "oxc_syntax",
+ "percent-encoding",
  "regex",
  "rustc-hash",
  "serde",
