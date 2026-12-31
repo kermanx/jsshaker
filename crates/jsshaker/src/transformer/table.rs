@@ -247,7 +247,7 @@ impl<'a> Transformer<'a> {
     )));
   }
 
-  fn parse_table_helper(&self, source: String) -> Statement<'a> {
+  pub(super) fn parse_table_helper(&self, source: String) -> Statement<'a> {
     let source = self.allocator.alloc_str(&source);
     let mut helper =
       Parser::new(self.allocator, source, SourceType::mjs()).parse().program.body.pop().unwrap();

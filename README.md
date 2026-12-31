@@ -243,6 +243,8 @@ Advanced mode can also move similar module-level function declarations closer to
 
 In large ES modules, advanced mode can store tables with increasing integer keys and repetitive, fixed-width numeric rows by column. A private helper rebuilds the ordinary objects and distinct arrays at module initialization. This adds a loop, temporary storage and ES2018 object spread syntax.
 
+For large arrays of sparse integer-keyed records in module initializers, advanced mode can encode the keys, small integers and references to stable locals in private strings. A helper rebuilds each record and runs any row constructors in order. The decoder adds work and temporary storage at initialization and uses ES2018 object spread.
+
 For adjacent properties containing a dense string-to-integer index and a full or partial inverse, advanced mode can store the strings once. A private helper recreates both objects during module initialization using a loop and ES2018 object spread.
 
 For large ES modules, advanced mode can replace constant returns in a function's final dense integer switch with a private lookup table. The remaining cases run with the original key. This adds a bounds check and a helper call on the lookup path.

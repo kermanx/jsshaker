@@ -255,6 +255,7 @@ impl<'a> Transformer<'a> {
     self.share_objects(program);
     self.group_index_pairs(program);
     self.pool_constants(program);
+    self.group_sparse_rows(program);
     self.group_initializers(program);
     self.group_numeric_tables(program);
     self.group_functions(program);

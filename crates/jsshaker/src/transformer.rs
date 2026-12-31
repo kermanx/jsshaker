@@ -2,6 +2,7 @@ mod alias;
 mod layout;
 mod pool;
 mod share;
+mod sparse;
 mod table;
 
 use std::{
