@@ -808,3 +808,28 @@ fn opaque_candidates_retain_reexport_attributes() {
     export { __jsshaker_reexport_0 as default };
     "#);
 }
+
+#[test]
+fn redeclaration_keeps_the_requested_export_and_the_last_initializer() {
+  let result = shake(
+    "import {x} from './state.mjs'; await 0; log(x)",
+    &[("state.mjs", "export var x=1, y=4; var x=2, y=3")],
+  );
+  assert_snapshot!(result.codegen_return["state.mjs"].code, @"
+  export var x;
+  var x = 2;
+  ");
+}
+
+#[test]
+fn dynamic_import_follows_redeclarations_and_loop_writes() {
+  let paths = |write: &str| {
+    let state = format!("var path='./a.mjs'; {write} export {{path}}");
+    emitted_paths(&shake(
+      "import {path} from './state.mjs'; await 0; await import(path)",
+      &[("state.mjs", &state), ("a.mjs", ""), ("b.mjs", ""), ("c.mjs", "")],
+    ))
+  };
+  assert_snapshot!(paths("var path='./b.mjs'; var path;"), @"a.mjs b.mjs entry.mjs state.mjs");
+  assert_snapshot!(paths("for (var path of items) {}"), @"a.mjs b.mjs c.mjs entry.mjs state.mjs");
+}
