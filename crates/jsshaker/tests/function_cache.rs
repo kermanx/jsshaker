@@ -1258,3 +1258,54 @@ fn widening_a_local_does_not_reach_captures_or_siblings() {
   log(3);
   ");
 }
+
+#[test]
+fn published_siblings_do_not_nest_their_entire_call_chain() {
+  let mut source = String::from("function read(o){return o.x + 1} publish(()=>log(read({x:2})));");
+  for i in 0..140 {
+    source
+      .push_str(&format!("function f{i}(n){{if(n)return f{}(n-1);return {i}+1}}", (i + 1) % 140));
+  }
+  let mut names = (0..140).map(|i| format!("f{i}")).collect::<Vec<_>>();
+  let bodies = |names: &[String]| {
+    let (code, _) = shake(&format!("{source}publish([{}])", names.join(",")), true, true);
+    code.rsplit_once("publish(").unwrap().0.to_owned()
+  };
+  let code = bodies(&names);
+  names.reverse();
+  assert_eq!(code, bodies(&names));
+  let (prefix, rest) = code.split_once("function f0(").unwrap();
+  let leaf = rest.split_once("function f139").unwrap().1;
+  assert_snapshot!(format!("{prefix}function f139{leaf}"), @"publish(() => log(3));
+function f139(n) {
+	if (n) return f0(n - 1);
+	return 140;
+}");
+}
+
+#[test]
+fn a_pending_sibling_links_all_calls_before_a_callback_is_passed() {
+  let (code, _) = shake(
+    "function apply(value, cb){if (cb) cb(value); return value}
+     function run(){
+       let local = 0;
+       log(apply(1), apply(2));
+       apply(3, x => local = x);
+       if (local) send(local);
+     }
+     publish(run, apply)",
+    true,
+    true,
+  );
+  assert_snapshot!(code, @"function apply(value, cb) {
+	if (cb) cb(value);
+	return value;
+}
+function run() {
+	let local = 0;
+	log(apply(1), apply(2));
+	apply(3, (x) => local = x);
+	if (local) send(local);
+}
+publish(run, apply);");
+}
