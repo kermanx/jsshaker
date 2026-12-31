@@ -494,6 +494,39 @@ fn dynamic_template_matches_all_static_parts() {
 }
 
 #[test]
+fn lazy_link_errors_belong_to_the_requested_import() {
+  let result = shake(
+    "import(`./mods/${name}.mjs`).catch(report)",
+    &[
+      ("mods/good.mjs", "export const value=3"),
+      ("mods/bad.mjs", "import './missing.mjs';"),
+      ("mods/data.mjs", "import './missing.json' with {type:'json'}"),
+      ("mods/invalid.mjs", "let x="),
+      ("mods/duplicate.mjs", "let x;let x;"),
+    ],
+  );
+  let outputs = &result.codegen_return;
+  assert_snapshot!(format!(
+    "{:?}\n{}{}{}{}{}\n{}",
+    result.diagnostics,
+    outputs["entry.mjs"].code,
+    outputs["mods/good.mjs"].code,
+    outputs["mods/bad.mjs"].code,
+    outputs["mods/data.mjs"].code,
+    outputs["mods/invalid.mjs"].code,
+    outputs["mods/duplicate.mjs"].code,
+  ), @r#"
+    {}
+    import(`./mods/${name}.mjs`).catch(report);
+    export const value = 3;
+    import "./missing.mjs";
+    import "./missing.json" with { type: "json" };
+    let x=
+    let x;let x;
+    "#);
+}
+
+#[test]
 fn dynamic_import_fallback_preserves_possible_targets_and_runtime_rejections() {
   let result = shake(
     "import './a.mjs'; import('./missing.mjs').catch(report); import(choose())",
@@ -501,21 +534,24 @@ fn dynamic_import_fallback_preserves_possible_targets_and_runtime_rejections() {
       ("a.mjs", "export const name = 'a'"),
       ("b.mjs", "import './not-installed.mjs'"),
       ("data.txt", "not a module"),
+      ("syntax.mjs", "const broken="),
     ],
   );
   assert_snapshot!(format!(
-    "diagnostics: {:?}\n{}\n{}{}",
+    "diagnostics: {:?}\n{}\n{}{}{}",
     result.diagnostics,
     emitted_paths(&result),
     result.codegen_return["entry.mjs"].code,
     result.codegen_return["a.mjs"].code,
+    result.codegen_return["syntax.mjs"].code,
   ), @r#"
     diagnostics: {}
-    a.mjs b.mjs entry.mjs
+    a.mjs b.mjs entry.mjs syntax.mjs
     import "./a.mjs";
     import("./missing.mjs").catch(report);
     import(choose());
     export const name = "a";
+    const broken=
     "#);
 }
 

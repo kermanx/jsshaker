@@ -10,6 +10,8 @@ https://github.com/kermanx/jsshaker
 import { shakeSingleModule, shakeMultiModule, shakeFsModule } from "jsshaker";
 ```
 
+For multi-module inputs, missing static dependencies and syntax errors in the entry graph fail the build. If only a dynamic import can reach a broken module, the host rejects the promise when requested. JsShaker copies invalid JavaScript targets verbatim without minification or a generated source map.
+
 ## CLI
 
 ```sh
