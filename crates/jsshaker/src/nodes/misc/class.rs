@@ -318,7 +318,8 @@ impl<'a> Analyzer<'a> {
       let (mut ret_val, _) = self.pop_call_scope();
       if data.super_class.is_some() {
         // Derived completion observes the return type and whether super() ran,
-        // even when no one uses the constructed value.
+        // even when no one uses the constructed value. A callback's caller
+        // can catch the exception outside the analyzed code.
         self.add_assoc_dep(
           AstKind2::ClassConstructor(node),
           factory.dep((
@@ -331,7 +332,7 @@ impl<'a> Analyzer<'a> {
           .contains(ret_val.test_typeof())
           && ret_val.test_nullish() == Some(false);
         let returns_this = this.is_some() && ret_val.test_is_undefined() == Some(true);
-        if self.scoping.try_catch_depth.is_some() && !returns_object && !returns_this {
+        if !returns_object && !returns_this {
           self.include(info.call_dep);
           self.global_effect();
         }
@@ -365,7 +366,9 @@ impl<'a> Analyzer<'a> {
     };
     let scope = derived.scope;
     let data = derived.data.borrow();
-    let result = data.super_class.unwrap().call(self, dep, derived.target, args);
+    let base = data.super_class.unwrap();
+    self.retain_invalid_call(dep, base, &args);
+    let result = base.call(self, dep, derived.target, args);
     if result.test_typeof().is_empty() {
       return result;
     }
@@ -381,9 +384,7 @@ impl<'a> Analyzer<'a> {
       let (path, conditional) = self.get_exec_dep(derived.cf_depth + 1);
       // An optional super() can leave this uninitialized. Calling it twice
       // throws even if both base constructor calls are otherwise pure.
-      if self.scoping.try_catch_depth.is_some()
-        && (conditional || repeated || self.scoping.cf.data_at(derived.cf_depth).non_det())
-      {
+      if conditional || repeated || self.scoping.cf.data_at(derived.cf_depth).non_det() {
         self.global_effect();
       }
       self.add_assoc_dep(AstKind2::Function(&constructor.value), self.factory.dep((path, dep)));

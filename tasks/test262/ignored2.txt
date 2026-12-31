@@ -59,7 +59,6 @@ language/expressions/class/cpn-class-expr-fields-methods-computed-property-name-
 language/expressions/class/cpn-class-expr-accessors-computed-property-name-from-arrow-function-expression.js	|	definitely_correct
 language/expressions/class/cpn-class-expr-fields-computed-property-name-from-arrow-function-expression.js	|	使用了非法特性
 staging/sm/class/methodOverwrites.js	|	依赖动态函数执行
-staging/sm/class/derivedConstructorInlining.js	|	行为依赖抛出异常
 built-ins/Function/prototype/toString/class-declaration-implicit-ctor.js	|	语义相同
 built-ins/Function/prototype/toString/class-declaration-explicit-ctor.js	|	語意一致
 built-ins/Function/15.3.5.4_2-13gs.js	|	依赖异常抛出行为
@@ -102,7 +101,6 @@ language/expressions/class/cpn-class-expr-fields-computed-property-name-from-asy
 language/expressions/class/elements/private-setter-shadowed-by-method-on-nested-class.js	|	使用了非法特性
 language/expressions/object/cpn-obj-lit-computed-property-name-from-async-arrow-function-expression.js	|	非法特性：异步函数转同步
 staging/sm/Number/toString-radix-handling.js	|	依赖异常行为
-built-ins/Function/internals/Construct/derived-return-val.js	|	肯定正确
 built-ins/Function/prototype/toString/line-terminator-normalisation-LF.js	|	definitely_correct
 built-ins/Function/prototype/toString/method-object.js	|	使用了非法功能
 built-ins/Array/prototype/findLast/predicate-is-not-callable-throws.js	|	依赖异常行为
@@ -123,7 +121,6 @@ language/statements/class/elements/set-access-of-private-method.js	|	依赖非�
 language/expressions/generators/named-strict-error-reassign-fn-name-in-body-in-arrow.js	|	依赖严格模式下的异常抛出行为
 built-ins/String/prototype/repeat/count-less-than-zero-throws.js	|	使用了非法特性
 harness/asyncHelpers-asyncTest-func-throws-sync.js	|	使用非法功能
-built-ins/Function/internals/Construct/derived-this-uninitialized.js	|	expect_reference_error_throw
 built-ins/Function/prototype/toString/async-generator-method-class-statement-static.js	|	原始代码中存在非法特性
 built-ins/Function/prototype/toString/private-method-class-expression.js	|	uses_illegal_features
 language/statements/class/elements/private-setter-shadowed-by-setter-on-nested-class.js	|	uses_illegal_features
