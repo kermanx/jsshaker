@@ -58,7 +58,7 @@ impl<'a> Analyzer<'a> {
 
   // Check the whole callee before dispatch. A nullish alternative of
   // an optional call can be skipped, but a non-callable target still throws.
-  pub(super) fn retain_invalid_call(
+  pub(crate) fn retain_invalid_call(
     &mut self,
     callsite: AstKind2<'a>,
     callee: Entity<'a>,

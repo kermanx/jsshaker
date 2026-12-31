@@ -1,0 +1,24 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/class/constructor_host_exceptions.js
+---
+class Base {}
+observe(() => {
+	new class extends Base {
+		constructor() {
+			super();
+			return 0;
+		}
+	}();
+});
+observe((run) => {
+	new class extends Base {
+		constructor() {
+			if (run) super();
+		}
+	}();
+});
+observe(() => {
+	new class extends null {}();
+});
