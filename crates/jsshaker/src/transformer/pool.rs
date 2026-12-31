@@ -6,7 +6,7 @@ use oxc::{
   span::{Atom, GetSpan, SPAN},
 };
 use oxc_ast_visit::{VisitMut, walk_mut};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Default)]
 struct Uses<'a> {
@@ -154,9 +154,9 @@ impl<'a> VisitMut<'a> for Strings<'a, '_> {
 impl<'a> Transformer<'a> {
   pub(super) fn pool_constants(&self, program: &mut Program<'a>) {
     // An import cycle can invoke an exported function before the first
-    // declaration runs. Do not introduce a lexical dependency in such a module.
+    // declaration runs. Keep new lexical dependencies out of early callees.
     let scoping = self.semantic.scoping();
-    if program.body.iter().any(|stmt| match stmt {
+    let early = program.body.iter().any(|stmt| match stmt {
       Statement::ExportDefaultDeclaration(d) => {
         matches!(d.declaration, ExportDefaultDeclarationKind::FunctionDeclaration(_))
       }
@@ -169,20 +169,26 @@ impl<'a> Transformer<'a> {
           })
       }
       _ => false,
-    }) {
-      return;
-    }
-    self.table_returns(program);
+    });
+    let blocked = if early {
+      let Some(names) = super::alias::early_functions(program) else { return };
+      Some(names)
+    } else {
+      self.table_returns(program);
+      None
+    };
     let ast = self.ast;
     let mut strings =
       Strings { transformer: self, uses: FxHashMap::default(), pos: 0, replacing: false };
-    strings.visit_program(program);
+    visit_evaluated(&mut strings, program, blocked.as_ref());
     // Require a raw size benefit after counting a three-character name
     // (plus brackets for members), and substantial reuse across windows.
     let mut distant = 0;
+    let mut distributed = 0;
     strings.uses.retain(|k, u| {
       if u.distant >= 32 && u.saved >= k.len() + 6 {
         distant += u.distant;
+        distributed += u.distant.min(256);
         return true;
       }
       // Short names and dense clusters may not pass the distant-use test.
@@ -194,7 +200,19 @@ impl<'a> Transformer<'a> {
       u.frequent_only = u.total >= MIN_USES && u.regions >= 2 && score_squared >= 80 * 80;
       u.frequent_only
     });
-    if distant < WINDOW {
+    // Long literals and runs of similar data can skew the byte estimate.
+    // Smaller pools need 4 KiB of reuse (up to 256 bytes per string)
+    // and 16 frequent short names across several regions. A computed
+    // data key costs extra brackets and cannot justify the pool by itself.
+    if distant < WINDOW
+      && (distributed < WINDOW / 8
+        || strings
+          .uses
+          .iter()
+          .filter(|(k, u)| k.len() < 32 && u.count >= MIN_USES && u.regions >= 3)
+          .count()
+          < 16)
+    {
       return;
     }
 
@@ -226,7 +244,7 @@ impl<'a> Transformer<'a> {
         .push(self.const_declarator(name, ast.expression_string_literal(SPAN, value, None)));
     }
     strings.replacing = true;
-    strings.visit_program(program);
+    visit_evaluated(&mut strings, program, blocked.as_ref());
     program.body.insert(
       0,
       Statement::from(ast.declaration_variable(
@@ -236,5 +254,28 @@ impl<'a> Transformer<'a> {
         false,
       )),
     );
+  }
+}
+
+// A function declaration reached through an early export may be used before
+// the pool exists. Count and replace exactly the same subset of statements.
+fn visit_evaluated<'a>(
+  strings: &mut Strings<'a, '_>,
+  program: &mut Program<'a>,
+  blocked: Option<&FxHashSet<Atom<'a>>>,
+) {
+  let Some(names) = blocked else {
+    return strings.visit_program(program);
+  };
+  for stmt in &mut program.body {
+    match stmt {
+      Statement::FunctionDeclaration(f)
+        if f.id.as_ref().is_some_and(|id| names.contains(&id.name)) =>
+      {
+        continue;
+      }
+      Statement::ExportDefaultDeclaration(_) | Statement::ExportNamedDeclaration(_) => continue,
+      _ => strings.visit_statement(stmt),
+    }
   }
 }

@@ -15,16 +15,38 @@ struct Uses<'a, 's> {
   jsx: bool,
 }
 
+impl<'a, 's> Uses<'a, 's> {
+  fn new(program: &'s Program<'a>) -> Self {
+    let mut uses = Self::default();
+    for stmt in &program.body {
+      if let Statement::FunctionDeclaration(f) = stmt
+        && let Some(id) = &f.id
+      {
+        uses.hoisted.insert(id.name, stmt);
+      }
+    }
+    uses
+  }
+
+  fn expose(&mut self, name: Atom<'a>) {
+    if self.exposed.insert(name)
+      && let Some(function) = self.hoisted.remove(&name)
+    {
+      self.pending.push(function);
+    }
+  }
+
+  fn visit_pending(&mut self) {
+    while let Some(f) = self.pending.pop() {
+      self.visit_statement(f);
+    }
+  }
+}
+
 impl<'a> Visit<'a> for Uses<'a, '_> {
   fn enter_node(&mut self, node: AstKind<'a>) {
     match node {
-      AstKind::IdentifierReference(id) => {
-        if self.exposed.insert(id.name)
-          && let Some(function) = self.hoisted.remove(&id.name)
-        {
-          self.pending.push(function);
-        }
-      }
+      AstKind::IdentifierReference(id) => self.expose(id.name),
       AstKind::BindingIdentifier(id) => *self.writes.entry(id.name).or_default() += 1,
       AstKind::AssignmentTargetPropertyIdentifier(p) => {
         *self.writes.entry(p.binding.name).or_default() += 1;
@@ -41,6 +63,34 @@ impl<'a> Visit<'a> for Uses<'a, '_> {
     }
     walk::walk_simple_assignment_target(self, target);
   }
+}
+
+// In a cycle, another module can call a hoisted export before this module
+// initializes any constants. Follow all references in these functions,
+// including parameter defaults and nested closures. Counting shadowed names
+// as references can only keep extra declarations out of the pool.
+pub(super) fn early_functions<'a>(program: &Program<'a>) -> Option<FxHashSet<Atom<'a>>> {
+  let mut uses = Uses::new(program);
+  for stmt in &program.body {
+    match stmt {
+      Statement::ExportDefaultDeclaration(d)
+        if matches!(d.declaration, ExportDefaultDeclarationKind::FunctionDeclaration(_)) =>
+      {
+        uses.visit_statement(stmt)
+      }
+      Statement::ExportNamedDeclaration(d) if d.source.is_none() => {
+        if matches!(d.declaration, Some(Declaration::FunctionDeclaration(_))) {
+          uses.visit_statement(stmt);
+        }
+        for specifier in &d.specifiers {
+          uses.expose(specifier.local.name());
+        }
+      }
+      _ => {}
+    }
+  }
+  uses.visit_pending();
+  (!uses.jsx).then_some(uses.exposed)
 }
 
 #[derive(Default)]
@@ -66,16 +116,8 @@ impl<'a> Transformer<'a> {
       return;
     }
 
-    let mut uses = Uses::default();
-    let mut ready = FxHashSet::default();
-    for stmt in &program.body {
-      if let Statement::FunctionDeclaration(f) = stmt
-        && let Some(id) = &f.id
-      {
-        uses.hoisted.insert(id.name, stmt);
-        ready.insert(id.name);
-      }
-    }
+    let mut uses = Uses::new(program);
+    let mut ready: FxHashSet<_> = uses.hoisted.keys().copied().collect();
 
     // Treat every reference as an immediate escape, even inside a closure.
     // Process each hoisted function (including defaults) when first exposed.
@@ -85,9 +127,7 @@ impl<'a> Transformer<'a> {
         continue;
       }
       uses.visit_statement(stmt);
-      while let Some(f) = uses.pending.pop() {
-        uses.visit_statement(f);
-      }
+      uses.visit_pending();
       let Statement::VariableDeclaration(v) = stmt else { continue };
       ready.extend(v.declarations.iter().filter_map(|d| d.id.get_identifier_name()));
       let [d] = &v.declarations[..] else { continue };
