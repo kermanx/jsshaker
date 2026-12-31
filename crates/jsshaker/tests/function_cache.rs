@@ -635,6 +635,49 @@ fn callback_specializations_are_independent_of_cache_warmup() {
 }
 
 #[test]
+fn repeated_array_arguments_keep_only_their_entry_shape() {
+  let reader = |argument: &str| {
+    let source = format!(
+      "function read(pair) {{ log(pair.length, pair[0]) }}
+       function batch(rest) {{
+         for (const id of [1,2,3,4,5,6,7,8,9]) read({argument})
+       }}
+       publish(batch)"
+    );
+    let (code, _) = shake(&source, true, true);
+    assert_eq!(code, shake(&source, true, false).0);
+    code.lines().find(|s| s.contains("log(")).unwrap().trim().to_owned()
+  };
+  assert_snapshot!(reader("[id, 0]"), @"log(2, pair[0]);");
+  assert_snapshot!(reader("[id, ...rest]"), @"log(pair.length, pair[0]);");
+}
+
+#[test]
+fn repeated_async_calls_share_the_nested_work() {
+  let batch = |ids: &str| {
+    let source = format!(
+      "async function store(k, v) {{ await tick(); log(k, v) }}
+       async function send(pair) {{ if (pair.length !== 2) fail(); await store(pair[0], pair[1]) }}
+       async function batch() {{ for (const id of [{ids}]) await send([id, side(id)]) }}
+       publish(batch)"
+    );
+    let (code, stats) = shake(&source, true, true);
+    let methods = code.split_once("async function batch").unwrap().0.trim();
+    (methods.to_owned(), stats.overall.total_calls)
+  };
+  let (_, once) = batch("1");
+  let (methods, calls) = batch("1,2,3,4,5,6,7,8,9");
+  assert!(calls <= once + 8, "{calls} calls for nine inputs, {once} for one");
+  assert_snapshot!(methods, @"async function store(k, v) {
+	await tick();
+	log(k, v);
+}
+async function send(pair) {
+	await store(pair[0], pair[1]);
+}");
+}
+
+#[test]
 fn repeated_calls_are_independent_of_sibling_cache_hits() {
   let compile = |read: &str, task: &str, callbacks: &str| {
     let source = format!(
