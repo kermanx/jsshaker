@@ -727,3 +727,84 @@ export default await fetchValue();
 export const x = 1;
 "#);
 }
+
+#[test]
+fn attributed_requests_do_not_alias_ordinary_imports() {
+  let result = shake(
+    "import data from './dep.mjs' with {type: 'json'};
+     import {v} from './dep.mjs' with {}; log(v);",
+    &[("dep.mjs", "export const v = 7;")],
+  );
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+    import data from "./dep.mjs" with { type: "json" };
+    import {} from "./dep.mjs" with {};
+    log(7);
+    "#);
+}
+
+#[test]
+fn json_assets_and_missing_host_requests() {
+  let result = shake(
+    "import data from './a.json' with {type: 'json'}; import './a.json'; log(data.x);",
+    &[("a.json", r#"{"x":1}"#)],
+  );
+  assert_snapshot!(format!("{}\n{}", emitted_paths(&result), result.codegen_return["entry.mjs"].code), @r#"
+    entry.mjs
+    import data from "./a.json" with { type: "json" };
+    import "./a.json";
+    log(data.x);
+    "#);
+  let missing = shake("import './missing.json' with {type:'json'}", &[]);
+  assert_snapshot!(missing.diagnostics.first().unwrap(), @r#"Cannot resolve module "./missing.json" from "entry.mjs""#);
+}
+
+#[test]
+fn named_reexports_keep_attributes_without_shadowing_free_names() {
+  let result = shake(
+    "export { default as data } from './a.json' with {type:'json'}; log(__jsshaker_reexport_0);",
+    &[("a.json", r#"{"x":1}"#)],
+  );
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+    import { default as __jsshaker_reexport_1 } from "./a.json" with { type: "json" };
+    export { __jsshaker_reexport_1 as data };
+    log(__jsshaker_reexport_0);
+    "#);
+}
+
+#[test]
+fn dynamic_options_preserve_runtime_checks_and_possible_js_targets() {
+  let files = &[("a.mjs", "export const a = 1"), ("data.json", r#"{"x":1}"#)];
+  let js = shake("import(filename(), options()); import('./data.json', options());", files);
+  let json = shake("import(filename(), {with:{type:'json'}})", files);
+  let entry =
+    |r: &JsShakerReturn| format!("{}\n{}", emitted_paths(r), r.codegen_return["entry.mjs"].code);
+  assert_snapshot!(format!("{}{}", entry(&js), entry(&json)), @r#"
+    a.mjs entry.mjs
+    import(filename(), options());
+    import("./data.json", options());
+    entry.mjs
+    import(filename(), { with: { type: "json" } });
+    "#);
+}
+
+#[test]
+fn deferred_graph_skips_json_candidates_but_links_literal_js_requests() {
+  let result = shake(
+    "import defer * as lazy from './lazy.mjs';
+     import('./used.mjs', undefined); import(path(), {with: {type:'json'}});",
+    &[("lazy.mjs", ""), ("used.mjs", "export const a=1"), ("other.mjs", "export const b=2")],
+  );
+  assert_snapshot!(emitted_paths(&result), @"entry.mjs lazy.mjs used.mjs");
+}
+
+#[test]
+fn opaque_candidates_retain_reexport_attributes() {
+  let result = shake(
+    "import(path())",
+    &[("other.mjs", "export {default} from './data.json' with {type:'json'}")],
+  );
+  assert_snapshot!(result.codegen_return["other.mjs"].code, @r#"
+    import { default as __jsshaker_reexport_0 } from "./data.json" with { type: "json" };
+    export { __jsshaker_reexport_0 as default };
+    "#);
+}

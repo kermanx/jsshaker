@@ -9,8 +9,8 @@ use oxc::{
     AstBuilder, AstKind,
     ast::{
       AssignmentExpression, AssignmentOperator, AssignmentTarget, AssignmentTargetWithDefault,
-      Expression, ImportPhase, NumberBase, Program, PropertyKind, Statement,
-      VariableDeclarationKind,
+      Expression, ImportExpression, ImportOrExportKind, ImportPhase, NumberBase,
+      ObjectPropertyKind, Program, PropertyKind, Statement, VariableDeclarationKind, WithClause,
     },
   },
   parser::{Parser, ParserReturn},
@@ -66,7 +66,56 @@ pub(crate) fn parse_source<'a>(
     return Err(input_error(path, source, error));
   }
   PreserveAssignmentNames(AstBuilder::new(allocator)).visit_program(&mut parsed.program);
+  normalize_attributed_reexports(AstBuilder::new(allocator), &mut parsed.program);
   Ok(parsed)
+}
+
+// Oxc omits attributes from named re-exports. Lower them before analysis
+// so even opaque dynamic targets and deferred graphs keep host validation.
+fn normalize_attributed_reexports<'a>(ast: AstBuilder<'a>, program: &mut Program<'a>) {
+  let needs_import = |s: &Statement<'a>| matches!(s, Statement::ExportNamedDeclaration(e) if has_attributes(e.with_clause.as_deref()));
+  if !program.body.iter().any(needs_import) {
+    return;
+  }
+  let symbols = SemanticBuilder::new().build(program).semantic.into_scoping();
+  let mut names = (0..).map(|i| format!("__jsshaker_reexport_{i}")).filter(|n| {
+    symbols.get_root_binding(n).is_none()
+      && !symbols.root_unresolved_references().contains_key(n.as_str())
+  });
+  for mut statement in program.body.take_in(ast) {
+    if let Statement::ExportNamedDeclaration(export) = &mut statement
+      && has_attributes(export.with_clause.as_deref())
+      && let Some(source) = export.source.take()
+    {
+      let mut imports = ast.vec();
+      for spec in &mut export.specifiers {
+        let name = ast.atom(&names.next().unwrap());
+        let local = ast.module_export_name_identifier_reference(spec.span, name);
+        imports.push(ast.import_declaration_specifier_import_specifier(
+          spec.span,
+          mem::replace(&mut spec.local, local),
+          ast.binding_identifier(spec.span, name),
+          spec.export_kind,
+        ));
+      }
+      program.body.push(
+        ast
+          .module_declaration_import_declaration(
+            export.span,
+            (!imports.is_empty()).then_some(imports),
+            source,
+            None,
+            export.with_clause.take(),
+            ImportOrExportKind::Value,
+          )
+          .into(),
+      );
+      if export.specifiers.is_empty() {
+        continue;
+      }
+    }
+    program.body.push(statement);
+  }
 }
 
 // Oxc drops parentheses around assignment targets, but only a bare identifier
@@ -173,16 +222,42 @@ enum Evaluation {
 impl<'a> ModuleInfo<'a> {
   fn dynamic_requests(&self) -> impl Iterator<Item = &'a Expression<'a>> + '_ {
     self.semantic.nodes().iter().filter_map(|node| match node.kind() {
-      AstKind::ImportExpression(expr) if expr.phase != Some(ImportPhase::Source) => {
-        Some(&expr.source)
-      }
+      AstKind::ImportExpression(expr) if !host_import(expr) => Some(&expr.source),
       _ => None,
     })
   }
 
-  pub(crate) fn resolved(&self, specifier: &str) -> Option<ModuleId> {
+  pub(crate) fn resolved(
+    &self,
+    specifier: &str,
+    clause: Option<&WithClause<'_>>,
+  ) -> Option<ModuleId> {
+    if has_attributes(clause) {
+      return None;
+    }
     self.resolutions.get(specifier).copied().flatten()
   }
+}
+
+pub(crate) fn has_attributes(clause: Option<&WithClause<'_>>) -> bool {
+  clause.is_some_and(|clause| !clause.with_entries.is_empty())
+}
+
+// Only an unambiguous literal JSON request rules out JS candidates. An
+// arbitrary options expression might still evaluate to undefined or {}.
+pub(crate) fn host_import(node: &ImportExpression<'_>) -> bool {
+  fn field<'a>(expr: &'a Expression<'a>, name: &str) -> Option<&'a Expression<'a>> {
+    let Expression::ObjectExpression(object) = expr else { return None };
+    let [ObjectPropertyKind::ObjectProperty(prop)] = object.properties.as_slice() else {
+      return None;
+    };
+    (!prop.computed && prop.key.is_specific_static_name(name)).then_some(&prop.value)
+  }
+  node.phase == Some(ImportPhase::Source)
+    || matches!(
+      node.options.as_ref().and_then(|v| field(v, "with")).and_then(|v| field(v, "type")),
+      Some(Expression::StringLiteral(s)) if s.value == "json"
+    )
 }
 
 define_index_type! {
@@ -210,7 +285,7 @@ impl Modules<'_> {
     for module in &self.modules {
       for source in module.dynamic_requests() {
         let Expression::StringLiteral(name) = source else { return };
-        if !module.resolved(&name.value).is_some_and(|id| self.modules[id].dynamic) {
+        if !module.resolved(&name.value, None).is_some_and(|id| self.modules[id].dynamic) {
           return;
         }
       }
@@ -289,6 +364,8 @@ impl<'a> Analyzer<'a> {
       return *id;
     }
     let resolved = match self.vfs.resolve_module(&module.path, &name) {
+      // A JSON asset stays with the host, which also validates missing attributes.
+      Ok(Some(path)) if path.ends_with(".json") => None,
       Ok(Some(path)) => self.load_module(path),
       Ok(None) => None,
       // A missing dynamic target rejects the promise only if it is requested.
@@ -466,20 +543,30 @@ impl<'a> Analyzer<'a> {
       let program = module.program;
       let mut seen = FxHashSet::default();
       for node in &program.body {
-        let source = match node {
+        let (source, clause) = match node {
           // A source import requests a host module source, not a JS evaluation.
           Statement::ImportDeclaration(node) if node.phase == Some(ImportPhase::Source) => continue,
           Statement::ImportDeclaration(node) => {
             self.modules.has_deferred_imports |= node.phase == Some(ImportPhase::Defer);
-            &node.source
+            (&node.source, &node.with_clause)
           }
-          Statement::ExportAllDeclaration(node) => &node.source,
+          Statement::ExportAllDeclaration(node) => (&node.source, &node.with_clause),
           Statement::ExportNamedDeclaration(node) => {
             let Some(source) = &node.source else { continue };
-            source
+            (source, &node.with_clause)
           }
           _ => continue,
         };
+        // Check existence without populating the JavaScript resolution cache.
+        // The same URL may also be imported without attributes.
+        if has_attributes(clause.as_deref()) {
+          if let Err(error) = self.vfs.resolve_module(&self.modules.modules[id].path, &source.value)
+          {
+            self.abort_analysis(error.to_string());
+            return;
+          }
+          continue;
+        }
         if let Some(target) = self.resolve_import(id, source.value, false)
           && seen.insert(target)
         {

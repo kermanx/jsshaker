@@ -1,4 +1,4 @@
-use oxc::ast::ast::{Expression, ImportExpression, ImportPhase};
+use oxc::ast::ast::{Expression, ImportExpression};
 
 use crate::{
   analyzer::Analyzer, ast::AstKind2, entity::Entity, transformer::Transformer, value::LiteralValue,
@@ -13,7 +13,7 @@ impl<'a> Analyzer<'a> {
     // Loading and evaluating a module is observable even if its promise is dropped.
     self.global_effect();
     self.include((specifier, options));
-    if node.phase == Some(ImportPhase::Source) {
+    if crate::module::host_import(node) {
       return self.factory.unknown;
     }
     if let Some(sources) = specifier.get_literals(self) {
