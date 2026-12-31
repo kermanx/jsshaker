@@ -13,7 +13,7 @@ use oxc::{
       ObjectPropertyKind, Program, PropertyKind, Statement, VariableDeclarationKind, WithClause,
     },
   },
-  parser::{Parser, ParserReturn},
+  parser::Parser,
   semantic::{Semantic, SemanticBuilder, SymbolId},
   span::{Atom, GetSpan, SPAN, SourceType},
 };
@@ -52,13 +52,12 @@ fn input_error(path: &str, source: &str, error: &oxc::diagnostics::OxcDiagnostic
 
 pub(crate) fn parse_source<'a>(
   allocator: &'a Allocator,
-  vfs: &dyn crate::vfs::Vfs,
+  source: &str,
   path: &str,
   config: &crate::TreeShakeConfig,
   entry: bool,
-) -> Result<ParserReturn<'a>, String> {
-  let source = vfs.read_file(path).map_err(|error| format!("[{path}] {error}"))?;
-  let source = allocator.alloc_str(&source);
+) -> Result<Program<'a>, String> {
+  let source = allocator.alloc_str(source);
   let source_type =
     SourceType::mjs().with_script(config.script && entry).with_jsx(config.jsx.is_enabled());
   let mut parsed = Parser::new(allocator, source, source_type).parse();
@@ -67,7 +66,7 @@ pub(crate) fn parse_source<'a>(
   }
   PreserveAssignmentNames(AstBuilder::new(allocator)).visit_program(&mut parsed.program);
   normalize_attributed_reexports(AstBuilder::new(allocator), &mut parsed.program);
-  Ok(parsed)
+  Ok(parsed.program)
 }
 
 // Oxc omits attributes from named re-exports. Lower them before analysis
@@ -274,6 +273,7 @@ pub struct Modules<'a> {
   pub(crate) has_deferred_imports: bool,
   pub(crate) dynamic_patterns: FxHashSet<DepAtom>,
   pub(crate) opaque_candidates: Vec<String>,
+  pub(crate) rejected_sources: FxHashMap<String, String>,
 }
 
 impl Modules<'_> {
@@ -363,13 +363,15 @@ impl<'a> Analyzer<'a> {
     if let Some(id) = module.resolutions.get(&name) {
       return *id;
     }
+    // A static dependency below a dynamic entry also fails at import() time.
+    let lazy = dynamic || module.lazy_root.is_some();
     let resolved = match self.vfs.resolve_module(&module.path, &name) {
       // A JSON asset stays with the host, which also validates missing attributes.
       Ok(Some(path)) if path.ends_with(".json") => None,
-      Ok(Some(path)) => self.load_module(path),
+      Ok(Some(path)) => self.load_module(path, lazy),
       Ok(None) => None,
       // A missing dynamic target rejects the promise only if it is requested.
-      Err(error) if dynamic && error.kind() == std::io::ErrorKind::NotFound => None,
+      Err(error) if lazy && error.kind() == std::io::ErrorKind::NotFound => None,
       Err(error) => {
         self.abort_analysis(error.to_string());
         None
@@ -381,7 +383,7 @@ impl<'a> Analyzer<'a> {
 
   pub fn parse_module(&mut self, path: String) -> Option<ModuleId> {
     let first = self.modules.modules.len();
-    let id = self.load_module(path)?;
+    let id = self.load_module(path, false)?;
     self.link_modules(first);
     (!self.analysis_aborted()).then_some(id)
   }
@@ -435,7 +437,7 @@ impl<'a> Analyzer<'a> {
 
     let first = self.modules.modules.len();
     for path in self.vfs.dynamic_import_candidates(&self.module_info().path, quasis) {
-      if let Some(id) = self.load_module(path) {
+      if let Some(id) = self.load_module(path, true) {
         self.mark_dynamic(id);
       }
     }
@@ -456,22 +458,38 @@ impl<'a> Analyzer<'a> {
     }
   }
 
-  fn load_module(&mut self, path: String) -> Option<ModuleId> {
+  fn load_module(&mut self, path: String, lazy: bool) -> Option<ModuleId> {
     if let Some(module_id) = self.modules.paths.get(path.as_str()) {
       return Some(*module_id);
     }
-    if !self.analysis_step() {
+    if self.modules.rejected_sources.contains_key(&path) || !self.analysis_step() {
       return None;
     }
-
+    let source = self
+      .vfs
+      .read_file(&path)
+      .map_err(|error| self.abort_analysis(format!("[{path}] {error}")))
+      .ok()?;
+    self.budget.add_source(source.len());
     let parsed =
-      parse_source(self.allocator, &*self.vfs, &path, self.config, self.modules.modules.is_empty())
-        .map_err(|error| self.abort_analysis(error))
-        .ok()?;
-    let program = &*self.allocator.alloc(parsed.program);
-    self.budget.add_source(program.source_text.len());
-    let semantic =
-      checked_semantic(&path, program).map_err(|error| self.abort_analysis(error)).ok()?;
+      parse_source(self.allocator, &source, &path, self.config, self.modules.modules.is_empty())
+        .and_then(|program| {
+          let program = &*self.allocator.alloc(program);
+          checked_semantic(&path, program).map(|semantic| (program, semantic))
+        });
+    let (program, semantic) = match parsed {
+      Ok(module) => module,
+      Err(_) if lazy => {
+        // A parse error rejects only the requested promise. Keep the input
+        // intact so the host reports the original error when it is loaded.
+        self.modules.rejected_sources.insert(path, source);
+        return None;
+      }
+      Err(error) => {
+        self.abort_analysis(error);
+        return None;
+      }
+    };
     let line_index = LineIndex::new(program.source_text);
     let module_id = ModuleId::from_usize(self.modules.modules.len());
     // A module has no lexical parent, including when import() is inside a function.
@@ -561,6 +579,7 @@ impl<'a> Analyzer<'a> {
         // The same URL may also be imported without attributes.
         if has_attributes(clause.as_deref()) {
           if let Err(error) = self.vfs.resolve_module(&self.modules.modules[id].path, &source.value)
+            && (first == 0 || error.kind() != std::io::ErrorKind::NotFound)
           {
             self.abort_analysis(error.to_string());
             return;

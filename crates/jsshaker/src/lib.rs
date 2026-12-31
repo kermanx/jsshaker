@@ -22,7 +22,7 @@ pub use mangling::ManglingStats;
 use module::ModuleInfo;
 pub use oxc;
 use oxc::{
-  allocator::Allocator,
+  allocator::{Allocator, Dummy},
   ast::{
     AstKind,
     ast::{BindingPattern, Expression, JSXElementName, Program},
@@ -80,8 +80,12 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
     if !config.enabled {
       let failed =
         |error| JsShakerReturn { diagnostics: BTreeSet::from([error]), ..Default::default() };
-      let program = match module::parse_source(&allocator, &*input, &entry, config, true) {
-        Ok(parsed) => parsed.program,
+      let source = match input.read_file(&entry) {
+        Ok(source) => source,
+        Err(error) => return failed(format!("[{entry}] {error}")),
+      };
+      let program = match module::parse_source(&allocator, &source, &entry, config, true) {
+        Ok(program) => program,
         Err(error) => return failed(error),
       };
       if let Err(error) = module::checked_semantic(&entry, &program) {
@@ -169,13 +173,29 @@ pub fn tree_shake<F: Vfs + 'static>(options: JsShakerOptions<F>, entry: String) 
 
       codegen_return.insert(path.to_string(), generate(&path, program));
     }
+    // Invalid lazy targets must reject in the host, even with minification.
+    // Build an empty CodegenReturn without inventing a source map.
+    let verbatim = |code| {
+      let mut output = Codegen::new().build(&Program::dummy(&allocator));
+      output.code = code;
+      output
+    };
+    for (path, code) in modules.rejected_sources {
+      codegen_return.insert(path, verbatim(code));
+    }
     // Only a runtime import can tell whether these files are reachable. Emit
     // them without linking or shaking their imports and exports.
     for path in modules.opaque_candidates {
       if !codegen_return.contains_key(&path)
-        && let Ok(parsed) = module::parse_source(&allocator, &*vfs, &path, config, false)
+        && let Ok(source) = vfs.read_file(&path)
       {
-        codegen_return.insert(path.clone(), generate(&path, parsed.program));
+        let output = match module::parse_source(&allocator, &source, &path, config, false) {
+          Ok(program) if module::checked_semantic(&path, &program).is_ok() => {
+            generate(&path, program)
+          }
+          _ => verbatim(source),
+        };
+        codegen_return.insert(path, output);
       }
     }
     return JsShakerReturn {
