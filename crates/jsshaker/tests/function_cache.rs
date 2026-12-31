@@ -1098,3 +1098,47 @@ function send(x, k = 3) {
 }
 cycle(3);");
 }
+
+#[test]
+fn replayed_writes_widen_repeated_local_reads_together() {
+  let measure = |args: &str| {
+    let source = format!(
+      "function run() {{
+         let ready=0, list=[], flag=0;
+         publish(() => {{ if (ready) list.push(1) }});
+         publish(() => {{ if (ready) flag=1 }});
+         log({args});
+         ready=1;
+       }}
+       publish(run)"
+    );
+    let (code, stats) = shake(&source, true, true);
+    (code, stats.overall.total_calls)
+  };
+  let (code, calls) = measure("list.length, list.length, flag, flag");
+  assert_eq!(calls, measure("list.length, flag").1);
+  let reads = code.lines().find(|line| line.contains("log(")).unwrap();
+  assert_snapshot!(reads.trim(), @"log(list.length, list.length, flag, flag);");
+}
+
+#[test]
+fn widening_a_local_does_not_reach_captures_or_siblings() {
+  let (code, _) = shake(
+    "const shared = [4,5];
+     function read(items) { return items.length }
+     publish(() => {
+       let ready=0, list=[];
+       publish(() => { if (ready) list.push(1) });
+       log(read(list), read(shared));
+       ready=1;
+     });
+     publish(() => { log(read([1,2,3])) })",
+    true,
+    true,
+  );
+  let calls = code.lines().map(str::trim).filter(|line| line.starts_with("log("));
+  assert_snapshot!(calls.collect::<Vec<_>>().join("\n"), @"
+  log(read(list), 2);
+  log(3);
+  ");
+}

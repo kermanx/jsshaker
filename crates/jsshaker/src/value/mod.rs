@@ -165,7 +165,7 @@ pub trait ValueTrait<'a>: Debug {
       && !object.immutable
       && !object.included.get()
     {
-      if analyzer.read_is_dynamic() {
+      if analyzer.read_is_dynamic(object.cf_scope.0) {
         analyzer.include(object);
         return;
       }

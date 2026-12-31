@@ -14,7 +14,7 @@ use crate::{
   dep::CustomDepTrait,
   entity::Entity,
   module::ModuleId,
-  scope::{CfScopeKind, cf_scope::IncludeState},
+  scope::{CfScopeId, CfScopeKind, cf_scope::IncludeState},
   utils::ast::AstKind2,
 };
 
@@ -69,7 +69,7 @@ struct LocalRead<'a> {
   callback: ExhaustiveCallback<'a>,
   observed: usize,
   changed: &'a Cell<bool>,
-  replay_site: Option<(ModuleId, Span)>,
+  replay_sites: FxHashMap<(ModuleId, Span), usize>,
 }
 
 #[derive(Default)]
@@ -81,7 +81,7 @@ pub(crate) struct ReplayReads<'a> {
   active: Option<ExhaustiveCallback<'a>>,
   eligible: Range<usize>,
   locals: FxHashMap<ReadWriteTarget<'a>, LocalRead<'a>>,
-  widened: FxHashSet<(ModuleId, Span)>,
+  widened: FxHashSet<(usize, ModuleId, Span)>,
 }
 
 impl<'a> ReplayReads<'a> {
@@ -96,11 +96,13 @@ impl<'a> ReplayReads<'a> {
       callback: callback.clone(),
       observed: 0,
       changed: allocator.alloc(Cell::new(false)),
-      replay_site: None,
+      replay_sites: Default::default(),
     });
-    // First try the caller again with the helper's new facts. Only a read
-    // made by a replay needs widening if the conflict recurs.
-    read.replay_site = site.filter(|_| self.eligible.contains(&callback.first));
+    // Only replayed reads can need widening. Keep each affected read site
+    // so a single write need not cause another replay for every earlier use.
+    if let Some(site) = site.filter(|_| self.eligible.contains(&callback.first)) {
+      read.replay_sites.insert(site, self.next);
+    }
     read.observed = self.next;
     self.next += 1;
     Some(read.changed)
@@ -113,8 +115,10 @@ impl<'a> ReplayReads<'a> {
     }
     let read = self.locals.remove(&id)?;
     read.changed.set(true);
-    if let Some(site) = read.replay_site {
-      self.widened.insert(site);
+    for ((module, span), observed) in read.replay_sites {
+      if self.eligible.contains(&observed) {
+        self.widened.insert((read.callback.first, module, span));
+      }
     }
     Some(read.callback)
   }
@@ -138,13 +142,27 @@ impl<'a> Analyzer<'a> {
     value
   }
 
-  pub(crate) fn read_is_dynamic(&self) -> bool {
-    !self.replay_reads.widened.is_empty()
-      && self.replay_reads.active.is_some()
-      && self
-        .span_stack
-        .last()
-        .is_some_and(|span| self.replay_reads.widened.contains(&(self.current_module, *span)))
+  pub(crate) fn read_is_dynamic(&self, scope: CfScopeId) -> bool {
+    let reads = &self.replay_reads;
+    if reads.widened.is_empty() {
+      return false;
+    }
+    let (Some(active), Some(span)) = (&reads.active, self.span_stack.last()) else {
+      return false;
+    };
+    if !reads.widened.contains(&(active.first, self.current_module, *span)) {
+      return false;
+    }
+    // The same helper can read a caller-local object in one context and
+    // a captured object in another. Captures have their own subscriptions.
+    let depth = self.find_first_different_cf_scope(scope);
+    depth > self.callback_cf_base
+      && !self
+        .scoping
+        .cf
+        .iter_stack()
+        .skip(depth)
+        .any(|scope| matches!(&scope.kind, CfScopeKind::Exhaustive(e) if e.register))
   }
 
   pub(crate) fn request_local_callbacks(&mut self, id: ReadWriteTarget<'a>) -> bool {
