@@ -15,6 +15,7 @@ use crate::{
   entity::Entity,
   module::ModuleId,
   scope::{CfScopeId, CfScopeKind, cf_scope::IncludeState},
+  utils::CalleeInstanceId,
   utils::ast::AstKind2,
 };
 
@@ -72,11 +73,17 @@ struct LocalRead<'a> {
   replay_sites: FxHashMap<(ModuleId, Span), usize>,
 }
 
+struct ReplayParent<'a> {
+  callees: &'a [CalleeInstanceId],
+  parent: Option<&'a Self>,
+}
+
 #[derive(Default)]
 pub(crate) struct ReplayReads<'a> {
   // Registrations and local observations share a clock. During a replay
   // only observations between registration and replay can become stale.
   next: usize,
+  parent: Option<&'a ReplayParent<'a>>,
   published: Option<usize>,
   active: Option<ExhaustiveCallback<'a>>,
   eligible: Range<usize>,
@@ -85,6 +92,13 @@ pub(crate) struct ReplayReads<'a> {
 }
 
 impl<'a> ReplayReads<'a> {
+  pub(crate) fn at_recursion_limit(&self, callee: CalleeInstanceId, limit: usize) -> bool {
+    std::iter::successors(self.parent, |frame| frame.parent)
+      .filter(|frame| frame.callees.contains(&callee))
+      .nth(limit.saturating_sub(1))
+      .is_some()
+  }
+
   pub(crate) fn subscribe(
     &mut self,
     target: ReadWriteTarget<'a>,
@@ -224,27 +238,51 @@ impl<'a> Analyzer<'a> {
     kind: &str,
     runner: impl Fn(&mut Analyzer<'a>) -> Entity<'a> + 'a,
   ) -> Entity<'a> {
-    let runner = Rc::new(move |analyzer: &mut Analyzer<'a>| {
+    self.register_callback(kind, true, move |analyzer| {
       let previous = mem::replace(&mut analyzer.scoping.current_callsite, AstKind2::ENVIRONMENT);
       let ret_val = runner(analyzer);
       analyzer.include(ret_val);
       analyzer.scoping.current_callsite = previous;
       ret_val
-    });
-    self.exec_exhaustively(
-      kind,
-      ExhaustiveCallback { first: self.replay_reads.next, drain: true, handler: runner },
-    )
+    })
   }
 
   pub fn exec_async_or_generator_fn(
     &mut self,
     runner: impl Fn(&mut Analyzer<'a>) -> Entity<'a> + 'a,
   ) -> Entity<'a> {
-    self.exec_exhaustively(
-      "async/generator",
-      ExhaustiveCallback { first: self.replay_reads.next, drain: false, handler: Rc::new(runner) },
-    )
+    self.register_callback("async/generator", false, runner)
+  }
+
+  fn register_callback(
+    &mut self,
+    kind: &str,
+    drain: bool,
+    runner: impl Fn(&mut Analyzer<'a>) -> Entity<'a> + 'a,
+  ) -> Entity<'a> {
+    // A replay can publish another callback which will re-enter its publisher
+    // after the stack has unwound. Only inherit the calls made by this replay,
+    // never the stack that happened to drain the queue.
+    let first = self.replay_reads.next;
+    let mut parent = self.replay_reads.parent;
+    if let Some(base) = self.callback_base
+      && !self.replay_reads.eligible.is_empty()
+    {
+      // Synchronous recursion within one replay is already bounded separately.
+      let callees = self.scoping.call[base..].iter().map(|scope| scope.callee.instance_id);
+      let callees = allocator::Vec::from_iter_in(callees, self.allocator).into_bump_slice();
+      parent = Some(self.allocator.alloc(ReplayParent { callees, parent }));
+    }
+    let handler = Rc::new(move |analyzer: &mut Analyzer<'a>| {
+      let previous = analyzer.replay_reads.parent;
+      if analyzer.replay_reads.eligible.contains(&first) {
+        analyzer.replay_reads.parent = parent;
+      }
+      let result = runner(analyzer);
+      analyzer.replay_reads.parent = previous;
+      result
+    });
+    self.exec_exhaustively(kind, ExhaustiveCallback { first, drain, handler })
   }
 
   fn exec_exhaustively(&mut self, _kind: &str, callback: ExhaustiveCallback<'a>) -> Entity<'a> {

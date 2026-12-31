@@ -570,6 +570,79 @@ fn publishing_an_existing_callback_preserves_its_specializations() {
 }
 
 #[test]
+fn a_replayed_subscription_can_publish_its_own_successor() {
+  let (code, _) = shake(
+    "function start(row) {
+       function watch() {
+         let ready = false;
+         read(() => ready && start({value: row.value + 1}));
+         write(() => ready = true);
+       }
+       watch();
+       log(row.value);
+     }
+     start({value: 1})",
+    true,
+    true,
+  );
+  assert_snapshot!(code, @r#"
+function start(row) {
+	function watch() {
+		let ready = false;
+		read(() => ready && start({ value: row.value + 1 }));
+		write(() => ready = true);
+	}
+	watch();
+	log(row.value);
+}
+start({ value: 1 });
+"#);
+}
+
+#[test]
+fn mutual_replays_keep_both_edges() {
+  let (code, _) = shake(
+    "function tick(x) { let a = false; on(() => a && tock({})); set(() => a = true); log(x) }
+     function tock(y) { let b = false; on(() => b && tick({})); set(() => b = true); log(y) }
+     tick({})",
+    true,
+    true,
+  );
+  let edges =
+    code.lines().map(str::trim).filter(|line| line.starts_with("on(")).collect::<Vec<_>>();
+  assert_snapshot!(edges.join("\n"), @r#"
+on(() => a && tock({}));
+on(() => b && tick({}));
+"#);
+}
+
+#[test]
+fn async_replay_reenters_the_enclosing_task() {
+  let (code, _) = shake(
+    "async function step() {
+       let live = false;
+       async function next() { if (live) step({}) }
+       next();
+       live = ready;
+     }
+     step({})",
+    true,
+    true,
+  );
+  assert_snapshot!(code, @r#"
+async function step() {
+	let live = false;
+	async function next() {
+		if (live) step();
+	}
+	next();
+	live = ready;
+}
+step();
+"#);
+}
+
+#[test]
 fn unrelated_subscribers_do_not_widen_a_replayed_call() {
   let reader = |extra: &str| {
     let source = format!(
