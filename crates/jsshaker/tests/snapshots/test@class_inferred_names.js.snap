@@ -1,0 +1,21 @@
+---
+source: crates/jsshaker/tests/mod.rs
+expression: do_tree_shake(input)
+input_file: crates/jsshaker/tests/fixtures/class_inferred_names.js
+---
+let observed;
+const Widget = class {
+	static field = observed = this.name;
+};
+record(observed);
+({ Component: class {
+	static {
+		record(this.name);
+	}
+} });
+function initialize({ a: Fallback = class {
+	static {
+		record(this.name);
+	}
+} } = {}) {}
+initialize();

@@ -24,7 +24,6 @@
 "// Oxc issue: https://github.com/oxc-project/oxc/issues/6154",
 
 "// Function or class name related",
-"language/expressions/class/elements/class-name-static-initializer-anonymous.js",
 "language/statements/class/accessor-name-inst/computed-err-to-prop-key.js",
 "language/statements/class/accessor-name-static/computed-err-to-prop-key.js",
 "language/statements/class/definition/constructable-but-no-prototype.js",

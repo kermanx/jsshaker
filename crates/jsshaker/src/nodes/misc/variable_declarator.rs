@@ -1,5 +1,8 @@
 use oxc::{
-  ast::{NONE, ast::VariableDeclarator},
+  ast::{
+    NONE,
+    ast::{BindingPattern, VariableDeclarator},
+  },
   span::{GetSpan, SPAN},
 };
 
@@ -36,7 +39,12 @@ impl<'a> Analyzer<'a> {
         }
         Some(init)
       }
-      None => node.init.as_ref().map(|init| self.exec_expression(init)),
+      None => node.init.as_ref().map(|init| {
+        if let BindingPattern::BindingIdentifier(id) = &node.id {
+          self.link_inferred_name(init, AstKind2::BindingIdentifier(id));
+        }
+        self.exec_expression(init)
+      }),
     }
     .map(|init| self.factory.computed(init, AstKind2::VariableDeclarator(node)));
 

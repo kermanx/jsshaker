@@ -74,7 +74,17 @@ impl<'a> Transformer<'a> {
   ) -> Option<Expression<'a>> {
     let ObjectExpression { span, properties } = node;
 
-    if need_val {
+    // An anonymous class can observe its property name in a static initializer.
+    // Extracting that effect into a standalone expression would lose the name.
+    if need_val
+      || properties.iter().any(|property| {
+        let ObjectPropertyKind::ObjectProperty(property) = property else { return false };
+        let Expression::ClassExpression(class) = property.value.without_parentheses() else {
+          return false;
+        };
+        class.id.is_none() && self.is_included(AstKind2::ClassConstructor(class))
+      })
+    {
       let mut transformed_properties = self.ast.vec();
       for property in properties {
         transformed_properties.push(match property {
