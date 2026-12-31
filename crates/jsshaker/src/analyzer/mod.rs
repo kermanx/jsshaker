@@ -30,7 +30,10 @@ use crate::{
   module::{ModuleId, Modules},
   scope::{Scoping, call_scope::SpecializationMap},
   utils::ExtraData,
-  value::{BodyQueues, FnStats, FunctionValue, ReceiverSummaries, literal::symbol::SymbolRegistry},
+  value::{
+    BodyQueues, FnStats, FunctionValue, PendingBodies, ReceiverSummaries,
+    literal::symbol::SymbolRegistry,
+  },
   vfs::Vfs,
 };
 
@@ -62,6 +65,7 @@ pub struct Analyzer<'a> {
   // of its independently analyzed, unrestricted body.
   pub(crate) publication_base: usize,
   pub(crate) summarize_callbacks: bool,
+  pub(crate) pending_bodies: PendingBodies<'a>,
   pub(crate) body_queues: BodyQueues<'a>,
   pub(crate) receiver_summaries: ReceiverSummaries<'a>,
   pub(crate) replay_sites: Option<SpecializationMap<'a>>,
@@ -111,6 +115,7 @@ impl<'a> Analyzer<'a> {
       callback_base: None,
       publication_base: 0,
       summarize_callbacks: false,
+      pending_bodies: Default::default(),
       body_queues: Default::default(),
       receiver_summaries: FxHashMap::default(),
       replay_sites: None,

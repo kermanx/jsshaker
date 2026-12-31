@@ -34,6 +34,14 @@ pub use arguments::*;
 pub use builtin::*;
 pub use stats::FnStats;
 
+pub(crate) struct PreparedBody<'a> {
+  deps: &'a FnCacheTrackDeps<'a>,
+  this: Entity<'a>,
+  args: ArgumentsValue<'a>,
+}
+
+pub(crate) type PendingBodies<'a> = FxHashMap<CalleeInstanceId, PreparedBody<'a>>;
+
 pub(crate) type BodyQueues<'a> =
   FxHashMap<VariableScopeId, Vec<(&'a FunctionValue<'a>, Entity<'a>, ArgumentsValue<'a>)>>;
 
@@ -503,7 +511,33 @@ impl<'a> FunctionValue<'a> {
     args: ArgumentsValue<'a>,
   ) -> Option<&'a FnCacheTrackDeps<'a>> {
     self.track_specialization(analyzer);
-    self.reopen_for(args);
+    // A registered sibling will run when its publication group drains. With
+    // only primitive inputs it cannot call back into, or mutate, caller locals
+    // through its arguments. Link those arguments now without nesting bodies.
+    // A reopened signature has no pending traversal and must run immediately.
+    if !self.reopen_for(args)
+      && self.body_registered.get()
+      && self.body_included.get().is_none()
+      && !analyzer.summarize_callbacks
+      && this.test_is_undefined() == Some(true)
+      && args.rest.is_none()
+      && args.elements.iter().all(|arg| {
+        matches!(
+          arg.as_cacheable(analyzer.factory),
+          Some(Cacheable::Primitive(_) | Cacheable::Literal(_))
+        )
+      })
+    {
+      let id = self.callee.instance_id;
+      if let Some(body) = analyzer.pending_bodies.get(&id) {
+        return Some(body.deps);
+      }
+      let body =
+        self.prepare_body(analyzer, analyzer.factory.unknown, analyzer.factory.unknown_arguments);
+      let deps = body.deps;
+      analyzer.pending_bodies.insert(id, body);
+      return Some(deps);
+    }
     self.flush_body(analyzer);
     let tracker = self.body_included.get()?;
     self.publish_sibling_inputs(analyzer, this, args);
@@ -520,23 +554,12 @@ impl<'a> FunctionValue<'a> {
     }
   }
 
-  pub fn include_body(
-    &'a self,
+  fn prepare_body(
+    &self,
     analyzer: &mut Analyzer<'a>,
     mut this: Entity<'a>,
     mut args: ArgumentsValue<'a>,
-  ) {
-    // A global effect at the recursion cutoff can replay a callback
-    // that installs this summary before the original call resumes.
-    if let Some(deps) = self.body_included.get()
-      && deps.covers(args)
-    {
-      self.publish_sibling_inputs(analyzer, this, args);
-      deps.assoc::<false>(analyzer, analyzer.factory.no_dep, this, &args);
-      return;
-    }
-
-    let inputs = (this, args);
+  ) -> PreparedBody<'a> {
     // A function-wide summary may be reused at other call sites.
     args.source = None;
     // An unrestricted call needs one slot per named parameter and a joined tail.
@@ -558,7 +581,31 @@ impl<'a> FunctionValue<'a> {
     }
     let track_deps =
       FnCacheTrackDeps::wrap::<true>(analyzer, DepAtom::placeholder(), &mut this, &mut args);
-    self.body_included.set(Some(analyzer.allocator.alloc(track_deps)));
+    PreparedBody { deps: analyzer.allocator.alloc(track_deps), this, args }
+  }
+
+  pub fn include_body(
+    &'a self,
+    analyzer: &mut Analyzer<'a>,
+    this: Entity<'a>,
+    args: ArgumentsValue<'a>,
+  ) {
+    // A global effect at the recursion cutoff can replay a callback
+    // that installs this summary before the original call resumes.
+    if let Some(deps) = self.body_included.get()
+      && deps.covers(args)
+    {
+      self.publish_sibling_inputs(analyzer, this, args);
+      deps.assoc::<false>(analyzer, analyzer.factory.no_dep, this, &args);
+      return;
+    }
+
+    let inputs = (this, args);
+    let PreparedBody { deps, this, args } = analyzer
+      .pending_bodies
+      .remove(&self.callee.instance_id)
+      .unwrap_or_else(|| self.prepare_body(analyzer, this, args));
+    self.body_included.set(Some(deps));
 
     // A callback exposed during its own call starts a separate chain.
     // A union arm can also hit a recursion cutoff while a sibling exposes
