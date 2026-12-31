@@ -9,6 +9,15 @@ use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_syntax::scope::ScopeFlags;
 use std::collections::BTreeMap;
 
+pub(super) fn key<'a>(p: &ObjectProperty<'a>) -> Option<Atom<'a>> {
+  let key = match &p.key {
+    PropertyKey::StaticIdentifier(id) => id.name,
+    PropertyKey::StringLiteral(s) if !s.lone_surrogates => s.value,
+    _ => return None,
+  };
+  (!p.computed && key != "__proto__").then_some(key)
+}
+
 impl<'a> Transformer<'a> {
   // Convert ascending u32 keys to exact deltas. Only numeric literals may change position.
   fn columns(&self, obj: &ObjectExpression<'a>) -> Option<(usize, isize, Expression<'a>)> {
@@ -70,6 +79,7 @@ impl<'a> Transformer<'a> {
     // Only module initialization. Never introduce a loop in a function.
     let mut groups = BTreeMap::<_, (usize, isize, Vec<_>)>::new();
     let mut pending = Vec::new();
+    let mut dictionaries = Vec::new();
     for stmt in &mut program.body {
       if let Statement::VariableDeclaration(d) = stmt {
         pending.extend(d.declarations.iter_mut().filter_map(|v| v.init.as_mut()));
@@ -83,6 +93,14 @@ impl<'a> Transformer<'a> {
         *total_score += score;
         tables.push((expr, data));
       } else if let Expression::ObjectExpression(obj) = expr {
+        if obj.properties.len() >= 32
+          && !obj.properties.iter().any(|p| {
+            p.as_property().is_some_and(|p| matches!(p.value, Expression::ObjectExpression(_)))
+          })
+        {
+          dictionaries.push(&mut **obj);
+          continue;
+        }
         for entry in &mut obj.properties {
           if let ObjectPropertyKind::ObjectProperty(p) = entry {
             pending.push(&mut p.value);
@@ -104,6 +122,12 @@ impl<'a> Transformer<'a> {
       }
       helpers.push(self.table_helper(name, width));
     }
+    let budget = program.source_text.len().saturating_mul(4);
+    if let Some((data, helper)) = self.share_word_tables(dictionaries, budget) {
+      let at = program.body.iter().take_while(|s| s.span() == SPAN).count();
+      program.body.insert(at, data);
+      helpers.push(helper);
+    }
     program.body.extend(helpers);
   }
 
@@ -120,15 +144,6 @@ impl<'a> Transformer<'a> {
   // A dense index can start at a nonzero value and wrap once. Record which
   // of its entries also have an inverse instead of storing those strings twice.
   fn index_pair(&self, pair: &[ObjectPropertyKind<'a>]) -> Option<(usize, [Argument<'a>; 5])> {
-    fn key<'a>(p: &ObjectProperty<'a>) -> Option<Atom<'a>> {
-      let key = match &p.key {
-        PropertyKey::StaticIdentifier(id) => id.name,
-        PropertyKey::StringLiteral(s) if !s.lone_surrogates => s.value,
-        _ => return None,
-      };
-      (!p.computed && key != "__proto__").then_some(key)
-    }
-
     let x = pair[0].as_property()?;
     let y = pair[1].as_property()?;
     let Expression::ObjectExpression(a) = &x.value else { return None };

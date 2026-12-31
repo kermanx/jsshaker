@@ -4,6 +4,7 @@ mod pool;
 mod share;
 mod sparse;
 mod table;
+mod words;
 
 use std::{
   cell::{Cell, OnceCell, RefCell},
