@@ -2,7 +2,7 @@ use super::{Transformer, share::WINDOW};
 use crate::mangling::{SINGLE_CHAR_NAMES, get_mangled_name};
 use oxc::{
   allocator::TakeIn,
-  ast::{AstType, NONE, ast::*},
+  ast::{AstType, ast::*},
   span::{Atom, GetSpan, SPAN},
 };
 use oxc_ast_visit::{VisitMut, walk_mut};
@@ -152,7 +152,7 @@ impl<'a> VisitMut<'a> for Strings<'a, '_> {
 }
 
 impl<'a> Transformer<'a> {
-  pub(super) fn pool_strings(&self, program: &mut Program<'a>) {
+  pub(super) fn pool_constants(&self, program: &mut Program<'a>) {
     // An import cycle can invoke an exported function before the first
     // declaration runs. Do not introduce a lexical dependency in such a module.
     let scoping = self.semantic.scoping();
@@ -172,6 +172,7 @@ impl<'a> Transformer<'a> {
     }) {
       return;
     }
+    self.table_returns(program);
     let ast = self.ast;
     let mut strings =
       Strings { transformer: self, uses: FxHashMap::default(), pos: 0, replacing: false };
@@ -221,14 +222,8 @@ impl<'a> Transformer<'a> {
       let name = get_mangled_name(declarations.len());
       let name = self.reserve_generated_name(&format!("${name}"));
       entry.name = Some(name);
-      declarations.push(ast.variable_declarator(
-        SPAN,
-        VariableDeclarationKind::Const,
-        ast.binding_pattern_binding_identifier(SPAN, name),
-        NONE,
-        Some(ast.expression_string_literal(SPAN, value, None)),
-        false,
-      ));
+      declarations
+        .push(self.const_declarator(name, ast.expression_string_literal(SPAN, value, None)));
     }
     strings.replacing = true;
     strings.visit_program(program);
