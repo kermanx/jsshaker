@@ -2,7 +2,7 @@ use crate::{
   builtins::Builtins,
   entity::Entity,
   init_namespace, init_object,
-  value::{ObjectPropertyValue, ObjectPrototype, escaped},
+  value::{ObjectPropertyValue, ObjectPrototype, TypeofResult, escaped},
 };
 
 impl<'a> Builtins<'a> {
@@ -15,7 +15,6 @@ impl<'a> Builtins<'a> {
     init_object!(statics, factory, {
       "prototype" => self.array_prototype.into(),
       "from" => self.create_array_from_impl(),
-      "fromAsync" => factory.pure_fn_returns_unknown,
       "isArray" => factory.pure_fn_returns_boolean,
       "of" => self.create_array_of_impl(),
     });
@@ -29,8 +28,17 @@ impl<'a> Builtins<'a> {
     });
   }
 
+  // Array.from and Array.of construct their receiver when possible.
+  // A custom constructor may run user code and return a non-array object.
+  fn may_construct_custom_array(&self, this: Entity<'a>) -> bool {
+    this.test_typeof().contains(TypeofResult::Function) && !this.value_eq(self.globals["Array"])
+  }
+
   fn create_array_from_impl(&self) -> Entity<'a> {
     self.factory.implemented_builtin_fn("Array.from", |analyzer, dep, this, args| {
+      if analyzer.builtins.may_construct_custom_array(this) {
+        return analyzer.factory.unknown.call(analyzer, dep, this, args);
+      }
       let iterable = args.get(analyzer, 0);
       let map_fn = args.get(analyzer, 1);
 
@@ -59,6 +67,9 @@ impl<'a> Builtins<'a> {
 
   fn create_array_of_impl(&self) -> Entity<'a> {
     self.factory.implemented_builtin_fn("Array.of", |analyzer, dep, this, args| {
+      if analyzer.builtins.may_construct_custom_array(this) {
+        return analyzer.factory.unknown.call(analyzer, dep, this, args);
+      }
       let array = analyzer.new_empty_array();
 
       for element in args.elements.iter() {
