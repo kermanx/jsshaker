@@ -276,7 +276,7 @@ impl<'a> Analyzer<'a> {
         !self.is_readonly_symbol(module, symbol)
       };
       drop(variable);
-      if may_change && value.is_some() && self.read_is_dynamic() {
+      if may_change && value.is_some() && self.read_is_dynamic(cf_scope) {
         self.include_on_scope(scope, symbol);
         return Some(Some(self.factory.unknown));
       }

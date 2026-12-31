@@ -14,7 +14,7 @@ impl<'a> ObjectValue<'a> {
     this: Value<'a>,
     dep: Dep<'a>,
   ) -> EnumeratedProperties<'a> {
-    if analyzer.read_is_dynamic() {
+    if analyzer.read_is_dynamic(self.cf_scope.0) {
       analyzer.include(self);
     }
     if self.included.get() {

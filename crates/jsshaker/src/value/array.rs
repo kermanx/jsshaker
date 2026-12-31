@@ -75,7 +75,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     dep: Dep<'a>,
     key: Entity<'a>,
   ) -> Entity<'a> {
-    if analyzer.read_is_dynamic() {
+    if analyzer.read_is_dynamic(self.cf_scope.0) {
       self.include(analyzer);
     }
     if self.may_hit_inherited_accessor(analyzer, key) {
@@ -260,7 +260,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
     analyzer: &mut Analyzer<'a>,
     dep: Dep<'a>,
   ) -> EnumeratedProperties<'a> {
-    if analyzer.read_is_dynamic() {
+    if analyzer.read_is_dynamic(self.cf_scope.0) {
       analyzer.include(self);
     }
     if self.included.get() {
@@ -359,7 +359,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
   }
 
   fn iterate(&'a self, analyzer: &mut Analyzer<'a>, dep: Dep<'a>) -> AbstractIterator<'a> {
-    if analyzer.read_is_dynamic() {
+    if analyzer.read_is_dynamic(self.cf_scope.0) {
       self.include(analyzer);
     }
     // A changed prototype can replace the iterator even for dense arrays.
@@ -449,7 +449,7 @@ impl<'a> ValueTrait<'a> for ArrayValue<'a> {
   }
 
   fn track_shape_read(&'a self, analyzer: &mut Analyzer<'a>, _key: Option<PropertyKeyValue<'a>>) {
-    if analyzer.read_is_dynamic() {
+    if analyzer.read_is_dynamic(self.cf_scope.0) {
       self.include(analyzer);
       return;
     }
