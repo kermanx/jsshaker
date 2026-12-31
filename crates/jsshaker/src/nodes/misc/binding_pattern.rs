@@ -127,6 +127,9 @@ impl<'a> Analyzer<'a> {
         }
       }
       BindingPattern::AssignmentPattern(node) => {
+        if let BindingPattern::BindingIdentifier(id) = &node.left {
+          self.link_inferred_name(&node.right, AstKind2::BindingIdentifier(id));
+        }
         let binding_val = self.exec_with_default(&node.right, init.unwrap());
         self.init_binding_pattern(&node.left, kind, Some(binding_val));
       }
