@@ -479,18 +479,27 @@ fn dynamic_import_follows_reexported_literal_writes_after_suspension() {
 }
 
 #[test]
-fn dynamic_template_matches_all_static_parts() {
-  let result = shake(
-    "import(`./locale/${lang}/entry-${variant}.mjs`)",
-    &[
-      ("locale/en/entry-main.mjs", "log('en')"),
-      ("locale/fr/entry-small.mjs", "log('fr')"),
-      ("locale/en/other.mjs", "log('other')"),
-      ("locale-extra/en/entry-main.mjs", "log('extra')"),
-      ("locale/en/entry-main.js", "log('wrong suffix')"),
-    ],
-  );
-  assert_snapshot!(emitted_paths(&result), @"entry.mjs locale/en/entry-main.mjs locale/fr/entry-small.mjs");
+fn dynamic_templates_can_escape_static_directories() {
+  let files = &[
+    ("locale/en/entry-main.mjs", ""),
+    ("locale/en/other.mjs", ""),
+    ("extra/en/entry-main.mjs", ""),
+    ("locale/entry-main.js", ""),
+    ("locale/not-entry-main.js", ""),
+  ];
+  // lang = "../extra/en" replaces the prefix. variant = "a/../other"
+  // removes the "entry-" component even if lang is just "en".
+  let unknown = shake("import(`./locale/${lang}/entry-${variant}.mjs`)", files);
+  let known = shake("const lang = '../extra/en'; import(`./locale/${lang}/entry-main.mjs`)", files);
+  let extensionless = shake("import(`./${name}/entry-main`)", files);
+  assert_snapshot!(format!(
+    "{}\n{}\n{}",
+    emitted_paths(&unknown), emitted_paths(&known), emitted_paths(&extensionless)
+  ), @"
+    entry.mjs extra/en/entry-main.mjs locale/en/entry-main.mjs locale/en/other.mjs
+    entry.mjs extra/en/entry-main.mjs
+    entry.mjs extra/en/entry-main.mjs locale/en/entry-main.mjs locale/entry-main.js
+  ");
 }
 
 #[test]
