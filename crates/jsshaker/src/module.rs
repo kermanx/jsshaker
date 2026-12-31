@@ -715,6 +715,13 @@ impl<'a> Analyzer<'a> {
   }
 
   pub fn exec_module(&mut self, entry: ModuleId) {
+    // A host can re-export this entry in a cycle, even when the entry
+    // itself has no imports. Only hoisted functions are callable at link time.
+    if self.modules.modules[entry].evaluation == Evaluation::Pending {
+      self.with_deferred_calls(|analyzer| analyzer.register_exports(entry, true));
+      self.call_exhaustive_callbacks();
+    }
+
     // Depth first, in source order. An edge to an active module is a cycle,
     // not a second request to initialize that module.
     let mut stack = vec![(entry, false)];

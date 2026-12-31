@@ -144,6 +144,65 @@ fn graph_errors_do_not_emit_partial_output() {
 }
 
 #[test]
+fn hoisted_export_observes_var_before_initialization() {
+  let result = shake(
+    "import 'peer';
+     var a = {x: 4};
+     export function read(v = a?.x) { return [v, typeof a, a == null] }",
+    &[],
+  );
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+import "peer";
+var a = { x: 4 };
+export function read(v = a?.x) {
+	return [
+		v,
+		typeof a,
+		a == null
+	];
+}
+"#);
+}
+
+#[test]
+fn partial_initialization_is_visible_only_to_the_early_caller() {
+  let result = shake(
+    "var a = 1; step(); var b = 2; log(a + b);
+     export function test() { return a && !b ? 42 : 3 }",
+    &[],
+  );
+  assert_snapshot!(result.codegen_return["entry.mjs"].code, @r#"
+var a = 1;
+step();
+var b = 2;
+log(3);
+export function test() {
+	return a && !b ? 42 : 3;
+}
+"#);
+}
+
+#[test]
+fn reexported_namespace_exposes_anonymous_default_during_linking() {
+  let result = shake(
+    "export * as ns from './lib.mjs'",
+    &[(
+      "lib.mjs",
+      "const x = 1; function f() { return x } export default function() { return f() }",
+    )],
+  );
+  assert_snapshot!(result.codegen_return["lib.mjs"].code, @r#"
+const x = 1;
+function f() {
+	return x;
+}
+export default function() {
+	return f();
+}
+"#);
+}
+
+#[test]
 fn cyclic_import_reads_hoisted_var_from_block() {
   let result = shake(
     "import './dep.mjs'; if (true) { var v = 1 } export { v };",
